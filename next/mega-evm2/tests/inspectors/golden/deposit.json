@@ -336,8 +336,7 @@
         "gasCost": 0,
         "op": "STOP",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },
@@ -355,8 +354,7 @@
         "gasCost": 0,
         "op": "STOP",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },

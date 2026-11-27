@@ -284,8 +284,7 @@
         "gasCost": 0,
         "op": "INVALID",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },
@@ -304,8 +303,7 @@
         "gasCost": 0,
         "op": "INVALID",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },

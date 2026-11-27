@@ -123,13 +123,7 @@
   },
   "js": {
     "block": 1,
-    "faults": [
-      [
-        "REVERT",
-        2,
-        "execution reverted"
-      ]
-    ],
+    "faults": [],
     "frames": [
       [
         "enter",
@@ -319,13 +313,7 @@
     },
     "{\n    frames: [],\n    steps: [],\n    faults: [],\n    step: function(log, db) {\n        this.steps.push([log.op.toString(), log.getDepth(), log.getPC(), log.getGas(),\n            log.getCost(), log.getRefund(), log.stack.length()]);\n    },\n    fault: function(log, db) {\n        this.faults.push([log.op.toString(), log.getDepth(), log.getError()]);\n    },\n    enter: function(frame) {\n        this.frames.push([\"enter\", frame.getType(), toHex(frame.getFrom()), toHex(frame.getTo()),\n            toHex(frame.getInput()), frame.getGas(), String(frame.getValue())]);\n    },\n    exit: function(res) {\n        this.frames.push([\"exit\", res.getGasUsed(), toHex(res.getOutput()), res.getError()]);\n    },\n    result: function(ctx, db) {\n        return {\n            type: ctx.type,\n            from: toHex(ctx.from),\n            to: toHex(ctx.to),\n            input: toHex(ctx.input),\n            gas: ctx.gas,\n            gasUsed: ctx.gasUsed,\n            gasPrice: String(ctx.gasPrice),\n            value: String(ctx.value),\n            block: ctx.block,\n            output: toHex(ctx.output),\n            error: ctx.error,\n            senderBalance: String(db.getBalance(ctx.from)),\n            senderNonce: db.getNonce(ctx.from),\n            toExists: db.exists(ctx.to),\n            toCode: toHex(db.getCode(ctx.to)),\n            frames: this.frames,\n            steps: this.steps,\n            faults: this.faults,\n        };\n    }\n}": {
       "block": 1,
-      "faults": [
-        [
-          "REVERT",
-          2,
-          "execution reverted"
-        ]
-      ],
+      "faults": [],
       "frames": [
         [
           "enter",
@@ -679,8 +667,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 187120,
-        "stateGasReservoir": 0
+        "stateGasCost": 374240
       },
       {
         "depth": 2,
@@ -688,8 +675,7 @@
         "gasCost": 3,
         "op": "PUSH4",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -699,8 +685,7 @@
         "pc": 5,
         "stack": [
           "0xdeadbeef"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -711,8 +696,7 @@
         "stack": [
           "0xdeadbeef",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -720,8 +704,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 8,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -731,8 +714,7 @@
         "pc": 10,
         "stack": [
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -743,8 +725,7 @@
         "stack": [
           "0x4",
           "0x1c"
-        ],
-        "stateGasReservoir": 0
+        ]
       }
     ]
   },
@@ -763,8 +744,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 187120,
-        "stateGasReservoir": 0
+        "stateGasCost": 374240
       },
       {
         "depth": 2,
@@ -772,8 +752,7 @@
         "gasCost": 3,
         "op": "PUSH4",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -783,8 +762,7 @@
         "pc": 5,
         "stack": [
           "0xdeadbeef"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -795,8 +773,7 @@
         "stack": [
           "0xdeadbeef",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -807,8 +784,7 @@
         ],
         "op": "PUSH1",
         "pc": 8,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -821,8 +797,7 @@
         "pc": 10,
         "stack": [
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -836,8 +811,7 @@
         "stack": [
           "0x4",
           "0x1c"
-        ],
-        "stateGasReservoir": 0
+        ]
       }
     ]
   },

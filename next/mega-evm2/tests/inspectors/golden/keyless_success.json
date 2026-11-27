@@ -724,8 +724,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 379094,
-        "stateGasReservoir": 0
+        "stateGasCost": 374240
       },
       {
         "depth": 2,
@@ -733,8 +732,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -744,8 +742,7 @@
         "pc": 2,
         "stack": [
           "0x3"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -756,8 +753,7 @@
         "stack": [
           "0x3",
           "0xb"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -769,8 +765,7 @@
           "0x3",
           "0xb",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -778,8 +773,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 7,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -789,8 +783,7 @@
         "pc": 9,
         "stack": [
           "0x3"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -801,8 +794,7 @@
         "stack": [
           "0x3",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       }
     ]
   },
@@ -821,8 +813,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 379094,
-        "stateGasReservoir": 0
+        "stateGasCost": 374240
       },
       {
         "depth": 2,
@@ -830,8 +821,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -841,8 +831,7 @@
         "pc": 2,
         "stack": [
           "0x3"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -853,8 +842,7 @@
         "stack": [
           "0x3",
           "0xb"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -866,8 +854,7 @@
           "0x3",
           "0xb",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -878,8 +865,7 @@
         ],
         "op": "PUSH1",
         "pc": 7,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -892,8 +878,7 @@
         "pc": 9,
         "stack": [
           "0x3"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -907,8 +892,7 @@
         "stack": [
           "0x3",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       }
     ]
   },

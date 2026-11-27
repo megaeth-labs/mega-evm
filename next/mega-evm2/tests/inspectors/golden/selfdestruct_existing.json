@@ -497,8 +497,7 @@
         "gasCost": 3,
         "op": "PUSH20",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -509,8 +508,7 @@
         "stack": [
           "0x400005"
         ],
-        "stateGasCost": 190640,
-        "stateGasReservoir": 0
+        "stateGasCost": 190640
       }
     ]
   },
@@ -528,8 +526,7 @@
         "gasCost": 3,
         "op": "PUSH20",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -540,8 +537,7 @@
         "stack": [
           "0x400005"
         ],
-        "stateGasCost": 190640,
-        "stateGasReservoir": 0
+        "stateGasCost": 190640
       }
     ]
   },

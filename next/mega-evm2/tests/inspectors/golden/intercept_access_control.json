@@ -259,13 +259,7 @@
   },
   "js": {
     "block": 1,
-    "faults": [
-      [
-        "TIMESTAMP",
-        2,
-        "execution reverted"
-      ]
-    ],
+    "faults": [],
     "frames": [
       [
         "enter",
@@ -794,13 +788,7 @@
     },
     "{\n    frames: [],\n    steps: [],\n    faults: [],\n    step: function(log, db) {\n        this.steps.push([log.op.toString(), log.getDepth(), log.getPC(), log.getGas(),\n            log.getCost(), log.getRefund(), log.stack.length()]);\n    },\n    fault: function(log, db) {\n        this.faults.push([log.op.toString(), log.getDepth(), log.getError()]);\n    },\n    enter: function(frame) {\n        this.frames.push([\"enter\", frame.getType(), toHex(frame.getFrom()), toHex(frame.getTo()),\n            toHex(frame.getInput()), frame.getGas(), String(frame.getValue())]);\n    },\n    exit: function(res) {\n        this.frames.push([\"exit\", res.getGasUsed(), toHex(res.getOutput()), res.getError()]);\n    },\n    result: function(ctx, db) {\n        return {\n            type: ctx.type,\n            from: toHex(ctx.from),\n            to: toHex(ctx.to),\n            input: toHex(ctx.input),\n            gas: ctx.gas,\n            gasUsed: ctx.gasUsed,\n            gasPrice: String(ctx.gasPrice),\n            value: String(ctx.value),\n            block: ctx.block,\n            output: toHex(ctx.output),\n            error: ctx.error,\n            senderBalance: String(db.getBalance(ctx.from)),\n            senderNonce: db.getNonce(ctx.from),\n            toExists: db.exists(ctx.to),\n            toCode: toHex(db.getCode(ctx.to)),\n            frames: this.frames,\n            steps: this.steps,\n            faults: this.faults,\n        };\n    }\n}": {
       "block": 1,
-      "faults": [
-        [
-          "TIMESTAMP",
-          2,
-          "execution reverted"
-        ]
-      ],
+      "faults": [],
       "frames": [
         [
           "enter",
@@ -1877,8 +1865,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -1888,8 +1875,7 @@
         "pc": 2,
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1900,8 +1886,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1913,8 +1898,7 @@
           "0x20",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1927,8 +1911,7 @@
           "0x0",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1942,8 +1925,7 @@
           "0x0",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1958,8 +1940,7 @@
           "0x0",
           "0x0",
           "0x400003"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -1975,8 +1956,7 @@
           "0x0",
           "0x400003",
           "0x97f148"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -1984,8 +1964,7 @@
         "gasCost": 3,
         "op": "PUSH32",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -1995,8 +1974,7 @@
         "pc": 33,
         "stack": [
           "0xc62e8daf00000000000000000000000000000000000000000000000000000000"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2007,8 +1985,7 @@
         "stack": [
           "0xc62e8daf00000000000000000000000000000000000000000000000000000000",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2016,8 +1993,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 43,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -2027,8 +2003,7 @@
         "pc": 45,
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2039,8 +2014,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2052,8 +2026,7 @@
           "0x20",
           "0x0",
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2066,8 +2039,7 @@
           "0x0",
           "0x4",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2081,8 +2053,7 @@
           "0x4",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2097,8 +2068,7 @@
           "0x0",
           "0x0",
           "0x6342000000000000000000000000000000000004"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2114,8 +2084,7 @@
           "0x0",
           "0x6342000000000000000000000000000000000004",
           "0x94dbba"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2125,8 +2094,7 @@
         "pc": 73,
         "stack": [
           "0x1"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2134,8 +2102,7 @@
         "gasCost": 0,
         "op": "TIMESTAMP",
         "pc": 74,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2145,8 +2112,7 @@
         "pc": 29,
         "stack": [
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2154,8 +2120,7 @@
         "gasCost": 3,
         "op": "PUSH32",
         "pc": 30,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2165,8 +2130,7 @@
         "pc": 63,
         "stack": [
           "0x15f9528000000000000000000000000000000000000000000000000000000000"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2177,8 +2141,7 @@
         "stack": [
           "0x15f9528000000000000000000000000000000000000000000000000000000000",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2186,8 +2149,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 73,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2197,8 +2159,7 @@
         "pc": 75,
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2209,8 +2170,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2222,8 +2182,7 @@
           "0x20",
           "0x0",
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2236,8 +2195,7 @@
           "0x0",
           "0x4",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2251,8 +2209,7 @@
           "0x4",
           "0x0",
           "0x6342000000000000000000000000000000000004"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2267,8 +2224,7 @@
           "0x0",
           "0x6342000000000000000000000000000000000004",
           "0x97d99c"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2278,8 +2234,7 @@
         "pc": 102,
         "stack": [
           "0x1"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2287,8 +2242,7 @@
         "gasCost": 0,
         "op": "STOP",
         "pc": 103,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },
@@ -2306,8 +2260,7 @@
         "gasCost": 3,
         "op": "PUSH1",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2317,8 +2270,7 @@
         "pc": 2,
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2329,8 +2281,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2342,8 +2293,7 @@
           "0x20",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2356,8 +2306,7 @@
           "0x0",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2371,8 +2320,7 @@
           "0x0",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2387,8 +2335,7 @@
           "0x0",
           "0x0",
           "0x400003"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2404,8 +2351,7 @@
           "0x0",
           "0x400003",
           "0x97f148"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2413,8 +2359,7 @@
         "gasCost": 3,
         "op": "PUSH32",
         "pc": 0,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -2424,8 +2369,7 @@
         "pc": 33,
         "stack": [
           "0xc62e8daf00000000000000000000000000000000000000000000000000000000"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2436,8 +2380,7 @@
         "stack": [
           "0xc62e8daf00000000000000000000000000000000000000000000000000000000",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2448,8 +2391,7 @@
         ],
         "op": "PUSH1",
         "pc": 43,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 2,
@@ -2462,8 +2404,7 @@
         "pc": 45,
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2477,8 +2418,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2493,8 +2433,7 @@
           "0x20",
           "0x0",
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2510,8 +2449,7 @@
           "0x0",
           "0x4",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2528,8 +2466,7 @@
           "0x4",
           "0x0",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2547,8 +2484,7 @@
           "0x0",
           "0x0",
           "0x6342000000000000000000000000000000000004"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2567,8 +2503,7 @@
           "0x0",
           "0x6342000000000000000000000000000000000004",
           "0x94dbba"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2581,8 +2516,7 @@
         "pc": 73,
         "stack": [
           "0x1"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 2,
@@ -2593,8 +2527,7 @@
         ],
         "op": "TIMESTAMP",
         "pc": 74,
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2608,8 +2541,7 @@
         "returnData": "0x09416ebd0000000000000000000000000000000000000000000000000000000000000001",
         "stack": [
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2621,8 +2553,7 @@
         "op": "PUSH32",
         "pc": 30,
         "returnData": "0x09416ebd0000000000000000000000000000000000000000000000000000000000000001",
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2636,8 +2567,7 @@
         "returnData": "0x09416ebd0000000000000000000000000000000000000000000000000000000000000001",
         "stack": [
           "0x15f9528000000000000000000000000000000000000000000000000000000000"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2652,8 +2582,7 @@
         "stack": [
           "0x15f9528000000000000000000000000000000000000000000000000000000000",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2665,8 +2594,7 @@
         "op": "PUSH1",
         "pc": 73,
         "returnData": "0x09416ebd0000000000000000000000000000000000000000000000000000000000000001",
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       },
       {
         "depth": 1,
@@ -2680,8 +2608,7 @@
         "returnData": "0x09416ebd0000000000000000000000000000000000000000000000000000000000000001",
         "stack": [
           "0x20"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2696,8 +2623,7 @@
         "stack": [
           "0x20",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2713,8 +2639,7 @@
           "0x20",
           "0x0",
           "0x4"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2731,8 +2656,7 @@
           "0x0",
           "0x4",
           "0x0"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2750,8 +2674,7 @@
           "0x4",
           "0x0",
           "0x6342000000000000000000000000000000000004"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2770,8 +2693,7 @@
           "0x0",
           "0x6342000000000000000000000000000000000004",
           "0x97d99c"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2785,8 +2707,7 @@
         "returnData": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "stack": [
           "0x1"
-        ],
-        "stateGasReservoir": 0
+        ]
       },
       {
         "depth": 1,
@@ -2798,8 +2719,7 @@
         "op": "STOP",
         "pc": 103,
         "returnData": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "stack": [],
-        "stateGasReservoir": 0
+        "stack": []
       }
     ]
   },

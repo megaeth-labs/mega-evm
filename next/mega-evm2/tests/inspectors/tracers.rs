@@ -221,13 +221,15 @@ fn inspector_struct_log_js_and_opcode_counter_see_the_same_steps() {
         }
         // The opcode counter counts every step of a defined opcode, and charges each opcode but
         // a call or a creation (whose charge it nets of the child) what the struct logs cost it.
+        // A step that runs out of gas costs 0 in the struct logs, as every exceptional halt does,
+        // and the gas it had, which the halt consumes, in the opcode counter.
         let mut by_op = BTreeMap::<String, (u64, u64)>::new();
         for s in steps {
             let op = s["op"].as_str().unwrap();
             if !op.starts_with("opcode ") {
                 let entry = by_op.entry(op.to_string()).or_default();
                 entry.0 += 1;
-                entry.1 += s["gasCost"].as_u64().unwrap();
+                entry.1 += out_of_gas_cost(s).unwrap_or_else(|| s["gasCost"].as_u64().unwrap());
             }
         }
         let counted: BTreeMap<String, (u64, u64)> = counts
@@ -446,8 +448,9 @@ fn inspector_parity_trace_state_diff_and_vm_trace() {
             "{name}: the state diff {diffed:?} misses one of {in_prestate:?}"
         );
         // The VM trace: one op per struct-log step, in execution order with each sub after the op
-        // that started it, costing what the struct logs cost it; a keyless deployment's creation
-        // is its dispatcher's sub.
+        // that started it, costing what the struct logs cost it, but a step that runs out of gas,
+        // which costs 0 in the struct logs and the gas it had in the VM trace; a keyless
+        // deployment's creation is its dispatcher's sub.
         fn costs(vm: &Value, out: &mut Vec<u64>) {
             for o in vm["ops"].as_array().into_iter().flatten() {
                 out.push(o["cost"].as_u64().unwrap());
@@ -465,7 +468,7 @@ fn inspector_parity_trace_state_diff_and_vm_trace() {
             .unwrap()
             .iter()
             .filter(|s| s["op"] != json!("INVALID"))
-            .map(|s| s["gasCost"].as_u64().unwrap())
+            .map(|s| out_of_gas_cost(s).unwrap_or_else(|| s["gasCost"].as_u64().unwrap()))
             .collect();
         assert_eq!(vm_costs, struct_costs, "{name}: VM trace ops and their costs");
     }
@@ -907,7 +910,9 @@ fn inspector_spilled_sstore_costs_the_same_in_every_step_tracer() {
         let (sstore, next) = (&structs[at], &structs[at + 1]);
         assert_eq!(sstore["gasCost"], json!(cost), "{scenario}: struct log");
         assert_eq!(sstore["stateGasCost"], json!(101_440), "{scenario}: state gas beside it");
-        assert_eq!(sstore["stateGasReservoir"], json!(reservoir), "{scenario}: the reservoir");
+        // An empty reservoir is left out.
+        let shown = if reservoir == 0 { Value::Null } else { json!(reservoir) };
+        assert_eq!(sstore["stateGasReservoir"], shown, "{scenario}: the reservoir");
         let gas = sstore["gas"].as_u64().unwrap();
         assert_eq!(next["gas"], json!(gas - cost - spilled), "{scenario}: the spill");
         let vm: Vec<&Value> = traces["parity"]["vmTrace"]["ops"]
@@ -943,8 +948,9 @@ fn inspector_spilled_sstore_costs_the_same_in_every_step_tracer() {
 
 /// Gas detention under the step tracers: the withheld gas leaves the frame's gas at the volatile
 /// read, so the step that reads shows it as its cost, every later step shows only what detention
-/// leaves, and the step that crosses reads as an out-of-gas that cost what was left. The receipt
-/// bills none of the withheld gas.
+/// leaves, and the step that crosses reads as an out-of-gas, which costs 0 in the struct logs as
+/// every exceptional halt does (the VM trace costs it what was left,
+/// `inspector_parity_trace_state_diff_and_vm_trace`). The receipt bills none of the withheld gas.
 #[test]
 fn inspector_detention_step_costs() {
     let case =
@@ -962,7 +968,7 @@ fn inspector_detention_step_costs() {
     );
     let last = steps.last().unwrap();
     assert_eq!(last["error"], json!("Some(OutOfGas)"));
-    assert_eq!(last["gasCost"], last["gas"], "the crossing costs what detention left");
+    assert_eq!(last["gasCost"], json!(0), "the crossing is an exceptional halt");
     let billed = ran.outcome["receipt"]["gas_used"].as_u64().unwrap();
     assert!(
         read["gasCost"].as_u64().unwrap() > billed,
@@ -998,4 +1004,17 @@ impl TxFields for alloy_consensus::transaction::Recovered<op_evm2::OpTxEnvelope>
     fn to(&self) -> Option<Address> {
         alloy_consensus::Transaction::to(&**self)
     }
+}
+
+/// The cost outside the struct logs of a struct-log step that runs out of gas: the gas it had,
+/// which the halt consumes. The struct logs cost it 0, as they cost every exceptional halt.
+fn out_of_gas_cost(step: &Value) -> Option<u64> {
+    let error = step["error"].as_str()?;
+    let out_of_gas = error == "Some(OutOfGas)" ||
+        (error.ends_with("OOG)") && error != "Some(ReentrancySentryOOG)");
+    if !out_of_gas {
+        return None;
+    }
+    assert_eq!(step["gasCost"], json!(0), "an exceptional halt costs 0 in the struct logs: {step}");
+    Some(step["gas"].as_u64().unwrap())
 }

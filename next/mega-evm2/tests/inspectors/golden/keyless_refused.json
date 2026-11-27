@@ -67,13 +67,7 @@
   "js": {
     "block": 1,
     "error": "execution reverted",
-    "faults": [
-      [
-        "opcode c not defined",
-        1,
-        "execution reverted"
-      ]
-    ],
+    "faults": [],
     "frames": [],
     "from": "0x0000000000000000000000000000000000400000",
     "gas": 10000000,
@@ -158,13 +152,7 @@
     "{\n    frames: [],\n    steps: [],\n    faults: [],\n    step: function(log, db) {\n        this.steps.push([log.op.toString(), log.getDepth(), log.getPC(), log.getGas(),\n            log.getCost(), log.getRefund(), log.stack.length()]);\n    },\n    fault: function(log, db) {\n        this.faults.push([log.op.toString(), log.getDepth(), log.getError()]);\n    },\n    enter: function(frame) {\n        this.frames.push([\"enter\", frame.getType(), toHex(frame.getFrom()), toHex(frame.getTo()),\n            toHex(frame.getInput()), frame.getGas(), String(frame.getValue())]);\n    },\n    exit: function(res) {\n        this.frames.push([\"exit\", res.getGasUsed(), toHex(res.getOutput()), res.getError()]);\n    },\n    result: function(ctx, db) {\n        return {\n            type: ctx.type,\n            from: toHex(ctx.from),\n            to: toHex(ctx.to),\n            input: toHex(ctx.input),\n            gas: ctx.gas,\n            gasUsed: ctx.gasUsed,\n            gasPrice: String(ctx.gasPrice),\n            value: String(ctx.value),\n            block: ctx.block,\n            output: toHex(ctx.output),\n            error: ctx.error,\n            senderBalance: String(db.getBalance(ctx.from)),\n            senderNonce: db.getNonce(ctx.from),\n            toExists: db.exists(ctx.to),\n            toCode: toHex(db.getCode(ctx.to)),\n            frames: this.frames,\n            steps: this.steps,\n            faults: this.faults,\n        };\n    }\n}": {
       "block": 1,
       "error": "execution reverted",
-      "faults": [
-        [
-          "opcode c not defined",
-          1,
-          "execution reverted"
-        ]
-      ],
+      "faults": [],
       "frames": [],
       "from": "0x0000000000000000000000000000000000400000",
       "gas": 10000000,
@@ -300,8 +288,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 183600,
-        "stateGasReservoir": 0
+        "stateGasCost": 183600
       }
     ]
   },
@@ -320,8 +307,7 @@
         "op": "opcode 0xc not defined",
         "pc": 0,
         "stack": [],
-        "stateGasCost": 183600,
-        "stateGasReservoir": 0
+        "stateGasCost": 183600
       }
     ]
   },
