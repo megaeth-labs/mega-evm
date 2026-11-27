@@ -10,11 +10,15 @@ mod common;
 use alloy_consensus::{SignableTransaction, TxLegacy, transaction::Recovered};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256};
 use evm2::{
+    BaseEvmTypes, Evm, EvmConfigSelector, ExecutionConfig, Precompiles, SpecId,
     bytecode::Bytecode,
+    env::BlockEnvExt,
     evm::{AccountInfo, Db, InMemoryDB},
+    interpreter::{Host, InstrStop, MessageExt, op},
+    registry::TxRegistry,
 };
 use mega_evm2::{
-    TxLimits,
+    MegaSelector, MegaSpec, MegaTypes, TxLimits,
     error::{CandidateError, Refusal},
     factory::Simulation,
 };
@@ -81,4 +85,42 @@ fn test_a_block_session_runs_every_transaction_under_satins_limits() {
     assert!(matches!(refused, CandidateError::Refused(Refusal::Transaction(_))), "{refused:?}");
     assert!(refused.to_string().contains("data-size limit"), "{refused}");
     assert_eq!(simulated.evm().ext().limits, nothing);
+}
+
+/// A call frame may hold 2^32 - 1 bytes of memory, as in the reference (revm's `CfgEnv` default),
+/// not evm2's default of 100 MiB. Under the execution cap no transaction can pay for that much
+/// memory, so a frame given the gas runs on Satin's version directly: it stores a byte past
+/// 100 MiB, and the same frame under a 100 MiB limit halts.
+#[test]
+fn test_a_frames_memory_limit_is_the_references() {
+    const REFERENCE_FRAME_MEMORY_LIMIT: u64 = 4_294_967_295;
+    let version = mega_evm2::satin_version();
+    assert_eq!(version.memory_limit, REFERENCE_FRAME_MEMORY_LIMIT);
+    let engine = <MegaSelector as EvmConfigSelector<MegaTypes>>::execution_config(MegaSpec::Satin);
+    assert_eq!(engine.version().memory_limit, REFERENCE_FRAME_MEMORY_LIMIT);
+
+    // MSTORE8(101 MiB, 1), STOP: about 21.4 billion gas of memory expansion.
+    let mut code = vec![op::PUSH1, 1, op::PUSH4];
+    code.extend_from_slice(&(101u32 << 20).to_be_bytes());
+    code.extend([op::MSTORE8, op::STOP]);
+    let run = |memory_limit| {
+        let mut version = version;
+        version.memory_limit = memory_limit;
+        let mut evm = Evm::<BaseEvmTypes>::new_with_execution_config(
+            ExecutionConfig::for_spec_and_version(SpecId::OSAKA, version),
+            SpecId::OSAKA,
+            BlockEnvExt::default(),
+            TxRegistry::new(),
+            InMemoryDB::default(),
+            Precompiles::base(SpecId::OSAKA),
+        );
+        let mut message = MessageExt {
+            gas_limit: 30_000_000_000,
+            code: Bytecode::new_legacy(Bytes::from(code.clone())),
+            ..Default::default()
+        };
+        Host::execute_message(&mut evm, &mut message).unwrap().stop
+    };
+    assert_eq!(run(version.memory_limit), InstrStop::Stop);
+    assert_eq!(run(100 << 20), InstrStop::MemoryLimitOOG);
 }

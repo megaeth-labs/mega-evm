@@ -20,6 +20,9 @@ pub const TX_BODY_SIZE: u64 = 310;
 pub const TRANSFER_LOG_SIZE: u64 = 160;
 pub const HISTORY_ALLOWANCE_BYTES: u64 = 160;
 pub const EXECUTION_CAP: u64 = 200_000_000;
+/// The memory a call frame may hold, in bytes: the reference's limit, revm's `CfgEnv` default, not
+/// evm2's default of 100 MiB. Under [`EXECUTION_CAP`] a frame cannot pay for 100 MiB of memory.
+pub const FRAME_MEMORY_LIMIT: u64 = (1 << 32) - 1;
 /// The share of its remaining data-size, KV-update and state-growth budgets a frame passes to a
 /// child frame: 98/100.
 pub const FRAME_SHARE: (u64, u64) = (98, 100);

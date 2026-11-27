@@ -333,8 +333,9 @@ impl EvmConfigSelector<MegaTypes> for MegaSelector {
 }
 
 /// Satin's `Version`: Osaka features + EIP-8037/2780/7708, Amsterdam gas, Satin's state prices,
-/// 98/100 forward, 512 KiB / 1 MiB size limits, 200M execution cap, and no EIP-8037 total gas
-/// cap: a transaction's gas limit is bounded by the block's gas limit alone.
+/// 98/100 forward, 512 KiB / 1 MiB size limits, 200M execution cap, a frame memory limit of
+/// 2^32 - 1 bytes, and no EIP-8037 total gas cap: a transaction's gas limit is bounded by the
+/// block's gas limit alone.
 pub fn satin_version() -> Version {
     satin_version_at(CPSB)
 }
@@ -385,6 +386,7 @@ pub fn satin_version_at(cost_per_state_byte: u64) -> Version {
     v.tx_total_gas_cap = u64::MAX;
     v.max_code_size = 512 * 1024;
     v.max_initcode_size = 1024 * 1024;
+    v.memory_limit = FRAME_MEMORY_LIMIT;
     v.chain_id = 1;
     v
 }
