@@ -9,7 +9,8 @@ name: next
 #             The commands are next/diff/scripts/ci-local.sh (with the check that
 #             regen-reference.sh refuses an output directory or archive path in
 #             the corpus, the sample gate, its negative controls and the gate
-#             fault injection).
+#             fault injection). Also runs next/scripts/deslop-check.sh
+#             (deslop-please 0.1.6 architectural ratchet gate).
 # reference — daily, and pulls or pushes that touch what the reference check
 #             reads: next/reference/**, next/diff/data/**, next/diff/shared/**,
 #             next/diff/scripts/**, next/scripts/**, next/rust-toolchain.toml, or
@@ -108,6 +109,13 @@ jobs:
 
       - name: Install zstd
         run: bash next/scripts/install-zstd.sh
+
+      - name: Install deslop-please
+        working-directory: mega-evm/next
+        run: cargo install deslop-please --version =0.1.6 --locked
+
+      - name: Check architectural lint ratchet
+        run: bash next/scripts/deslop-check.sh
 
       - name: Fmt, clippy, test, no_std, the sample gate, its controls and faults
         env:
