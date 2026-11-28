@@ -112,7 +112,11 @@ jobs:
 
       - name: Install deslop-please
         working-directory: mega-evm/next
-        run: cargo install deslop-please --version =0.1.6 --locked
+        # deslop-please indexes through `rust-analyzer scip`; next/rust-toolchain.toml installs
+        # only rustfmt and clippy, so add the pinned toolchain's rust-analyzer here.
+        run: |
+          rustup component add rust-analyzer
+          cargo install deslop-please --version =0.1.6 --locked
 
       - name: Check architectural lint ratchet
         run: bash next/scripts/deslop-check.sh
