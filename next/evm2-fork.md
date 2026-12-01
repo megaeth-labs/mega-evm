@@ -1,6 +1,7 @@
 # The thin evm2 fork
 
-`next/` builds against a thin fork of [alloy-rs/evm2](https://github.com/alloy-rs/evm2): [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), branch `cz/feat/thin-fork-v6` (`a782c390`).
+`next/` builds against a thin fork of [alloy-rs/evm2](https://github.com/alloy-rs/evm2): [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2), on its `main` (`a782c390`).
+The series' branches (this one's is `cz/feat/thin-fork-v6`; the earlier ones are below) are on [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), the repository the earlier pins name and the one pull requests to upstream come from ([Moving the pin](#moving-the-pin)).
 `evm2-fork.env` holds the pin (`EVM2_FORK_REPO`, `EVM2_FORK_REV`); it is the only place CI reads it from.
 The series sits on upstream `39e30c25`, upstream `main` on 2026-11-26: a build commit for the engine's toolchain ([Build](#build)), thirteen patches of evm2 (the table below) and two of `evm2-inspectors`' step tracers ([Inspector patches](#inspector-patches)).
 Since the previous base, `e681662b`, upstream has added `Host::execute_call`, which runs a call message from outside an interpreter frame with the call opcodes' charges ([#1081](https://github.com/alloy-rs/evm2/pull/1081)).
@@ -399,7 +400,9 @@ Textual conflicts are the easy part; these are the checks a clean merge does not
 ## Moving the pin
 
 CI checks the pin out from `EVM2_FORK_REPO` by hash (`scripts/fetch-evm2-fork.sh`), without credentials.
-Push the new commit to the public fork first, then set `EVM2_FORK_REV`; a pin that was never pushed fails the step "Check out the evm2 fork at its pin".
+Push the new commit to [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2) first, then set `EVM2_FORK_REV`; a pin that was never pushed fails the step "Check out the evm2 fork at its pin".
 Keep the fork repository public.
 Rebase onto a new branch rather than force-pushing, so that every earlier pin stays fetchable.
+`megaeth-labs/evm2` refuses force pushes, and its `main` takes changes only through a reviewed pull request.
+Pull requests to upstream still come from [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), a GitHub fork of alloy-rs/evm2; `megaeth-labs/evm2` is not a GitHub fork, so it cannot open one.
 Local builds use the checkout next to this repository (`../evm2` from the repository root).

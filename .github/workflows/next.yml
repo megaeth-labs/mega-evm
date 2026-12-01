@@ -30,7 +30,8 @@ name: next
 # coverage  — every pull request and push that touches next/** or this file, and daily.
 #             Runs next/scripts/coverage.sh (branch coverage of the engine crates under
 #             the unit tests and the sample gate) and uploads lcov.info to Codecov with
-#             the flag `next`. The upload never fails the job (a fork has no token).
+#             the flag `next`, authenticated by OIDC. The upload never fails the job (a
+#             pull request from a fork gets no OIDC token).
 # mutants   — pull requests: cargo-mutants on the engine lines the pull request changes; a
 #             surviving or timed-out mutant that diff/mutants/suppressions.toml does not
 #             list fails the job, as does a run that is not complete: one that reaches its
@@ -327,6 +328,10 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # Replaces the workflow's permissions: the Codecov upload below needs an OIDC token.
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: mega-evm
@@ -369,16 +374,17 @@ jobs:
           if-no-files-found: error
 
       - name: Upload coverage to Codecov
-        # The token is a repository secret: a pull request from a fork has none, and then
+        # Authenticated by OIDC, as in coverage.yml, so no repository secret is needed. A run
+        # that gets no OIDC token, such as a pull request from a fork, does not fail the job:
         # the report stays in the artifact above.
         uses: codecov/codecov-action@v5
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
           disable_search: true
           fail_ci_if_error: false
           files: mega-evm/next/target/coverage/next/lcov.info
           flags: next
           name: next
+          use_oidc: true
           verbose: true
 
   mutants:
