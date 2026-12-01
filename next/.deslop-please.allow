@@ -1,12 +1,8 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
 module-cycle mega_evm2::block,mega_evm2::block_hashes,mega_evm2::chain,mega_evm2::detention,mega_evm2::eip7702,mega_evm2::error,mega_evm2::intercept,mega_evm2::keyless,mega_evm2::ledger,mega_evm2::oracle,mega_evm2::regular_check,mega_evm2::salt,mega_evm2::satin_ext,mega_evm2::system_contracts,mega_evm2::tx
-module-cycle mega_evm2_diff::driver,mega_evm2_diff::replay
-module-cycle op_evm2::evm,op_evm2::handler,op_evm2::precompiles
 tangle mega_evm2::MAP,mega_evm2::MODEXP,mega_evm2::MegaConfig,mega_evm2::MegaSelector,mega_evm2::MegaTypes,mega_evm2::Obs,mega_evm2::StartHooks,mega_evm2::beneficiary_read,mega_evm2::block_hashes::mega_blockhash,mega_evm2::call_refused_up_front,mega_evm2::call_value_cost,mega_evm2::count_start,mega_evm2::create2_short_of_salt,mega_evm2::detention::Volatile,mega_evm2::detention::after_sstore,mega_evm2::detention::allowance_at_start,mega_evm2::detention::before_commit,mega_evm2::detention::crossing_answer,mega_evm2::detention::det_built,mega_evm2::detention::hold_charge,mega_evm2::detention::hold_precompile,mega_evm2::detention::on_frame_built,mega_evm2::detention::on_resume,mega_evm2::detention::on_suspend,mega_evm2::detention::precompile_price_of,mega_evm2::detention::wrap_table,mega_evm2::intercept::answer_before,mega_evm2::intercept::hint_before,mega_evm2::intercept::is_intercepted,mega_evm2::intercept::remaining_compute_gas,mega_evm2::is_answered,mega_evm2::is_precompile,mega_evm2::keyless::before,mega_evm2::keyless::is_dispatched,mega_evm2::keyless::mega_keyless,mega_evm2::keyless::refuses_empty_deposit,mega_evm2::keyless::return_with,mega_evm2::keyless::run,mega_evm2::keyless::state_price,mega_evm2::kzg100k,mega_evm2::ledger::changed,mega_evm2::ledger::charge_history,mega_evm2::ledger::refill_history,mega_evm2::ledger::revert_with,mega_evm2::ledger::spend_history_withheld,mega_evm2::ledger::stop_frame,mega_evm2::max_call_depth,mega_evm2::mega_call,mega_evm2::mega_call_impl,mega_evm2::mega_callcode,mega_evm2::mega_create,mega_evm2::mega_create2,mega_evm2::mega_create_impl,mega_evm2::mega_delegatecall,mega_evm2::mega_log,mega_evm2::mega_selfbalance,mega_evm2::mega_selfdestruct,mega_evm2::mega_sload,mega_evm2::mega_slotnum,mega_evm2::mega_sstore,mega_evm2::mega_staticcall,mega_evm2::modexp_compare,mega_evm2::note_target_warmth,mega_evm2::precompile_map,mega_evm2::priced_table,mega_evm2::refusal_gas,mega_evm2::refuse_at_delegate,mega_evm2::refuse_on,mega_evm2::refuse_up_front,mega_evm2::refused_before_body,mega_evm2::refused_up_front,mega_evm2::refuses_load,mega_evm2::regular_check::Observed,mega_evm2::regular_check::checked,mega_evm2::regular_check::message_id,mega_evm2::regular_check::observe,mega_evm2::regular_check::on_code_deposit,mega_evm2::regular_check::on_forward,mega_evm2::regular_check::on_frame_built,mega_evm2::regular_check::on_merged,mega_evm2::regular_check::on_message_end,mega_evm2::regular_check::on_state_priced,mega_evm2::regular_check::running,mega_evm2::reprice,mega_evm2::reservoir_refills,mega_evm2::satin_ext::refused_here,mega_evm2::satin_table,mega_evm2::settle_call_refusal,mega_evm2::settle_refusal,mega_evm2::sstore_completed,mega_evm2::start_charge_or_hand_back,mega_evm2::static_gas,mega_evm2::stop_on_resume,mega_evm2::unchanged_original_slots
-tangle mega_evm2::ledger::Lite,mega_evm2::under_reference_rule
 field-leak mega_evm2::block::BlockSession::receipts
-field-leak mega_evm2::chain::ChainConfig::schedule
 field-leak mega_evm2::ledger::Lite::block_hashes
 field-leak mega_evm2::ledger::Lite::body_bytes
 field-leak mega_evm2::ledger::Lite::body_history
@@ -41,10 +37,6 @@ field-leak mega_evm2::ledger::Lite::tx_net
 field-leak mega_evm2::ledger::Lite::tx_start_bytes
 field-leak mega_evm2::ledger::Lite::tx_start_charge
 field-leak mega_evm2::ledger::Lite::tx_start_pending
-field-leak mega_evm2::regular_check::RegularGasCheck::frames
-field-leak mega_evm2::witness::Witness::accounts
-field-leak mega_evm2::witness::Witness::block_hashes
-field-leak mega_evm2::witness::Witness::codes
 wide-directory diff/shared/src/
 wide-directory mega-evm2/src/
 wide-directory mega-evm2/tests/

@@ -30,8 +30,7 @@ The main ones:
   `MegaTypes`, `MegaConfig`, `MegaSelector`, the opcode tables and the instructions and hooks they install know each other, as evm2's type-family wiring requires.
 - **Wide directories** (`mega-evm2/src/`, `mega-evm2/tests/`, `diff/shared/src/`) are the layout convention.
 
-A few entries are small fixable moves (one accessor or one moved item each).
-They stay listed until a change fixes them; that change then tightens the file.
+No entry is a pending fix: every one is accepted as it stands.
 
 ## Delivery self-check
 
