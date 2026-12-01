@@ -12,6 +12,7 @@ pub mod constants;
 pub mod precompiles;
 
 mod evm;
+mod factory;
 mod fast_lz;
 mod handler;
 mod l1block;
@@ -24,9 +25,10 @@ mod test_vectors;
 mod tests;
 
 pub use evm::{
-    OpBlockEnvExt, OpConfig, OpConfigSelector, OpEvm, OpEvmExt, OpEvmFactory, OpEvmTypes,
-    OpTxResultExt, OpTypes, op_execution_config, op_version,
+    OpBlockEnvExt, OpConfig, OpConfigSelector, OpEvm, OpEvmExt, OpEvmTypes, OpTxResultExt, OpTypes,
+    op_execution_config, op_version,
 };
+pub use factory::OpEvmFactory;
 pub use fast_lz::flz_compress_len;
 pub use handler::{
     OpHandlerHooks, OpTxError, PreparedDeposit, execute_deposit_tx, op_tx_registry,

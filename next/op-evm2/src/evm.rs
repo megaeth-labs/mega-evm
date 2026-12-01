@@ -1,13 +1,10 @@
-//! OP EVM type family, configuration and factory.
+//! OP EVM type family and configuration.
 
-use crate::{L1BlockInfo, OpPrecompiles, OpSpecId, OpTxEnvelope, op_tx_registry};
+use crate::{L1BlockInfo, OpSpecId, OpTxEnvelope};
 use alloy_primitives::U256;
 use evm2::{
     Evm, EvmConfig, EvmConfigSelector, EvmTypes, EvmTypesHost, ExecutionConfig, OpcodeConfig,
-    SpecId, TxResult, Version,
-    env::BlockEnv,
-    evm::DynDatabase,
-    registry::{HandlerError, TxRegistry},
+    SpecId, Version, registry::HandlerError,
 };
 
 /// OP EVM instance.
@@ -16,8 +13,8 @@ pub type OpEvm<'a> = Evm<'a, OpEvmTypes>;
 /// An evm2 type family that executes OP Stack transactions with this crate's handlers.
 ///
 /// Implemented by [`OpEvmTypes`]. Downstream chains built on the OP Stack implement it for their
-/// own family (own spec ids, opcode configs and extensions) and reuse [`op_tx_registry`],
-/// [`OpHandlerHooks`](crate::OpHandlerHooks) and
+/// own family (own spec ids, opcode configs and extensions) and reuse
+/// [`op_tx_registry`](crate::op_tx_registry), [`OpHandlerHooks`](crate::OpHandlerHooks) and
 /// [`op_precompile_map`](crate::precompiles::op_precompile_map).
 pub trait OpTypes: EvmTypes<Tx = OpTxEnvelope, TxResultExt = OpTxResultExt> {
     /// Returns the OP hardfork whose rules `spec` inherits.
@@ -140,61 +137,4 @@ pub fn op_version(spec: OpSpecId, chain_id: u64) -> Version {
 /// Returns the execution config for `spec` with runtime `version` data.
 pub fn op_execution_config(spec: OpSpecId, version: Version) -> ExecutionConfig<OpEvmTypes> {
     ExecutionConfig::for_spec_and_version(spec, version)
-}
-
-/// OP EVM factory.
-///
-/// Inherent methods mirror reth's evm2 `EvmFactory` trait without depending on reth.
-#[derive(Clone, Debug, Default)]
-pub struct OpEvmFactory;
-
-impl OpEvmFactory {
-    /// Returns the evm2 [`Version`] for `spec` and `chain_id`.
-    pub fn version(&self, spec: OpSpecId, chain_id: u64) -> Version {
-        op_version(spec, chain_id)
-    }
-
-    /// Returns the execution config for `spec` with runtime `version` data.
-    pub fn execution_config(
-        &self,
-        spec: OpSpecId,
-        version: Version,
-    ) -> ExecutionConfig<OpEvmTypes> {
-        op_execution_config(spec, version)
-    }
-
-    /// Returns the transaction registry for `spec`.
-    pub fn tx_registry(&self, spec: OpSpecId) -> TxRegistry<OpEvmTypes, TxResult<OpEvmTypes>> {
-        op_tx_registry(spec)
-    }
-
-    /// Returns the precompiles for `spec`.
-    pub fn precompiles(&self, spec: OpSpecId) -> OpPrecompiles {
-        OpPrecompiles::new(spec)
-    }
-
-    /// Installs the OP precompiles for the EVM's active spec.
-    pub fn configure_evm(&self, evm: &mut OpEvm<'_>) {
-        let spec = evm.config_spec_id();
-        evm.set_precompiles(self.precompiles(spec));
-    }
-
-    /// Creates a configured OP EVM.
-    pub fn create_evm<'a>(
-        &self,
-        spec: OpSpecId,
-        version: Version,
-        block: BlockEnv<OpEvmTypes>,
-        db: impl DynDatabase + 'a,
-    ) -> OpEvm<'a> {
-        Evm::new_with_execution_config_and_ext(
-            self.execution_config(spec, version),
-            spec,
-            block,
-            self.tx_registry(spec),
-            db,
-            self.precompiles(spec),
-            OpEvmExt::default(),
-        )
-    }
 }
