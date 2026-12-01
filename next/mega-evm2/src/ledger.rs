@@ -431,13 +431,26 @@ impl Lite {
         self.exempt = true;
         self.frames[0].budget = [u64::MAX; 3];
         self.is_system = true;
-        if crate::under_reference_rule(self, crate::ReferenceRule::DepositHistoryExempt) {
+        if self.under_reference_rule(ReferenceRule::DepositHistoryExempt) {
             self.prices_history = false;
             self.body_history = 0;
             self.body_bytes = 0;
         }
         self.detention.cap = u64::MAX;
         self.detention.oracle_cap = u64::MAX;
+    }
+
+    /// Whether the engine runs under the implementation under review's rule `rule` instead of its
+    /// own (`reference_rules`, comparison only); always `false` without the `compare` feature.
+    #[cfg(feature = "compare")]
+    pub(crate) fn under_reference_rule(&self, rule: ReferenceRule) -> bool {
+        self.reference_rules.contains(&rule)
+    }
+
+    #[cfg(not(feature = "compare"))]
+    #[inline(always)]
+    pub(crate) fn under_reference_rule(&self, _: ReferenceRule) -> bool {
+        false
     }
 
     pub fn draw(&mut self, delta: [i64; 3]) -> Option<(u8, u64)> {

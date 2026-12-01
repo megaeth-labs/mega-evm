@@ -515,16 +515,10 @@ pub fn mega_slotnum(_cx: _) -> Result<out> {
 }
 
 /// Whether the engine runs under the implementation under review's rule `rule` instead of its own
-/// (`Lite::reference_rules`, comparison only); always `false` without the `compare` feature.
-#[cfg(feature = "compare")]
-pub(crate) fn under_reference_rule(ext: &Lite, rule: ReferenceRule) -> bool {
-    ext.reference_rules.contains(&rule)
-}
-
-#[cfg(not(feature = "compare"))]
+/// ([`Lite::under_reference_rule`]); always `false` without the `compare` feature.
 #[inline(always)]
-pub(crate) fn under_reference_rule(_: &Lite, _: ReferenceRule) -> bool {
-    false
+pub(crate) fn under_reference_rule(ext: &Lite, rule: ReferenceRule) -> bool {
+    ext.under_reference_rule(rule)
 }
 
 // ---------------------------------------------------------------------------------------------
