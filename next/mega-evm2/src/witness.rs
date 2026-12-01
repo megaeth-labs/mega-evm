@@ -292,6 +292,11 @@ impl Witness {
         self.codes.get(code_hash)
     }
 
+    /// The hash of block `number`, when the witness holds it.
+    pub fn block_hash(&self, number: u64) -> Option<B256> {
+        self.block_hashes.get(&number).copied()
+    }
+
     /// Every block hash the witness holds, by number.
     pub const fn block_hashes(&self) -> &BTreeMap<u64, B256> {
         &self.block_hashes
@@ -375,8 +380,8 @@ impl Database for WitnessDb {
     }
 
     fn get_account(&mut self, address: &Address) -> Result<Option<AccountInfo>, Self::Error> {
-        match self.witness.accounts.get(address) {
-            Some(info) => Ok(info.clone()),
+        match self.witness.account(address) {
+            Some(info) => Ok(info.cloned()),
             None => Err(MissingEvidence(Evidence::Account(*address))),
         }
     }
@@ -385,15 +390,11 @@ impl Database for WitnessDb {
         if *code_hash == KECCAK256_EMPTY || code_hash.is_zero() {
             return Ok(Bytecode::default());
         }
-        self.witness
-            .codes
-            .get(code_hash)
-            .cloned()
-            .ok_or(MissingEvidence(Evidence::Code(*code_hash)))
+        self.witness.code(code_hash).cloned().ok_or(MissingEvidence(Evidence::Code(*code_hash)))
     }
 
     fn get_storage(&mut self, address: &Address, key: &U256) -> Result<U256, Self::Error> {
-        match self.witness.accounts.get(address) {
+        match self.witness.account(address) {
             // An account the chain did not hold has no storage: zero, with no lookup.
             Some(None) => Ok(U256::ZERO),
             Some(Some(_)) => self
@@ -405,8 +406,8 @@ impl Database for WitnessDb {
     }
 
     fn get_block_hash(&mut self, number: &U256) -> Result<B256, Self::Error> {
-        let held = u64::try_from(*number).ok().and_then(|n| self.witness.block_hashes.get(&n));
-        held.copied().ok_or(MissingEvidence(Evidence::BlockHash(*number)))
+        let held = u64::try_from(*number).ok().and_then(|n| self.witness.block_hash(n));
+        held.ok_or(MissingEvidence(Evidence::BlockHash(*number)))
     }
 }
 
