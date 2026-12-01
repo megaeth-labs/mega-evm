@@ -8,6 +8,8 @@
 #[path = "../shared/blockdb.rs"]
 pub mod blockdb;
 
+pub use crate::driver::{factory, gate_chain};
+
 use crate::{
     driver::{Frames, changed_json, collect_changes, render_outcome},
     invariant,
@@ -25,8 +27,7 @@ use evm2::{
 };
 use mega_evm2::{
     MegaTypes, SaltCapacities, SaltSnapshot, SnapshotId,
-    chain::{BootstrapInput, ChainConfig},
-    factory::{BlockHeader, BlockInput, BlockServices, ParentContext, SatinFactory, Simulation},
+    factory::{BlockHeader, BlockInput, BlockServices, ParentContext, Simulation},
     ledger::*,
     oracle::OracleServices,
 };
@@ -107,24 +108,6 @@ pub fn block_env(h: &Header) -> BlockEnv<MegaTypes> {
 
 pub fn new_evm(h: &Header, chain_id: u64, db: Evm2Db) -> Evm<'static, MegaTypes> {
     new_evm_under(h, chain_id, db, &[])
-}
-
-/// The chain the gates execute the recorded blocks on: Satin and every fork below it active from
-/// genesis (so every recorded block is a Satin block in which nothing activates), the recorded
-/// block's chain id, and placeholder registry bootstrap values (no recorded block deploys the
-/// registry).
-pub fn gate_chain(chain_id: u64) -> ChainConfig {
-    let bootstrap = BootstrapInput {
-        initial_sequencer: Some(Address::repeat_byte(0x5e)),
-        initial_admin: Some(Address::repeat_byte(0xad)),
-        min_rotation_delay: Some(1),
-    };
-    ChainConfig::satin_from_genesis(chain_id, bootstrap).expect("the gate chain is valid")
-}
-
-/// The engine's factory on [`gate_chain`].
-pub fn factory(chain_id: u64) -> SatinFactory {
-    SatinFactory::new(gate_chain(chain_id))
 }
 
 /// The SALT snapshot the gates execute the recorded block `h` on: the recording carries no

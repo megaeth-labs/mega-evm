@@ -16,6 +16,8 @@ use evm2::{
 };
 use mega_evm2::{
     MegaTypes,
+    chain::{BootstrapInput, ChainConfig},
+    factory::SatinFactory,
     ledger::*,
     oracle::{OracleAnswers, OracleServices, RecordingOracle},
     salt::*,
@@ -31,6 +33,24 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 /// Satin's transaction limits and detention cap, which a scenario's own `limits` override.
 pub const DEFAULT_LIMITS: [u64; 3] = mega_evm2::TxLimits::SATIN.tx;
 pub const DEFAULT_DETENTION_CAP: u64 = mega_evm2::TxLimits::SATIN.cap;
+
+/// The chain the gates execute the scenarios and the recorded blocks on: Satin and every fork
+/// below it active from genesis (so every recorded block is a Satin block in which nothing
+/// activates), the chain id `chain_id`, and placeholder registry bootstrap values (no recorded
+/// block deploys the registry).
+pub fn gate_chain(chain_id: u64) -> ChainConfig {
+    let bootstrap = BootstrapInput {
+        initial_sequencer: Some(Address::repeat_byte(0x5e)),
+        initial_admin: Some(Address::repeat_byte(0xad)),
+        min_rotation_delay: Some(1),
+    };
+    ChainConfig::satin_from_genesis(chain_id, bootstrap).expect("the gate chain is valid")
+}
+
+/// The engine's factory on [`gate_chain`].
+pub fn factory(chain_id: u64) -> SatinFactory {
+    SatinFactory::new(gate_chain(chain_id))
+}
 
 pub fn status_of(stop: InstrStop) -> String {
     if stop.is_success() {
@@ -368,7 +388,7 @@ fn evm_under(
         salt.insert(site_bucket(*a, *k), *capacity);
     }
     // The scenarios sign for the chain id of Satin's version as the engine defines it.
-    let mut evm = crate::replay::factory(mega_evm2::satin_version().chain_id)
+    let mut evm = factory(mega_evm2::satin_version().chain_id)
         .simulated_evm(block, database, Arc::new(salt), oracle, &simulation)
         .expect("a Satin block");
     // The harness's fixture switch: off, evm2 skips the storage read of an account the database
