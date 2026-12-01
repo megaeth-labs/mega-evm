@@ -124,6 +124,11 @@ impl RegularGasCheck {
         self.frames.push(Followed { message, last: pools, returned: Handed::default() });
     }
 
+    /// Whether the running frame is followed and runs the message `message`.
+    fn follows(&self, message: usize) -> bool {
+        self.frames.last().is_some_and(|f| f.message == message)
+    }
+
     /// The running frame has `pools` at `at`: no more regular gas, and no more gas in all, than
     /// it had at the last observation and its children handed back since; and the transaction's
     /// charges still at least its give-backs.
@@ -184,7 +189,7 @@ impl RegularGasCheck {
             ));
         }
         self.ended = Some((message, handed));
-        if self.frames.last().is_none_or(|f| f.message != message) {
+        if !self.follows(message) {
             let what = if answered { "answer" } else { "message without a frame" };
             if !halted && (pools.regular > forward || answered && pools.regular != forward) {
                 self.violations.push(format!(
@@ -276,9 +281,7 @@ pub fn on_code_deposit(
     msg: &Message<MegaTypes>,
     gas: &GasTracker,
 ) {
-    if !checked(evm) ||
-        evm.ext().regular_check.frames.last().is_none_or(|f| f.message != message_id(msg))
-    {
+    if !checked(evm) || !evm.ext().regular_check.follows(message_id(msg)) {
         return;
     }
     observe(evm, gas, "code deposit charges");
