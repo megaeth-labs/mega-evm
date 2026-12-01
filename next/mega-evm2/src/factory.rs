@@ -283,7 +283,7 @@ impl SatinFactory {
         }
         if let Some(fork) = Fork::UNSUPPORTED_UNDER_SATIN
             .into_iter()
-            .find(|fork| self.config.schedule().is_active(*fork, timestamp))
+            .find(|fork| self.config.is_active(*fork, timestamp))
         {
             return Err(BlockError::input(InputError::UnsupportedFork { fork, timestamp }));
         }

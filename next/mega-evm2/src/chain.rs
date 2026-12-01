@@ -490,6 +490,11 @@ impl ChainConfig {
         self.schedule.get(Fork::Satin)
     }
 
+    /// Whether `fork` is active at `timestamp`: scheduled, at or before it.
+    pub fn is_active(&self, fork: Fork, timestamp: u64) -> bool {
+        self.schedule.is_active(fork, timestamp)
+    }
+
     /// Whether Satin is active from genesis: `satinTime` at or before the genesis timestamp
     /// (`SATIN-ACT-012`). Such a chain has no block in which Satin activates.
     pub fn satin_from_genesis_block(&self) -> bool {
