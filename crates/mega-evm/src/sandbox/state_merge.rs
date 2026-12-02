@@ -147,7 +147,10 @@ fn apply_sandbox_state_journaled_inner<DB: AlloyDatabase>(
         // Nonce diff (one NonceChange entry per increment for correct revert).
         let nonce_diff = sandbox_account.info.nonce - parent_nonce;
         for _ in 0..nonce_diff {
-            journal.inner.journal.push(JournalEntry::NonceChange { address: *address });
+            journal.inner.journal.push(JournalEntry::NonceChange {
+                address: *address,
+                previous_nonce: parent_nonce,
+            });
         }
         if nonce_diff > 0 {
             journal.inner.state.get_mut(address).unwrap().info.nonce = sandbox_account.info.nonce;
@@ -351,7 +354,7 @@ mod tests {
     use revm::{
         context_interface::journaled_state::JournalTr,
         database::EmptyDB,
-        state::{Account, AccountInfo, EvmStorageSlot},
+        state::{Account, AccountInfo, EvmStorageSlot, TransactionId},
         Database, DatabaseCommit,
     };
 
@@ -365,6 +368,7 @@ mod tests {
             nonce: 1,
             code_hash,
             code: Some(code),
+            account_id: None,
         });
         account.mark_touch();
         account.mark_created();
@@ -381,9 +385,10 @@ mod tests {
         let mut sandbox_state = EvmState::default();
         sandbox_state.insert(deploy_addr, {
             let mut account = sandbox_created_account(Bytes::from_static(&[0x60, 0x00]));
-            account
-                .storage
-                .insert(U256::from(0), EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), 0));
+            account.storage.insert(
+                U256::from(0),
+                EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), TransactionId::ZERO),
+            );
             account
         });
 
@@ -395,9 +400,18 @@ mod tests {
         );
 
         JournalTr::checkpoint_revert(journal, checkpoint);
+        let deployed = journal
+            .inner
+            .state
+            .get(&deploy_addr)
+            .expect("legacy merge should remain present after checkpoint revert");
         assert!(
-            journal.inner.state.contains_key(&deploy_addr),
-            "pre-Rex5 keeps the legacy direct-merge semantics instead of journal rollback"
+            deployed.is_created(),
+            "pre-Rex5 checkpoint revert must preserve the direct-merged created status"
+        );
+        assert_ne!(
+            deployed.info.code_hash, KECCAK_EMPTY,
+            "pre-Rex5 checkpoint revert must preserve the directly merged deployed code"
         );
     }
 
@@ -423,6 +437,7 @@ mod tests {
                 nonce: 0,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             });
             acc.mark_touch();
             acc
@@ -435,6 +450,7 @@ mod tests {
                 nonce: 1,
                 code_hash: getter_code_hash,
                 code: None,
+                account_id: None,
             });
             acc.mark_cold();
             acc
@@ -454,6 +470,7 @@ mod tests {
                 nonce: 1,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             });
             acc.mark_touch();
             acc
@@ -462,8 +479,10 @@ mod tests {
         // Deploy address: new account with code and storage.
         sandbox_state.insert(deploy_addr, {
             let mut acc = sandbox_created_account(Bytes::from_static(&[0x60, 0x00]));
-            acc.storage
-                .insert(U256::from(0), EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), 0));
+            acc.storage.insert(
+                U256::from(0),
+                EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), TransactionId::ZERO),
+            );
             acc
         });
         sandbox_state.insert(getter_addr, {
@@ -472,8 +491,10 @@ mod tests {
                 nonce: 1,
                 code_hash: getter_code_hash,
                 code: Some(getter_code),
+                account_id: None,
             });
-            acc.storage.insert(read_only_slot, EvmStorageSlot::new(read_only_value, 0));
+            acc.storage
+                .insert(read_only_slot, EvmStorageSlot::new(read_only_value, TransactionId::ZERO));
             acc
         });
 
@@ -602,6 +623,7 @@ mod tests {
                 nonce: 1,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             })
         });
         let journal_len_before = journal.inner.journal.len();
@@ -614,6 +636,7 @@ mod tests {
                 nonce: 0,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             });
             account.mark_touch();
             account
@@ -655,9 +678,10 @@ mod tests {
         let mut sandbox_state = EvmState::default();
         sandbox_state.insert(deploy_addr, {
             let mut account = sandbox_created_account(Bytes::from_static(&[0x60, 0x00]));
-            account
-                .storage
-                .insert(deployed_slot, EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), 0));
+            account.storage.insert(
+                deployed_slot,
+                EvmStorageSlot::new_changed(U256::ZERO, U256::from(42), TransactionId::ZERO),
+            );
             account
         });
 
@@ -693,8 +717,11 @@ mod tests {
                 nonce: 0,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             });
-            account.storage.insert(storage_slot, EvmStorageSlot::new(original_storage, 0));
+            account
+                .storage
+                .insert(storage_slot, EvmStorageSlot::new(original_storage, TransactionId::ZERO));
             account
         });
         let checkpoint = JournalTr::checkpoint(journal);
@@ -764,6 +791,7 @@ mod tests {
                 nonce: 0,
                 code_hash: parent_code_hash,
                 code: Some(parent_code),
+                account_id: None,
             })
         });
 
@@ -777,6 +805,7 @@ mod tests {
                 nonce: 0,
                 code_hash: sandbox_code_hash,
                 code: Some(sandbox_code),
+                account_id: None,
             });
             acc.mark_touch();
             acc
@@ -806,6 +835,7 @@ mod tests {
                 // Non-empty code_hash but `code: None` — exactly the invariant violation.
                 code_hash: revm::primitives::keccak256([0x60u8, 0x00]),
                 code: None,
+                account_id: None,
             });
             acc.mark_touch();
             acc
@@ -833,6 +863,7 @@ mod tests {
                 nonce: 5,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             })
         });
 
@@ -891,6 +922,7 @@ mod tests {
                 nonce: 0,
                 code_hash: KECCAK_EMPTY,
                 code: None,
+                account_id: None,
             })
         });
 
@@ -906,5 +938,79 @@ mod tests {
         let error = apply_sandbox_state(&mut ctx, sandbox_state, signer)
             .expect_err("merge must reject selfdestruct without created marker");
         assert!(matches!(error, KeylessDeployError::InternalError), "unexpected error: {error:?}");
+    }
+
+    /// A nonce increment is journaled as one `NonceChange` per increment, counted from the
+    /// parent's nonce, as revm journals its own nonce bumps. A signer that already deployed once
+    /// (parent nonce 1) and is bumped to 2 by the sandbox records exactly one entry, and a revert
+    /// restores nonce 1.
+    #[test]
+    fn test_rex5_apply_sandbox_state_journals_one_nonce_change_per_increment() {
+        let signer = address!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0001");
+
+        let mut ctx = MegaContext::<_, EmptyExternalEnv>::new(EmptyDB::default(), MegaSpecId::REX5);
+        let journal = ctx.journal_mut();
+        journal.inner.state.insert(signer, {
+            let mut acc = Account::from(AccountInfo {
+                balance: U256::ZERO,
+                nonce: 1,
+                code_hash: KECCAK_EMPTY,
+                code: None,
+                account_id: None,
+            });
+            acc.mark_touch();
+            acc
+        });
+        let checkpoint = JournalTr::checkpoint(journal);
+        let journal_len_before = journal.inner.journal.len();
+
+        let mut sandbox_state = EvmState::default();
+        sandbox_state.insert(signer, {
+            let mut acc = Account::from(AccountInfo {
+                balance: U256::ZERO,
+                nonce: 2,
+                code_hash: KECCAK_EMPTY,
+                code: None,
+                account_id: None,
+            });
+            acc.mark_touch();
+            acc
+        });
+
+        apply_sandbox_state(&mut ctx, sandbox_state, signer).expect("apply should succeed");
+        let journal = ctx.journal_mut();
+        let nonce_changes = journal.inner.journal[journal_len_before..]
+            .iter()
+            .filter(|entry| {
+                matches!(entry, JournalEntry::NonceChange { address, .. } if *address == signer)
+            })
+            .count();
+        assert_eq!(nonce_changes, 1, "a 1 -> 2 increment journals exactly one NonceChange");
+        assert_eq!(journal.inner.state.get(&signer).unwrap().info.nonce, 2);
+
+        JournalTr::checkpoint_revert(journal, checkpoint);
+        assert_eq!(
+            journal.inner.state.get(&signer).unwrap().info.nonce,
+            1,
+            "a revert restores the parent nonce"
+        );
+    }
+
+    /// A sandbox CREATE merges only over an empty parent account: a parent nonce or a parent
+    /// code hash alone is enough to refuse it.
+    #[test]
+    fn test_ensure_sandbox_create_can_merge_refuses_a_nonce_or_code_alone() {
+        let code_hash = revm::primitives::keccak256([0x60, 0x00]);
+        assert!(ensure_sandbox_create_can_merge(0, KECCAK_EMPTY).is_ok(), "empty parent merges");
+        assert_eq!(
+            ensure_sandbox_create_can_merge(1, KECCAK_EMPTY),
+            Err(KeylessDeployError::InternalError),
+            "a parent with a nonce but no code is refused"
+        );
+        assert_eq!(
+            ensure_sandbox_create_can_merge(0, code_hash),
+            Err(KeylessDeployError::InternalError),
+            "a parent with code but nonce 0 is refused"
+        );
     }
 }

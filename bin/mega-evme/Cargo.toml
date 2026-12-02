@@ -9,6 +9,8 @@ repository.workspace = true
 description = "MegaETH executable EVM"
 readme = "README.md"
 default-run = "mega-evme"
+# The mainnet replay corpus is larger than crates.io accepts for a crate.
+exclude = ["tests/fixtures/corpus/", "tests/replay_corpus.rs"]
 
 [lints]
 workspace = true
@@ -48,7 +50,7 @@ op-alloy-rpc-types.workspace = true
 # misc
 clap = { workspace = true, features = ["default", "env"] }
 dirs.workspace = true
-reqwest = "0.12"
+reqwest = "0.13"
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -61,6 +63,7 @@ tracing-subscriber = { workspace = true, features = ["fmt", "env-filter", "std",
 [dev-dependencies]
 mega-evme = { path = ".", features = ["test-utils"] }
 rstest.workspace = true
+sha2.workspace = true
 wiremock.workspace = true
 
 [features]

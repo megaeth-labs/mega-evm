@@ -212,7 +212,6 @@ fn staged_config() -> MegaHardforkConfig {
         .with(MegaHardfork::Rex4, ForkCondition::Timestamp(800))
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(900))
         .with(MegaHardfork::Rex6, ForkCondition::Timestamp(1000))
-        .with(MegaHardfork::Rex7, ForkCondition::Timestamp(1100))
 }
 
 /// Each `is_*_active_at_timestamp` returns `true` at/after activation and `false` before, on a
@@ -230,50 +229,46 @@ fn staged_config() -> MegaHardforkConfig {
 fn test_hardfork_activation_predicates_are_true_at_activation() {
     let cfg = staged_config();
 
-    // MiniRex (hardfork.rs:192) — spec-introducing (MINI_REX). Shifting down lands on
+    // MiniRex (hardfork.rs:189) — spec-introducing (MINI_REX). Shifting down lands on
     // EQUIVALENCE, which is enabled at every timestamp, so only the `false` side catches it.
     assert!(!cfg.is_mini_rex_active_at_timestamp(99));
     assert!(cfg.is_mini_rex_active_at_timestamp(100));
 
-    // MiniRex1 (hardfork.rs:203) — alias fork, raw event query.
+    // MiniRex1 (hardfork.rs:200) — alias fork, raw event query.
     assert!(!cfg.is_mini_rex_1_active_at_timestamp(199));
     assert!(cfg.is_mini_rex_1_active_at_timestamp(200));
 
-    // MiniRex2 (hardfork.rs:213) — alias fork, raw event query.
+    // MiniRex2 (hardfork.rs:210) — alias fork, raw event query.
     assert!(!cfg.is_mini_rex_2_active_at_timestamp(299));
     assert!(cfg.is_mini_rex_2_active_at_timestamp(300));
 
-    // Rex (hardfork.rs:220).
+    // Rex (hardfork.rs:217).
     assert!(!cfg.is_rex_active_at_timestamp(399));
     assert!(cfg.is_rex_active_at_timestamp(400));
 
-    // Rex1 (hardfork.rs:227).
+    // Rex1 (hardfork.rs:224).
     assert!(!cfg.is_rex_1_active_at_timestamp(499));
     assert!(cfg.is_rex_1_active_at_timestamp(500));
 
-    // Rex2 (hardfork.rs:234).
+    // Rex2 (hardfork.rs:231).
     assert!(!cfg.is_rex_2_active_at_timestamp(599));
     assert!(cfg.is_rex_2_active_at_timestamp(600));
 
-    // Rex3 (hardfork.rs:241).
+    // Rex3 (hardfork.rs:238).
     assert!(!cfg.is_rex_3_active_at_timestamp(699));
     assert!(cfg.is_rex_3_active_at_timestamp(700));
 
-    // Rex4 (hardfork.rs:248).
+    // Rex4 (hardfork.rs:245).
     assert!(!cfg.is_rex_4_active_at_timestamp(799));
     assert!(cfg.is_rex_4_active_at_timestamp(800));
 
-    // Rex5 (hardfork.rs:255).
+    // Rex5 (hardfork.rs:252).
     assert!(!cfg.is_rex_5_active_at_timestamp(899));
     assert!(cfg.is_rex_5_active_at_timestamp(900));
 
-    // Rex6 (hardfork.rs:262).
+    // Rex6 (hardfork.rs:259).
     assert!(!cfg.is_rex_6_active_at_timestamp(999));
     assert!(cfg.is_rex_6_active_at_timestamp(1000));
-
-    // Rex7 (hardfork.rs:269).
-    assert!(!cfg.is_rex_7_active_at_timestamp(1099));
-    assert!(cfg.is_rex_7_active_at_timestamp(1100));
 }
 
 // ============================================================================
@@ -348,65 +343,16 @@ fn test_hardfork_schedule_testnet_arm_returns_testnet_schedule() {
 // * `pre_execution_check` boundary `>` checks (778/789/802/839): an at-limit value must return `Ok`
 //   (kills both `>`→`==` and `>`→`>=`, which error at equality); a strictly over-limit value must
 //   return the expected `Err`.
-// * `post_execution_update` (947) `==`→`!=` on the deposit-type check: a non-deposit tx must
-//   advance `block_da_size_used`; a deposit tx must not. The `!=` mutant inverts both.
+// * `post_execution_update_raw` deposit branch (`if !is_deposit`): a non-deposit call must advance
+//   `block_da_size_used`; a deposit call must not. A `!`-dropping mutant inverts both.
 // * `is_block_limit_reached` (1011-1019): one per-dimension test with only that dimension at `used
 //   == limit` (others strictly below) asserting `true` kills that clause's `>=`→`<` and the
 //   adjacent `||`→`&&` (only one true clause ⇒ `&&` collapses to false); an all-below test
 //   asserting `false` kills the whole-fn `->true`, and the per-dimension trues kill the whole-fn
 //   `->false`.
 
-use alloy_consensus::transaction::Recovered as MegaRecovered;
 use alloy_primitives::B256;
-use mega_evm::{BlockLimiter, BlockMegaTransactionOutcome, MegaHaltReason, MegaTransactionOutcome};
-use revm::{
-    context::result::{ExecutionResult, Output, SuccessReason},
-    state::EvmState,
-};
-
-/// Builds a `BlockMegaTransactionOutcome` wrapping the given recovered tx, with the supplied
-/// `da_size` and otherwise-zero usage, and a trivial `Success` execution result. Used to drive
-/// `post_execution_update` and observe how the deposit-type branch routes the da accounting.
-fn outcome_for(
-    tx: MegaRecovered<MegaTxEnvelope>,
-    da_size: u64,
-) -> BlockMegaTransactionOutcome<MegaRecovered<MegaTxEnvelope>> {
-    BlockMegaTransactionOutcome {
-        tx,
-        tx_size: 0,
-        da_size,
-        depositor: None,
-        inner: MegaTransactionOutcome {
-            result: ExecutionResult::<MegaHaltReason>::Success {
-                reason: SuccessReason::Stop,
-                gas_used: 0,
-                gas_refunded: 0,
-                logs: Vec::new(),
-                output: Output::Call(Bytes::new()),
-            },
-            state: EvmState::default(),
-            data_size: 0,
-            kv_updates: 0,
-            compute_gas_used: 0,
-            state_growth_used: 0,
-        },
-    }
-}
-
-/// A non-deposit (legacy, tx type 0) recovered transaction.
-fn legacy_recovered() -> MegaRecovered<MegaTxEnvelope> {
-    let tx = TxLegacy {
-        chain_id: Some(1),
-        nonce: 0,
-        gas_price: 1,
-        gas_limit: 21_000,
-        to: TxKind::Call(CONTRACT),
-        value: U256::ZERO,
-        input: Bytes::new(),
-    };
-    let signed = Signed::new_unchecked(tx, Signature::test_signature(), B256::ZERO);
-    MegaRecovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
-}
+use mega_evm::BlockLimiter;
 
 // ---------------------------------------------------------------------------
 // pre_execution_check boundaries
@@ -497,22 +443,23 @@ fn test_pre_execution_check_block_da_size_boundary() {
 }
 
 // ---------------------------------------------------------------------------
-// post_execution_update — deposit-type branch (947 `==`→`!=`)
+// post_execution_update_raw — deposit branch (`if !is_deposit` on the DA counter)
 // ---------------------------------------------------------------------------
 
-/// 947 (`outcome.tx.tx().ty() == DEPOSIT_TRANSACTION_TYPE`). A non-deposit (legacy) tx must
-/// advance `block_da_size_used` by `da_size`. Under the `==`→`!=` mutant the legacy type is
-/// (mis)classified as a deposit, so the da counter would stay at 0.
+/// The DA counter is the one dimension the deposit flag gates. Both polarities pinned: a
+/// non-deposit call must accumulate `da_size`, a deposit call must not — a mutant dropping or
+/// inverting the `!is_deposit` guard flips exactly one of the two.
 #[test]
-fn test_post_execution_update_advances_da_for_non_deposit() {
+fn test_post_execution_update_raw_da_gated_by_deposit_flag() {
     let mut limiter = BlockLimiter::new(BlockLimits::no_limits());
-    let outcome = outcome_for(legacy_recovered(), 1_234);
 
-    limiter.post_execution_update(&outcome).expect("post_execution_update should succeed");
+    limiter.post_execution_update_raw(0, 0, 1_234, 0, 0, 0, 0, false);
+    assert_eq!(limiter.block_da_size_used, 1_234, "a non-deposit call must accumulate da_size");
 
+    limiter.post_execution_update_raw(0, 0, 5_000, 0, 0, 0, 0, true);
     assert_eq!(
         limiter.block_da_size_used, 1_234,
-        "a non-deposit tx must accumulate da_size; the `==`→`!=` mutant would skip it (0)"
+        "a deposit call must leave the da counter untouched"
     );
 }
 

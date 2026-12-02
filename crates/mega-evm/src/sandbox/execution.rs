@@ -189,7 +189,7 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
     // Step 1: charge the fixed dispatch overhead (100K covers RLP decoding, sig recovery,
     // state filtering). Rex3+ also records it as compute gas.
     let cost = constants::rex2::KEYLESS_DEPLOY_OVERHEAD_GAS;
-    let has_sufficient_gas = gas.record_cost(cost);
+    let has_sufficient_gas = gas.record_regular_cost(cost);
     if !has_sufficient_gas {
         return make_halt!();
     }
@@ -370,7 +370,7 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
             nonce: 0,
             ..Default::default()
         };
-        let mut mega_tx = MegaTransaction::new(tx);
+        let mut mega_tx = crate::MegaTransaction(op_revm::OpTransaction::new(tx));
         mega_tx.enveloped_tx = Some(tx_bytes.clone());
         mega_tx
     };
@@ -448,7 +448,7 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
     // movement between the cap and this debit.
     let outer_gas_remaining = gas.remaining();
     if ctx.spec.is_enabled(MegaSpecId::REX5) {
-        let ok = gas.record_cost(effective_gas_limit);
+        let ok = gas.record_regular_cost(effective_gas_limit);
         debug_assert!(
             ok,
             "Rex5+ sandbox pre-debit must succeed: effective_gas_limit is capped to gas.remaining()",
@@ -526,8 +526,8 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
 
             // Dispatch ABI return shape. `Deployed` and `EmptyCode` both forward
             // constructor logs into the parent receipt (run-to-completion EVM side
-            // effect); `ExecutionFailed` (Revert / Halt) does not, because revm's
-            // own frame accounting already rolled the failed frame's logs back.
+            // effect); `ExecutionFailed` (Revert / Halt) does not, because a failed
+            // sandbox result reaches here with an empty log list.
             match completion {
                 SandboxCompletion::Deployed { gas_used, deploy_address: deployed, logs } => {
                     for log in logs {
@@ -633,7 +633,7 @@ fn build_fee_free_sandbox_deposit_tx(
         nonce: 0,
         ..Default::default()
     };
-    let mut mega_tx = MegaTransaction::new(tx);
+    let mut mega_tx = crate::MegaTransaction(op_revm::OpTransaction::new(tx));
     mega_tx.enveloped_tx = Some(raw_tx_bytes.clone());
     mega_tx.deposit.source_hash = SANDBOX_TX_SOURCE_HASH;
     mega_tx.deposit.mint = None;
@@ -841,8 +841,8 @@ impl<ExtEnvs: ExternalEnvTypes> LifecycleHook<ExtEnvs> {
 ///
 /// Logs naturally live on the completion variants where the EVM ran to a
 /// non-reverted exit (`Deployed` and `EmptyCode`). `ExecutionFailed` covers
-/// Revert / Halt — revm's own frame accounting already rolled those logs back,
-/// so there is nothing to forward.
+/// Revert / Halt, whose results arrive with an empty log list — see the note on
+/// that variant for why.
 #[derive(Debug)]
 pub enum SandboxOutcome {
     /// Sandbox EVM ran to a frame exit (success, empty-code success, revert, or
@@ -901,8 +901,8 @@ impl SandboxRun {
 /// `EmptyCode` into `ExecutionFailed { error: EmptyCodeDeployed }` so logs are
 /// dropped, preserving the frozen replay behavior.
 ///
-/// `ExecutionFailed` covers Revert / Halt. revm rolled the frame's logs back
-/// inside the sandbox; there is nothing to forward to the parent.
+/// `ExecutionFailed` covers Revert / Halt. Those results carry no logs by the time
+/// the sandbox hands them over, so there is nothing to forward to the parent.
 #[derive(Debug)]
 pub enum SandboxCompletion {
     /// Inner CREATE succeeded with non-empty runtime bytecode.
@@ -932,8 +932,13 @@ pub enum SandboxCompletion {
     ///
     /// Covers two cases that share an ABI wire shape but have different
     /// underlying reasons for not forwarding logs:
-    /// - `ExecutionResult::Revert` and `ExecutionResult::Halt` — revm already rolled the failed
-    ///   frame's logs back inside the sandbox; nothing exists to forward.
+    /// - `ExecutionResult::Revert` and `ExecutionResult::Halt` — a failed sandbox result carries
+    ///   no logs. A frame that fails during execution has them truncated by its checkpoint revert;
+    ///   a frame whose successful result is rewritten to a failure afterwards keeps them in the
+    ///   journal, and they are dropped where the transaction result is finalized. Either way the
+    ///   list is empty here. Note that the second case is the reason this cannot be phrased as
+    ///   "revm rolled them back" — on that path revm committed the frame and never sees the
+    ///   failure.
     /// - Pre-REX5 `EmptyCodeDeployed` — the constructor ran successfully and emitted logs, but
     ///   pre-REX5 deliberately drops them at this layer for replay parity. REX5+ uses
     ///   [`SandboxCompletion::EmptyCode`] to forward them instead.
@@ -1000,7 +1005,8 @@ fn process_sandbox_transact_result<E: core::fmt::Display + IsTxError>(
 
     match result {
         Ok(ResultAndState { result: exec_result, state: sandbox_state }) => match exec_result {
-            ExecutionResult::Success { gas_used, output, logs, .. } => {
+            ExecutionResult::Success { gas, output, logs, .. } => {
+                let gas_used = gas.tx_gas_used();
                 let revm::context::result::Output::Create(bytecode, Some(created_addr)) = output
                 else {
                     // Contract creation returned no address. The sandbox tx always asks for
@@ -1048,14 +1054,18 @@ fn process_sandbox_transact_result<E: core::fmt::Display + IsTxError>(
                     SandboxCompletion::Deployed { gas_used, deploy_address: created_addr, logs },
                 )
             }
-            ExecutionResult::Revert { gas_used, output } => completed(
-                sandbox_state,
-                SandboxCompletion::ExecutionFailed {
-                    gas_used,
-                    error: KeylessDeployError::ExecutionReverted { gas_used, output },
-                },
-            ),
-            ExecutionResult::Halt { gas_used, reason } => {
+            ExecutionResult::Revert { gas, output, .. } => {
+                let gas_used = gas.tx_gas_used();
+                completed(
+                    sandbox_state,
+                    SandboxCompletion::ExecutionFailed {
+                        gas_used,
+                        error: KeylessDeployError::ExecutionReverted { gas_used, output },
+                    },
+                )
+            }
+            ExecutionResult::Halt { gas, reason, .. } => {
+                let gas_used = gas.tx_gas_used();
                 // `FailedDeposit` on this path means op-revm's deposit `catch_error` wrapped a
                 // sandbox tx-validation failure into a synthetic halt. Runtime halts under the
                 // deposit-style sandbox tx are intercepted in `MegaHandler::execution_result`
@@ -1185,7 +1195,7 @@ fn charge_caller_materialization_pre_sandbox<DB: AlloyDatabase, ExtEnvs: Externa
             );
             KeylessDeployError::InternalError
         })?;
-    if !gas.record_cost(caller_storage_gas) {
+    if !gas.record_regular_cost(caller_storage_gas) {
         return Ok(Some(oog_frame_result(gas.limit(), return_memory_offset)));
     }
     // `record_deposit_caller_creation` can latch `has_exceeded_limit` to a non-frame-local
@@ -1262,7 +1272,7 @@ fn oog_frame_result(gas_limit: u64, return_memory_offset: &core::ops::Range<usiz
         InterpreterResult::new(
             InstructionResult::OutOfGas,
             Bytes::new(),
-            Gas::new_spent(gas_limit),
+            Gas::new_spent_with_reservoir(gas_limit, 0),
         ),
         return_memory_offset.clone(),
     ))
@@ -1446,8 +1456,7 @@ mod tests {
         let result: Result<ResultAndState<MegaHaltReason>, FakeTxErr> = Ok(ResultAndState {
             result: ExecutionResult::Success {
                 reason: revm::context::result::SuccessReason::Stop,
-                gas_used: 1,
-                gas_refunded: 0,
+                gas: revm::context::result::ResultGas::default().with_total_gas_spent(1),
                 logs: Vec::new(),
                 output: Output::Call(Bytes::new()),
             },
@@ -1474,8 +1483,7 @@ mod tests {
         let result: Result<ResultAndState<MegaHaltReason>, FakeTxErr> = Ok(ResultAndState {
             result: ExecutionResult::Success {
                 reason: revm::context::result::SuccessReason::Stop,
-                gas_used: 1,
-                gas_refunded: 0,
+                gas: revm::context::result::ResultGas::default().with_total_gas_spent(1),
                 logs: Vec::new(),
                 output: Output::Create(Bytes::from_static(&[0x60, 0x00]), None),
             },
@@ -1589,8 +1597,13 @@ mod tests {
         let mut ctx = MegaContext::<_, EmptyExternalEnv>::new(db, MegaSpecId::REX5);
         // Seed the journal cache directly so `get_account_nonce` finds the signer in
         // `journal.inner.state` and short-circuits before reaching the DB fallback.
-        let cached_info =
-            AccountInfo { nonce: 7, balance: U256::ZERO, code_hash: KECCAK_EMPTY, code: None };
+        let cached_info = AccountInfo {
+            nonce: 7,
+            balance: U256::ZERO,
+            code_hash: KECCAK_EMPTY,
+            code: None,
+            account_id: None,
+        };
         ctx.journal_mut().inner.state.insert(signer, cached_info.into());
 
         let nonce = get_account_nonce(&mut ctx, signer).expect("cache hit must not error");
@@ -1685,7 +1698,8 @@ mod tests {
         let signer = address!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0001");
         let bytecode = PrimitivesBytes::from_static(&[0x60, 0x00, 0x60, 0x00, 0xf3]);
         let code_hash = keccak256(&bytecode);
-        let signer_info = AccountInfo { nonce: 0, balance: U256::ZERO, code_hash, code: None };
+        let signer_info =
+            AccountInfo { nonce: 0, balance: U256::ZERO, code_hash, code: None, account_id: None };
         let db = LazyCodeSignerDb { signer, signer_info };
 
         let mut ctx = MegaContext::<_, crate::EmptyExternalEnv>::new(db, MegaSpecId::REX5);
@@ -1719,6 +1733,7 @@ mod tests {
             balance: U256::ZERO,
             code_hash,
             code: Some(Bytecode::new_raw(code_bytes)),
+            account_id: None,
         };
 
         let mut ctx =
@@ -1828,6 +1843,54 @@ mod tests {
         );
     }
 
+    /// The REX5 keyless-deploy sandbox runs as a fee-free deposit-like transaction, so its
+    /// balance precheck must ignore the gas price. Force a non-zero `gas_price` here (the
+    /// production caller always builds `gas_price = 0`) and pin that a signer holding exactly
+    /// `value` still clears the precheck: gating the fee-free branch one fork later would add
+    /// `gas_limit * gas_price` and reject the deploy.
+    #[test]
+    fn test_rex5_sandbox_balance_precheck_ignores_gas_price() {
+        use crate::test_utils::MemoryDatabase;
+        use alloy_primitives::{address, Bytes, TxKind, U256};
+        use revm::context::TxEnv;
+
+        let signer = address!("0x00000000000000000000000000000000000000aa");
+        let value = U256::from(100u64);
+        let gas_price: u128 = 7;
+        let gas_limit: u64 = 100_000;
+
+        let mut db = MemoryDatabase::default().account_balance(signer, value);
+
+        let tx = TxEnv {
+            caller: signer,
+            kind: TxKind::Create,
+            data: Bytes::from_static(&[0x60, 0x00, 0x60, 0x00, 0xf3]),
+            value,
+            gas_limit,
+            gas_price,
+            nonce: 0,
+            ..Default::default()
+        };
+        let mut sandbox_tx = crate::MegaTransaction(op_revm::OpTransaction::new(tx));
+        sandbox_tx.enveloped_tx = Some(Bytes::new());
+
+        let mut ctx = crate::MegaContext::new(&mut db, MegaSpecId::REX5);
+        let outcome = execute_keyless_deploy_sandbox(
+            &mut ctx,
+            sandbox_tx,
+            Some(EvmTxRuntimeLimits::from_spec(MegaSpecId::REX5)),
+        );
+        assert!(
+            !matches!(
+                outcome,
+                SandboxRun::Outcome(SandboxOutcome::Rejected(
+                    KeylessDeployError::InsufficientBalance
+                ))
+            ),
+            "REX5 must not charge the gas price in the sandbox balance precheck: {outcome:?}"
+        );
+    }
+
     const SPLIT_CREATE_CALLER: Address = Address::repeat_byte(0x20);
     const SPLIT_CREATE_SLOT: U256 = U256::from_limbs([2, 0, 0, 0]);
     const SPLIT_CREATE_CODE_LEN: u32 = 8_000;
@@ -1926,7 +1989,7 @@ mod tests {
             value: U256::ZERO,
             ..Default::default()
         };
-        let mut tx = MegaTransaction::new(tx_env);
+        let mut tx = crate::MegaTransaction(op_revm::OpTransaction::new(tx_env));
         tx.enveloped_tx = Some(Bytes::new());
         if spec.is_enabled(MegaSpecId::REX5) {
             tx.deposit.source_hash = SANDBOX_TX_SOURCE_HASH;
