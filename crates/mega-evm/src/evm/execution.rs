@@ -28,7 +28,7 @@ use revm::{
     },
     inspector::{
         handler::{frame_end, frame_start},
-        inspect_instructions, InspectorEvmTr, InspectorHandler,
+        InspectorEvmTr, InspectorHandler,
     },
     interpreter::{
         gas::{get_tokens_in_calldata, NON_ZERO_BYTE_MULTIPLIER_ISTANBUL},
@@ -41,6 +41,7 @@ use revm::{
     Inspector, Journal,
 };
 
+use super::inspect_instructions::inspect_instructions;
 use crate::{
     constants, dispatch_system_contract_interceptors, is_deposit_like_transaction,
     is_mega_system_transaction_with, limit::ACCOUNT_INFO_WRITE_SIZE, sent_from_system_address,
