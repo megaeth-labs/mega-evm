@@ -20,6 +20,7 @@ Use `--tracer` to pick a different tracer.
 
 When tracing is enabled, nested KeylessDeploy sandbox execution is included automatically: the inner CREATE and its child frames appear under the outer call to the KeylessDeploy system contract.
 No extra flag is required.
+A replay shows only the traced transaction's sandbox: the transactions before it in the block run untraced, so a sandbox they ran never appears, even when one of them is an earlier occurrence of the same transaction.
 
 ## Tracers
 

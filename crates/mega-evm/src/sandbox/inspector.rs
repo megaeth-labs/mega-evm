@@ -4,7 +4,11 @@
 //! [`SandboxInspector`] attached via [`crate::MegaContext::set_keyless_sandbox_hook`]
 //! sees every hook that revm's [`Inspector`] would see on the sandbox EVM, plus a paired
 //! [`sandbox_start`](SandboxInspector::sandbox_start) /
-//! [`sandbox_end`](SandboxInspector::sandbox_end) lifecycle. Hook signatures match revm's:
+//! [`sandbox_end`](SandboxInspector::sandbox_end) lifecycle. That includes
+//! [`frame_start`](SandboxInspector::frame_start) / [`frame_end`](SandboxInspector::frame_end)
+//! around each frame's `call` / `create` pair, and [`log_full`](SandboxInspector::log_full),
+//! which hands over the logging frame's interpreter and by default forwards to
+//! [`log`](SandboxInspector::log). Hook signatures match revm's:
 //! `&mut` inputs and override return values are forwarded, so a hook can rewrite inputs,
 //! short-circuit `CALL`/`CREATE`, and rewrite outcomes exactly as it could on a top-level
 //! EVM. A hook that only observes returns `None` from `call`/`create` (the default bodies),
@@ -249,8 +253,9 @@ pub trait SandboxInspector<ExtEnvs: ExternalEnvTypes> {
 
     /// Called before a frame's `call` / `create` dispatch, matching [`Inspector::frame_start`].
     ///
-    /// Returning `Some` skips the frame, including the [`Self::call`] / [`Self::create`] hook;
-    /// [`Self::frame_end`] still runs.
+    /// Returning `Some` skips the frame and its [`Self::call`] / [`Self::create`] hook;
+    /// [`Self::call_end`] / [`Self::create_end`] and then [`Self::frame_end`] still run on the
+    /// returned result.
     #[inline]
     fn frame_start(
         &mut self,
