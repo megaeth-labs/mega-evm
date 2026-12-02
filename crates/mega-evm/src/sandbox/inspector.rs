@@ -11,10 +11,18 @@
 //! [`log`](SandboxInspector::log). Hook signatures match revm's:
 //! `&mut` inputs and override return values are forwarded, so a hook can rewrite inputs,
 //! short-circuit `CALL`/`CREATE`, and rewrite outcomes exactly as it could on a top-level
-//! EVM. A hook that only observes returns `None` from `call`/`create` (the default bodies),
-//! leaves the `&mut` inputs and outcomes it is handed unchanged, and leaves interpreter and
-//! context state alone; that is what read-only means here, as it does for the outer EVM's
-//! inspector. [`InspectorBridge`] installs the handle as the sandbox EVM's inspector.
+//! EVM. A hook that only observes returns `None` from `frame_start`, `call` and `create` (the
+//! default bodies), leaves the `&mut` inputs and outcomes it is handed unchanged, and leaves
+//! interpreter and context state alone; that is what read-only means here, as it does for the
+//! outer EVM's inspector. [`InspectorBridge`] installs the handle as the sandbox EVM's inspector.
+//!
+//! One revm accessor writes through `&self`: [`CreateInputs::created_address`] caches the first
+//! address it computes, and frame creation later reads that cache instead of deriving the address
+//! from the creator's nonce. A hook that calls it before the frame exists (from `frame_start` or
+//! `create`) must pass the nonce frame creation will use, the creator's current account nonce in
+//! the sandbox journal, as `revm-inspectors`' `TracingInspector` does; a speculative nonce, such
+//! as the transaction's, moves the created contract. `create_end`'s outcome carries the address
+//! without that risk.
 //!
 //! # Contract
 //!

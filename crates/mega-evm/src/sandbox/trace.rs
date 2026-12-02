@@ -226,7 +226,8 @@ impl SandboxTrace {
 /// together with the identity of the outer `KeylessDeploy` frame that started it, until
 /// [`splice_sandbox_traces`] grafts it into the outer trace. Attach it via
 /// `set_keyless_sandbox_hook`; it implements [`SandboxInspector`] for every env type and never
-/// intervenes: `call` / `create` answer `None` and inputs and outcomes pass through untouched.
+/// intervenes: `frame_start` / `call` / `create` answer `None` and inputs and outcomes pass
+/// through untouched.
 ///
 /// Recording is per execution, so a tracer kept across transactions does not need a reset;
 /// splicing drains what was recorded, and [`Self::clear`] discards it. Do one or the other
