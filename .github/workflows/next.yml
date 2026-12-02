@@ -380,15 +380,18 @@ jobs:
         # Authenticated by OIDC, as in coverage.yml, so no repository secret is needed. A run
         # that gets no OIDC token, such as a pull request from a fork, does not fail the job:
         # the report stays in the artifact above.
+        # It runs inside the checkout, a git repository, so the CLI lists the network files with
+        # git, relative to the repository root, and the engine's files are recorded as next/...
         uses: codecov/codecov-action@v5
         with:
           disable_search: true
           fail_ci_if_error: false
-          files: mega-evm/next/target/coverage/next/lcov.info
+          files: next/target/coverage/next/lcov.info
           flags: next
           name: next
           use_oidc: true
           verbose: true
+          working-directory: mega-evm
 
   mutants:
     name: mutants (${{ github.event_name == 'pull_request' && 'pr' || 'push' }})
