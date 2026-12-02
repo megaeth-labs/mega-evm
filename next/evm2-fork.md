@@ -1,7 +1,9 @@
 # The thin evm2 fork
 
-`next/` builds against a thin fork of [alloy-rs/evm2](https://github.com/alloy-rs/evm2): [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2), on its `main` (`a782c390`).
-The series' branches (this one's is `cz/feat/thin-fork-v6`; the earlier ones are below) are on [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), the repository the earlier pins name and the one pull requests to upstream come from ([Moving the pin](#moving-the-pin)).
+`next/` builds against a thin fork of [alloy-rs/evm2](https://github.com/alloy-rs/evm2): [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2).
+The engine pins `a782c390`.
+The fork's `main` is `4faf5883`: that pin plus one repository commit, which sets the code owners, removes upstream's CI and automation, adds a notice to the README and adds the issue template for syncs, and changes no Rust source.
+The series' branches (this one's is `cz/feat/thin-fork-v6`; the earlier ones are below) stay on [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), the repository the earlier pins name and the one pull requests to upstream come from ([Moving the pin](#moving-the-pin)).
 `evm2-fork.env` holds the pin (`EVM2_FORK_REPO`, `EVM2_FORK_REV`); it is the only place CI reads it from.
 The series sits on upstream `39e30c25`, upstream `main` on 2026-11-26: a build commit for the engine's toolchain ([Build](#build)), thirteen patches of evm2 (the table below) and two of `evm2-inspectors`' step tracers ([Inspector patches](#inspector-patches)).
 Since the previous base, `e681662b`, upstream has added `Host::execute_call`, which runs a call message from outside an interpreter frame with the call opcodes' charges ([#1081](https://github.com/alloy-rs/evm2/pull/1081)).
@@ -325,7 +327,7 @@ Its first frame takes no nonce from the envelope that matters: an EIP-7702 trans
 
 ## Rules for the next rebase
 
-Rebase the series onto the upstream revision chosen for the engine (the node's pin, or upstream `main`), onto a new branch.
+Rebase the series onto the upstream revision chosen for the engine (the node's pin, or upstream `main`), onto a new branch of `megaeth-labs/evm2` ([Moving the pin](#moving-the-pin)).
 Textual conflicts are the easy part; these are the checks a clean merge does not make:
 
 - **Budget readers and state spills go through the seam.**
@@ -400,9 +402,23 @@ Textual conflicts are the easy part; these are the checks a clean merge does not
 ## Moving the pin
 
 CI checks the pin out from `EVM2_FORK_REPO` by hash (`scripts/fetch-evm2-fork.sh`), without credentials.
-Push the new commit to [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2) first, then set `EVM2_FORK_REV`; a pin that was never pushed fails the step "Check out the evm2 fork at its pin".
 Keep the fork repository public.
-Rebase onto a new branch rather than force-pushing, so that every earlier pin stays fetchable.
+Never force-push: every earlier pin must stay fetchable.
 `megaeth-labs/evm2` refuses force pushes, and its `main` takes changes only through a reviewed pull request.
+Each sync with upstream gets one tracking issue, opened from the [upstream-sync template](https://github.com/megaeth-labs/evm2/blob/main/.github/ISSUE_TEMPLATE/upstream-sync.md), which has the full checklist.
+The steps are:
+
+1. Create a new branch of `megaeth-labs/evm2` at the target upstream commit.
+   Do not build it on `RealiCZ/evm2`.
+2. Regenerate the repository commit on that base: it sets the code owners, removes upstream's CI and automation (including any workflow upstream added since), and adds the README notice and the issue template.
+3. Re-apply the series on top.
+4. Merge `main` into the branch with `-s ours`.
+5. Open a reviewed pull request into `main` and merge it with a merge commit.
+   Never squash or rebase it: that would leave the new pin outside `main`.
+6. Set `EVM2_FORK_REV` to a commit reachable from `main`.
+   Branches other than `main` can be deleted, so a pin that only a branch contains can stop being fetchable.
+
+Push the new commit to `megaeth-labs/evm2` before setting `EVM2_FORK_REV`; a pin that was never pushed fails the step "Check out the evm2 fork at its pin".
 Pull requests to upstream still come from [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), a GitHub fork of alloy-rs/evm2; `megaeth-labs/evm2` is not a GitHub fork, so it cannot open one.
+That repository also keeps this series' branch and the earlier series' branches, which earlier pins of this repository name.
 Local builds use the checkout next to this repository (`../evm2` from the repository root).
