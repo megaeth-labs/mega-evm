@@ -574,7 +574,7 @@ reviewer = "RealiCZ (cz)"
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/sandbox/execution.rs"
-line = 632
+line = 628
 column = 9
 mutant = "delete field gas_price from struct TxEnv expression in build_fee_free_sandbox_deposit_tx"
 justification = "Equivalent: the deposit-style sandbox TxEnv literal ends in ..Default::default(), and TxEnv::default() (TxEnvBuilder::new().build(), revm-context 18.0.3) has gas_price 0, so deleting the explicit gas_price: 0 builds an identical TxEnv."
@@ -584,7 +584,7 @@ reviewer = "RealiCZ (cz)"
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/sandbox/execution.rs"
-line = 633
+line = 629
 column = 9
 mutant = "delete field nonce from struct TxEnv expression in build_fee_free_sandbox_deposit_tx"
 justification = "Equivalent: the deposit-style sandbox TxEnv literal ends in ..Default::default(), and TxEnv::default() (TxEnvBuilder::new().build(), revm-context 18.0.3) has nonce 0, so deleting the explicit nonce: 0 builds an identical TxEnv."
@@ -623,7 +623,7 @@ reviewer = "RealiCZ (cz)"
 # mainnet (block/chain.rs:38-39) does execute these code paths with the gate off, so the reason is
 # never "this spec never ran".
 #
-# The sandbox survivor at sandbox/execution.rs:710 is closed by a test
+# The sandbox survivor at sandbox/execution.rs:706 is closed by a test
 # (test_rex5_sandbox_balance_precheck_ignores_gas_price).
 # ─────────────────────────────────────────────────────────────────────────────
 
