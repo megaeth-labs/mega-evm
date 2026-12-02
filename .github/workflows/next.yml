@@ -39,6 +39,9 @@ name: next
 #             mutant it listed has an outcome.
 #             Pushes to cz/feat/satin-evm2: the engine lines changed since the previous
 #             push, within the same deadline; report only.
+#             A pull request into main runs no mutants job: next/ is new there, so every
+#             engine line changed and the whole engine does not fit one job. The push
+#             diff and mutants-audit cover it.
 # mutants-audit — a fresh run of the full engine in eight shards: mutants-audit-plan
 #             decides, mutants-audit (k/8) runs shard k, mutants-audit-merge merges them.
 #             It runs on a push to cz/feat/satin-evm2 when a pushed commit's message carries
@@ -389,7 +392,7 @@ jobs:
 
   mutants:
     name: mutants (${{ github.event_name == 'pull_request' && 'pr' || 'push' }})
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/cz/feat/satin-evm2')
+    if: (github.event_name == 'pull_request' && github.base_ref != 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/cz/feat/satin-evm2')
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     defaults:
