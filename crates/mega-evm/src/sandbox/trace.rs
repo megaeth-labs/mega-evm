@@ -235,6 +235,11 @@ impl SandboxTrace {
 /// behind would match a later call with the same caller, gas, value, and calldata (a retry
 /// of the same payload that the interceptor turns down before it reaches the sandbox, for
 /// instance) even though it belongs to an earlier transaction.
+///
+/// A sandbox that a panic unwinds out of never ends, so its partial recording stays in
+/// flight and is never spliced. The next sandbox to start drops it, so a host that discards
+/// the panicked transaction (see `MegaEvm::discard_tx`) and keeps the tracer needs no extra
+/// reset for it.
 #[derive(Debug)]
 pub struct SandboxTracer {
     config: TracingInspectorConfig,
@@ -383,7 +388,11 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
     }
 
     fn sandbox_start(&mut self, info: &SandboxStartInfo) {
-        debug_assert!(self.current.is_none(), "sandbox_start while a sandbox is in flight");
+        // A recording still in flight belongs to a sandbox that never reached `sandbox_end`: a
+        // panic unwound out of it, and the host discarded that transaction and went on. Its arena
+        // is partial and its transaction has no trace left to splice into, so the assignment
+        // below drops it; nothing else reads `current` between sandboxes.
+        //
         // The interceptor only sandboxes top-level calls, so a second execution always belongs
         // to a later transaction: a recording still pending here was neither spliced nor
         // cleared after the transaction that produced it.

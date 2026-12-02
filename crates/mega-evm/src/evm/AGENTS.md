@@ -39,6 +39,7 @@ The trait mirrors revm's `Inspector` hook for hook (`initialize_interp`, `step`,
 When revm's `Inspector` gains or changes a hook, `SandboxInspector`, its blanket impl, and `InspectorBridge` change with it, so that no hook is silently dropped inside the sandbox.
 Types generic over revm's `Inspector` get the hook through a blanket impl; hosts behind a generic EVM projection (a node's `ConfigureEvm::Evm`) name the attach operation on their own configuration type instead of on mega-evm.
 With the `inspectors` feature, `sandbox::trace` ships the shared `revm-inspectors` pattern: a `SharedTracingInspector` for the outer EVM paired with a `SandboxTracer` attached as the hook, which records each sandbox execution in an arena of its own keyed by the intercepted call, and `splice_sandbox_traces`, which grafts those arenas under their `KeylessDeploy` CALL frames after execution and leaves the tracer empty; `mega-evme` and node tracing RPCs use the same implementation.
+The hook slots are attached by the host, not per transaction, so `discard_tx` leaves them alone; a hook that keeps per-sandbox state resets it at `sandbox_start`, as `SandboxTracer` drops a recording that a panic left in flight.
 A host that executes untraced transactions before the traced one attaches the `SandboxTracer` only while the traced transaction runs (the `mega-evme` replay kernel does this): recordings pair with outer frames by the intercepted call's shape, so a sandbox recorded earlier and never spliced would graft under a later identical call.
 
 Contract:

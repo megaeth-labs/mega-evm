@@ -4,7 +4,13 @@
 //!
 //! Compiled only with the `inspectors` feature, which gates `sandbox::trace` itself.
 
-use std::{cell::RefCell, convert::Infallible, rc::Rc};
+use std::{
+    any::Any,
+    cell::RefCell,
+    convert::Infallible,
+    panic::{catch_unwind, AssertUnwindSafe},
+    rc::Rc,
+};
 
 use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
 use alloy_evm::{block::BlockExecutor, EvmEnv};
@@ -30,13 +36,17 @@ use mega_evm::{
     MegaTransactionNew as _, MegaTxEnvelope, TestExternalEnvs, KEYLESS_DEPLOY_ADDRESS,
 };
 use revm::{
-    bytecode::opcode::{
-        OpCode, BALANCE, CALL, CODECOPY, CREATE, LOG0, POP, PUSH0, RETURN, SELFDESTRUCT, STOP,
+    bytecode::{
+        opcode::{
+            OpCode, BALANCE, CALL, CODECOPY, CREATE, LOG0, POP, PUSH0, RETURN, SELFDESTRUCT, STOP,
+        },
+        Bytecode,
     },
     context::{BlockEnv, CfgEnv, TxEnv},
     database::State,
     inspector::NoOpInspector,
     interpreter::InstructionResult,
+    state::AccountInfo,
 };
 use revm_inspectors::tracing::{
     types::{CallKind, CallTraceNode, TraceMemberOrder},
@@ -57,7 +67,53 @@ const STOPPER: Address = address!("0000000000000000000000000000000000cccccc");
 /// [`ErrorInjectingDatabase`] fails on.
 const SENTINEL_READER: Address = address!("0000000000000000000000000000000000dddddd");
 
+/// An account whose database read panics, standing in for a host bug that unwinds out of a
+/// sandbox mid-execution.
+const PANICKING_ACCOUNT: Address = address!("0000000000000000000000000000000000eeeeee");
+
 type SandboxHandle = Rc<RefCell<SandboxTracer>>;
+
+/// The message of the panic [`PanickingDatabase`] injects on reading `address`.
+fn injected_panic_message(address: Address) -> String {
+    format!("injected panic reading account {address}")
+}
+
+/// A [`MemoryDatabase`] whose read of one account panics.
+#[derive(Debug)]
+struct PanickingDatabase {
+    inner: MemoryDatabase,
+    panic_on_account: Address,
+}
+
+impl revm::Database for PanickingDatabase {
+    type Error = Infallible;
+
+    fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, Infallible> {
+        assert!(address != self.panic_on_account, "{}", injected_panic_message(address));
+        self.inner.basic(address)
+    }
+
+    fn code_by_hash(&mut self, code_hash: B256) -> Result<Bytecode, Infallible> {
+        self.inner.code_by_hash(code_hash)
+    }
+
+    fn storage(&mut self, address: Address, index: U256) -> Result<U256, Infallible> {
+        self.inner.storage(address, index)
+    }
+
+    fn block_hash(&mut self, number: u64) -> Result<B256, Infallible> {
+        self.inner.block_hash(number)
+    }
+}
+
+/// The message of a caught panic, for checking that a test unwound where it meant to.
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("<a panic payload that is not a string>")
+}
 
 fn all_config() -> TracingInspectorConfig {
     TracingInspectorConfig::all()
@@ -417,6 +473,73 @@ fn test_clear_discards_recorded_sandboxes() {
     let nodes = outer_ref.traces().nodes();
     assert_eq!(nodes.len(), 1, "nothing left to graft");
     assert!(nodes[0].children.is_empty());
+}
+
+/// A panic that unwinds out of a sandbox skips `sandbox_end`, so the tracer still holds that
+/// sandbox's partial recording. After the host discards the transaction and reuses the EVM
+/// and the tracer, the next sandbox's `sandbox_start` drops the partial recording instead of
+/// asserting on it, records from a fresh arena, and the splice grafts only the sandbox that
+/// ended: the outer trace is the one a fresh tracer pair produces for the same transaction.
+#[test]
+fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
+    let (tx_a, signer_a) = create_pre_eip155_deploy_tx(constructor_calls(PANICKING_ACCOUNT));
+    let (tx_b, signer_b) = create_pre_eip155_deploy_tx(success_constructor());
+    assert_ne!(signer_a, signer_b);
+    let mut inner = funded_db(signer_a);
+    inner.set_account_balance(signer_b, U256::from(LARGE_SIGNER_BALANCE));
+    let mut db = PanickingDatabase { inner, panic_on_account: PANICKING_ACCOUNT };
+
+    let (outer, sandbox) = paired(all_config());
+    let context = configured_context(&mut db, MegaSpecId::REX5);
+    let mut evm = MegaEvm::new(context).with_inspector(outer.clone());
+    evm.set_keyless_sandbox_hook(Rc::clone(&sandbox));
+
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        evm.inspect_tx(keyless_deploy_call_tx(tx_a, LARGE_GAS_LIMIT_OVERRIDE))
+    }));
+    let Err(payload) = unwound else {
+        panic!("the injected database panic must unwind out of the sandbox");
+    };
+    assert_eq!(
+        panic_message(payload.as_ref()),
+        injected_panic_message(PANICKING_ACCOUNT),
+        "the sandbox unwound with a panic other than the injected one"
+    );
+    assert_eq!(sandbox.borrow().pending(), 0, "the panicked sandbox never ended");
+
+    // The host's side of the crate's panic contract, before it reuses the EVM: discard the
+    // transaction and drop its partial outer trace. The sandbox tracer is left as it is.
+    evm.discard_tx();
+    outer.fuse();
+
+    let result = evm
+        .inspect_tx(keyless_deploy_call_tx(tx_b.clone(), LARGE_GAS_LIMIT_OVERRIDE))
+        .expect("keyless deploy transact");
+    assert!(result.result.is_success(), "{:?}", result.result);
+    assert_eq!(sandbox.borrow().pending(), 1, "only the sandbox that ended is recorded");
+    splice_sandbox_traces(&mut outer.borrow_mut(), &mut sandbox.borrow_mut());
+
+    let (clean_outer, clean_sandbox) = paired(all_config());
+    let mut clean_db = funded_db(signer_b);
+    trace_keyless_deploy(
+        MegaSpecId::REX5,
+        &mut clean_db,
+        tx_b,
+        clean_outer.clone(),
+        &clean_sandbox,
+    );
+    splice_sandbox_traces(&mut clean_outer.borrow_mut(), &mut clean_sandbox.borrow_mut());
+
+    let outer_ref = outer.borrow();
+    let nodes = outer_ref.traces().nodes();
+    assert_arena_consistent(nodes, "after the discarded panic");
+    assert_eq!(nodes.len(), 2, "the outer CALL and one sandbox CREATE, nothing from the panic");
+    assert_eq!(nodes[1].trace.address, signer_b.create(0));
+    assert!(
+        nodes.iter().all(|node| node.trace.address != signer_a.create(0)),
+        "no frame of the panicked sandbox is spliced"
+    );
+    assert_eq!(nodes, clean_outer.borrow().traces().nodes(), "same trace as a fresh tracer pair");
 }
 
 /// The outer frame a sandbox is grafted under must match the intercepted call on every
