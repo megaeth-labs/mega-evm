@@ -27,7 +27,7 @@ use mega_evm::{
     },
     BlockLimits, IKeylessDeploy, MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaContext,
     MegaEvm, MegaEvmFactory, MegaHaltReason, MegaHardforkConfig, MegaSpecId, MegaTransaction,
-    MegaTxEnvelope, TestExternalEnvs, KEYLESS_DEPLOY_ADDRESS,
+    MegaTransactionNew as _, MegaTxEnvelope, TestExternalEnvs, KEYLESS_DEPLOY_ADDRESS,
 };
 use revm::{
     bytecode::opcode::{
@@ -162,19 +162,11 @@ fn traced_deep_mixed(
 
 /// Checks that arena positions, parent links, child links, and depths agree for every node.
 ///
-/// Steps are recorded at the journal depth of the frame that executes them, one level below
-/// the frame's own trace depth, and the splice preserves that relation for grafted frames.
+/// A step carries no depth of its own: it renders one level below the frame that holds it,
+/// so a grafted frame's depth is what places its steps.
 fn assert_arena_consistent(nodes: &[CallTraceNode], case: &str) {
     for (idx, node) in nodes.iter().enumerate() {
         assert_eq!(node.idx, idx, "{case}: node idx must match its arena position");
-        for step in &node.trace.steps {
-            assert_eq!(
-                step.depth,
-                node.trace.depth as u64 + 1,
-                "{case}: step {} of node {idx} must sit one level below its frame",
-                step.op
-            );
-        }
         for &child in &node.children {
             assert_eq!(nodes[child].parent, Some(idx), "{case}: child {child} parent link");
             assert_eq!(
@@ -216,7 +208,11 @@ fn assert_deep_mixed_shape(outer: &SharedTracingInspector, signer: Address, case
         root.trace.steps.iter().find(|step| step.op.get() == CREATE).unwrap_or_else(|| {
             panic!("{case}: the intercepted CALL carries a synthetic CREATE step")
         });
-    assert_eq!(synthetic.contract, KEYLESS_DEPLOY_ADDRESS, "{case}: synthetic step contract");
+    assert_eq!(
+        root.execution_address(),
+        KEYLESS_DEPLOY_ADDRESS,
+        "{case}: synthetic step executes in the KeylessDeploy account"
+    );
     assert_eq!(
         synthetic.gas_cost, LARGE_GAS_LIMIT_OVERRIDE,
         "{case}: the synthetic step charges the sandbox reservation"
@@ -564,7 +560,7 @@ fn test_tracer_without_steps_still_splices_a_leaf_create() {
     assert!(create.children.is_empty(), "success_constructor makes no calls");
     assert_eq!(nodes[0].trace.steps.len(), 1, "exactly the synthetic CREATE step");
     assert_eq!(nodes[0].trace.steps[0].op.get(), CREATE);
-    assert_eq!(nodes[0].trace.steps[0].contract, KEYLESS_DEPLOY_ADDRESS);
+    assert_eq!(nodes[0].execution_address(), KEYLESS_DEPLOY_ADDRESS);
     assert_eq!(
         nodes[0].ordering,
         vec![TraceMemberOrder::Step(0), TraceMemberOrder::Call(0)],
@@ -766,7 +762,7 @@ fn test_block_executor_forwards_sandbox_hooks() {
     outer.fuse();
     executor
         .execute_transaction_with_result_closure(&keyless_deploy_envelope(0, tx_a), |result| {
-            assert!(result.is_success(), "tx A: {result:?}");
+            assert!(result.inner.result.is_success(), "tx A: {:?}", result.inner.result);
         })
         .expect("tx A executes");
     {
@@ -783,7 +779,7 @@ fn test_block_executor_forwards_sandbox_hooks() {
     outer.fuse();
     executor
         .execute_transaction_with_result_closure(&keyless_deploy_envelope(1, tx_b), |result| {
-            assert!(result.is_success(), "tx B: {result:?}");
+            assert!(result.inner.result.is_success(), "tx B: {:?}", result.inner.result);
         })
         .expect("tx B executes");
     assert!(direct.borrow().traces().nodes()[0].trace.status.is_none(), "tx B: nothing recorded");
@@ -795,7 +791,7 @@ fn test_block_executor_forwards_sandbox_hooks() {
     outer.fuse();
     executor
         .execute_transaction_with_result_closure(&keyless_deploy_envelope(2, tx_c), |result| {
-            assert!(result.is_success(), "tx C: {result:?}");
+            assert!(result.inner.result.is_success(), "tx C: {:?}", result.inner.result);
         })
         .expect("tx C executes");
     assert_eq!(sandbox.borrow().pending(), 1, "tx C: sandbox recorded");

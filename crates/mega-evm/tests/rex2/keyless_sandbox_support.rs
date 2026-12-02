@@ -10,8 +10,8 @@ use mega_evm::{
     sandbox::SandboxInspector,
     test_utils::{BytecodeBuilder, MemoryDatabase},
     EmptyExternalEnv, EvmTxRuntimeLimits, IKeylessDeploy, LimitUsage, MegaContext, MegaEvm,
-    MegaHaltReason, MegaSpecId, MegaTransaction, TestExternalEnvs, KEYLESS_DEPLOY_ADDRESS,
-    MIN_BUCKET_SIZE,
+    MegaHaltReason, MegaSpecId, MegaTransaction, MegaTransactionNew as _, TestExternalEnvs,
+    KEYLESS_DEPLOY_ADDRESS, MIN_BUCKET_SIZE,
 };
 use revm::{
     bytecode::opcode::{BALANCE, CALL, MSTORE, POP, PUSH0, RETURN, SELFDESTRUCT, STATICCALL},
@@ -326,8 +326,8 @@ pub(crate) fn assert_result_and_state_eq(
 ) {
     assert_eq!(with_hook.result, without_hook.result, "{case}: execution result must match");
     assert_eq!(
-        with_hook.result.gas_used(),
-        without_hook.result.gas_used(),
+        with_hook.result.tx_gas_used(),
+        without_hook.result.tx_gas_used(),
         "{case}: gas_used must match"
     );
     assert_eq!(

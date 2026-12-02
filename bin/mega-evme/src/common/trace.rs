@@ -318,8 +318,8 @@ mod tests {
             MemoryDatabase, DEEP_MIXED_LOG_TOPIC, REVERTING_RUNTIME,
         },
         BlockLimits, EmptyExternalEnv, IKeylessDeploy, MegaBlockExecutionCtx,
-        MegaBlockExecutorFactory, MegaEvmFactory, MegaHardforkConfig, MegaSpecId, MegaTxEnvelope,
-        KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
+        MegaBlockExecutorFactory, MegaEvmFactory, MegaHardforkConfig, MegaSpecId,
+        MegaTransactionNew as _, MegaTxEnvelope, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
     };
 
     const REVERTER: Address = address!("0000000000000000000000000000000000aaaaaa");
@@ -468,7 +468,7 @@ mod tests {
         splice_sandbox_traces(&mut outer.borrow_mut(), &mut sandbox.borrow_mut());
         let frame = outer.borrow().geth_builder().geth_call_traces(
             CallConfig { only_top_call: Some(false), with_log: Some(true) },
-            result_and_state.result.gas_used(),
+            result_and_state.result.tx_gas_used(),
         );
         (frame, outer, result_and_state, db)
     }
@@ -495,7 +495,7 @@ mod tests {
 
         let call_frame: CallFrame = outer_ref.geth_builder().geth_call_traces(
             CallConfig { only_top_call: Some(false), with_log: Some(false) },
-            result_and_state.result.gas_used(),
+            result_and_state.result.tx_gas_used(),
         );
         assert_eq!(call_frame.typ, "CALL");
         assert_eq!(call_frame.to, Some(KEYLESS_DEPLOY_ADDRESS));
@@ -511,7 +511,7 @@ mod tests {
 
         let outer_ref = outer.borrow();
         let geth_trace = outer_ref.geth_builder().geth_traces(
-            result_and_state.result.gas_used(),
+            result_and_state.result.tx_gas_used(),
             Bytes::new(),
             GethDefaultTracingOptions::default(),
         );
@@ -698,7 +698,7 @@ mod tests {
         );
 
         let geth_trace = outer.borrow().geth_builder().geth_traces(
-            result_and_state.result.gas_used(),
+            result_and_state.result.tx_gas_used(),
             Bytes::new(),
             GethDefaultTracingOptions::default(),
         );
@@ -744,7 +744,7 @@ mod tests {
         // The contract's dispatcher runs at depth 3 before it reverts, so the struct logs
         // reach one level below the sandbox constructor.
         let geth_trace = outer.borrow().geth_builder().geth_traces(
-            result_and_state.result.gas_used(),
+            result_and_state.result.tx_gas_used(),
             Bytes::new(),
             GethDefaultTracingOptions::default(),
         );

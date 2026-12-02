@@ -9,10 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use alloy_primitives::{Address, Bytes, U256};
 use mega_evm::{
-    revm::interpreter::{
-        interpreter::EthInterpreter, CallInputs, CallOutcome, CreateInputs, CreateOutcome,
-        Interpreter,
-    },
+    revm::interpreter::{CallInputs, CallOutcome, CreateInputs, CreateOutcome},
     sandbox::{SandboxCompletionKind, SandboxEndOutcome, SandboxInspector},
     test_utils::{
         deep_mixed_init, nested_keyless_call_init, revert_after_create_init, MemoryDatabase,
@@ -88,7 +85,6 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for Recorder {
 
     fn log(
         &mut self,
-        _interp: &mut Interpreter<EthInterpreter>,
         _context: &mut MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
         _log: alloy_primitives::Log,
     ) {

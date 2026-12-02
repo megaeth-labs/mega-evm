@@ -343,7 +343,7 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateShortCircuit {
             InterpreterResult::new(
                 InstructionResult::Return,
                 Bytes::from_static(&[0x00]),
-                Gas::new(inputs.gas_limit),
+                Gas::new(inputs.gas_limit()),
             ),
             self.address,
         ))
@@ -391,7 +391,7 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for StepGasSurcharge {
     ) {
         if !self.charged && interp.bytecode.opcode() == SSTORE {
             self.charged = true;
-            let ok = interp.gas.record_cost(STEP_GAS_SURCHARGE);
+            let ok = interp.gas.record_regular_cost(STEP_GAS_SURCHARGE);
             assert!(ok, "surcharge must fit in remaining gas");
         }
     }
@@ -476,8 +476,8 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreatorPrank {
         _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
         inputs: &mut CreateInputs,
     ) -> Option<CreateOutcome> {
-        if inputs.caller == self.creator {
-            inputs.caller = self.pranked;
+        if inputs.caller() == self.creator {
+            inputs.set_call(self.pranked);
             self.rewritten += 1;
         }
         None
@@ -843,8 +843,8 @@ fn test_inspector_create_short_circuit_without_address_is_rejected() {
             outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
         });
         assert_eq!(
-            result.result.gas_used(),
-            mismatch_result.result.gas_used(),
+            result.result.tx_gas_used(),
+            mismatch_result.result.tx_gas_used(),
             "{spec:?}: address None books the same outer gas as an address mismatch"
         );
         assert_usage_eq(usage, mismatch_usage, &format!("{spec:?}: address None vs mismatch"));
@@ -978,11 +978,11 @@ fn test_inspector_step_records_exact_sandbox_gas_surcharge() {
             other => panic!("unexpected spec {other:?}"),
         };
         assert_eq!(
-            result.result.gas_used(),
-            baseline.result.gas_used() + expected_outer_delta,
+            result.result.tx_gas_used(),
+            baseline.result.tx_gas_used() + expected_outer_delta,
             "{spec:?}: outer gas_used (got {}, baseline {})",
-            result.result.gas_used(),
-            baseline.result.gas_used()
+            result.result.tx_gas_used(),
+            baseline.result.tx_gas_used()
         );
     }
 }
@@ -1104,8 +1104,8 @@ fn test_inspector_pre_rex4_crowded_parent_env_keeps_empty_env_gas() {
             "{spec:?}: crowded parent env must not change pre-REX4 sandbox gas"
         );
         assert_eq!(
-            crowded.result.gas_used(),
-            empty.result.gas_used(),
+            crowded.result.tx_gas_used(),
+            empty.result.tx_gas_used(),
             "{spec:?}: crowded parent env must not change pre-REX4 outer gas"
         );
         assert_result_and_state_eq(
@@ -1428,8 +1428,8 @@ fn test_inspector_call_prank_rewrites_msg_sender() {
         assert!(account_has_code(&pranked, deploy_address), "{spec:?}: prank arm still deploys");
         assert_control_signer_applied(&pranked, signer, spec);
         assert_eq!(
-            pranked.result.gas_used(),
-            control.result.gas_used(),
+            pranked.result.tx_gas_used(),
+            control.result.tx_gas_used(),
             "{spec:?}: rewriting the caller does not change the outer gas"
         );
     }

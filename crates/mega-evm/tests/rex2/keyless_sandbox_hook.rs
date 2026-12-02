@@ -132,7 +132,6 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for RecordingHook {
 
     fn log(
         &mut self,
-        _interp: &mut Interpreter<EthInterpreter>,
         _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
         _log: alloy_primitives::Log,
     ) {
