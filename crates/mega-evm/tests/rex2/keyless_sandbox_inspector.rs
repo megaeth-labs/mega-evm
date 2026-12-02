@@ -362,11 +362,24 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateShortCircuit {
     }
 }
 
-/// Moves the root CREATE's reported address to [`OTHER_DEPLOY_ADDRESS`] in `create_end`,
-/// leaving the frame's result and output as the constructor produced them.
-#[derive(Default)]
+/// Replaces the root CREATE's reported address in `create_end` (with another address or
+/// none). The frame's result and output stay as the constructor produced them unless
+/// `force_return` is set, which also turns the result into a successful return.
 struct CreateEndAddressRewriter {
+    address: Option<Address>,
+    force_return: bool,
+    root_result: Option<InstructionResult>,
     end: Option<SandboxEndOutcome>,
+}
+
+impl CreateEndAddressRewriter {
+    fn new(address: Option<Address>) -> Self {
+        Self { address, force_return: false, root_result: None, end: None }
+    }
+
+    fn forcing_return(address: Option<Address>) -> Self {
+        Self { force_return: true, ..Self::new(address) }
+    }
 }
 
 impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateEndAddressRewriter {
@@ -377,7 +390,11 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateEndAddressRewr
         outcome: &mut CreateOutcome,
     ) {
         if context.journal_ref().depth() == 0 {
-            outcome.address = Some(OTHER_DEPLOY_ADDRESS);
+            self.root_result = Some(outcome.result.result);
+            outcome.address = self.address;
+            if self.force_return {
+                outcome.result.result = InstructionResult::Return;
+            }
         }
     }
 
@@ -1078,7 +1095,8 @@ fn test_inspector_create_end_address_rewrite_with_empty_code_skips_apply() {
             let (tx_bytes, signer) = create_pre_eip155_deploy_tx(init_code.clone());
             run_unintervened_empty_code_deploy(spec, tx_bytes.clone(), signer);
 
-            let inspector = Rc::new(RefCell::new(CreateEndAddressRewriter::default()));
+            let inspector =
+                Rc::new(RefCell::new(CreateEndAddressRewriter::new(Some(OTHER_DEPLOY_ADDRESS))));
             let mut db = funded_db(signer);
             let result = run_keyless_inspector(InspectorRunConfig {
                 spec,
@@ -1121,6 +1139,168 @@ fn test_inspector_create_short_circuit_empty_output_address_mismatch_skips_apply
         });
         let end = inspector.borrow().end.clone();
         assert_address_mismatch_not_applied(&result, end, signer, &case, spec);
+    }
+}
+
+/// The outer call's own gas and usage, with nothing from a sandbox booked: the same keyless
+/// call refused before any sandbox starts. REX5+ uses the preflight, which refuses it under a
+/// one-KV-update transaction limit (the outer call's own update fills it, and the sandbox
+/// transaction needs one more); pre-REX5 uses a signer that cannot pay. Neither path reaches a
+/// sandbox outcome arm, so the reference does not come from the code under test.
+fn outer_only_reference(spec: MegaSpecId, tx_bytes: Bytes, signer: Address) -> (u64, LimitUsage) {
+    let rec = Rc::new(RefCell::new(RecordingInspector::default()));
+    let (mut db, tx_limits, expected) = if spec.is_enabled(MegaSpecId::REX5) {
+        (
+            funded_db(signer),
+            Some(EvmTxRuntimeLimits::no_limits().with_tx_kv_updates_limit(1)),
+            "ParentBudgetExceeded",
+        )
+    } else {
+        (MemoryDatabase::default(), None, "InsufficientBalance")
+    };
+    let (result, usage) = run_keyless_inspector_with_usage(InspectorRunConfig {
+        spec,
+        db: &mut db,
+        tx_bytes,
+        gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+        inspector: Some(Rc::clone(&rec)),
+        tx_limits,
+        outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+    });
+    let error = match &result.result {
+        ExecutionResult::Revert { output, .. } => decode_error_result(output),
+        other => panic!("{spec:?}: reference must revert, got {other:?}"),
+    };
+    let refused_before_the_sandbox = if spec.is_enabled(MegaSpecId::REX5) {
+        matches!(error, Some(KeylessDeployError::ParentBudgetExceeded { .. })) &&
+            rec.borrow().events.is_empty()
+    } else {
+        matches!(error, Some(KeylessDeployError::InsufficientBalance))
+    };
+    assert!(refused_before_the_sandbox, "{spec:?}: reference expected {expected}, got {error:?}");
+    (result.result.tx_gas_used(), usage)
+}
+
+/// A successful root CREATE without the deploy address (no address, or another one) still
+/// ran the sandbox. From REX5 the outer call books the sandbox's gas and usage and refunds the
+/// rest of the reservation; before REX5 it books nothing from the sandbox.
+#[test]
+fn test_create_rejected_books_sandbox_usage_from_rex5_only() {
+    let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());
+    for spec in SPECS {
+        let (reference_gas, reference) = outer_only_reference(spec, tx_bytes.clone(), signer);
+        for (name, address, reason) in [
+            ("mismatch", Some(OTHER_DEPLOY_ADDRESS), SandboxRejectKind::AddressMismatch),
+            ("no address", None, SandboxRejectKind::Rejected),
+        ] {
+            let case = format!("{name} {spec:?}");
+            let inspector = Rc::new(RefCell::new(CreateShortCircuit::new(address)));
+            let mut db = funded_db(signer);
+            let (result, usage) = run_keyless_inspector_with_usage(InspectorRunConfig {
+                spec,
+                db: &mut db,
+                tx_bytes: tx_bytes.clone(),
+                gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+                inspector: Some(Rc::clone(&inspector)),
+                tx_limits: None,
+                outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+            });
+            assert_eq!(
+                inspector.borrow().end,
+                Some(SandboxEndOutcome::NotApplied { reason }),
+                "{case}: sandbox end"
+            );
+            let gas = result.result.tx_gas_used();
+            if spec.is_enabled(MegaSpecId::REX5) {
+                assert!(
+                    gas < LARGE_GAS_LIMIT_OVERRIDE,
+                    "{case}: the unused reservation is refunded, got {gas}"
+                );
+                assert!(gas > reference_gas, "{case}: the sandbox's gas is charged, got {gas}");
+                assert_eq!(
+                    usage.kv_updates,
+                    reference.kv_updates + 1,
+                    "{case}: the sandbox transaction's account update is booked"
+                );
+                assert!(usage.data_size > reference.data_size, "{case}: sandbox data size booked");
+                assert!(
+                    usage.compute_gas > reference.compute_gas,
+                    "{case}: sandbox compute gas booked"
+                );
+            } else {
+                assert_eq!(gas, reference_gas, "{case}: no sandbox gas is charged");
+                assert_usage_eq(usage, reference, &format!("{case}: no sandbox usage is booked"));
+            }
+        }
+    }
+}
+
+/// From REX5 a sandbox that ran over the parent's budget halts the outer call as
+/// `PostAccountingHalt`, even when a hook forces its root CREATE into a successful return at
+/// another address or none. The limit is one below the compute gas a hook-free run of the same
+/// deployment books. The over-budget root CREATE reaches the hook as a revert; the hook turns it
+/// into a return, but the sandbox's own end-of-run limit check, which runs after every hook,
+/// marks the run out of gas, so the outer call ends through the completed-run path. Without the
+/// limit the same hook reaches the rejected-create path (`AddressMismatch` or `Rejected`). So a
+/// successful CREATE never brings more than the parent's remaining budget into the
+/// rejected-create path, whose post-accounting books that usage without overflowing the limit;
+/// `test_create_rejected_books_sandbox_usage_from_rex5_only` pins what it books.
+#[test]
+fn test_create_end_forced_success_does_not_escape_the_parent_limit() {
+    let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());
+    for spec in [MegaSpecId::REX5, MegaSpecId::REX6] {
+        let used = parent_compute_gas_used(spec, signer, tx_bytes.clone());
+        let over_budget = EvmTxRuntimeLimits::no_limits().with_tx_compute_gas_limit(used - 1);
+        for (name, address, rejection) in [
+            ("mismatch", Some(OTHER_DEPLOY_ADDRESS), SandboxRejectKind::AddressMismatch),
+            ("no address", None, SandboxRejectKind::Rejected),
+        ] {
+            for (limits, root_result, reason) in [
+                (None, InstructionResult::Return, rejection),
+                (
+                    Some(over_budget),
+                    InstructionResult::Revert,
+                    SandboxRejectKind::PostAccountingHalt,
+                ),
+            ] {
+                let case = format!("{name} {spec:?} limited={}", limits.is_some());
+                let inspector =
+                    Rc::new(RefCell::new(CreateEndAddressRewriter::forcing_return(address)));
+                let mut db = funded_db(signer);
+                let result = run_keyless_inspector(InspectorRunConfig {
+                    spec,
+                    db: &mut db,
+                    tx_bytes: tx_bytes.clone(),
+                    gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+                    inspector: Some(Rc::clone(&inspector)),
+                    tx_limits: limits,
+                    outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+                });
+                assert_eq!(
+                    inspector.borrow().root_result,
+                    Some(root_result),
+                    "{case}: root CREATE before the hook"
+                );
+                assert_eq!(
+                    inspector.borrow().end,
+                    Some(SandboxEndOutcome::NotApplied { reason }),
+                    "{case}: sandbox end"
+                );
+                if limits.is_some() {
+                    assert!(
+                        matches!(result.result, ExecutionResult::Halt { .. }),
+                        "{case}: the outer call halts, got {:?}",
+                        result.result
+                    );
+                }
+                assert_parent_did_not_receive_sandbox_apply(
+                    &result,
+                    signer,
+                    signer.create(0),
+                    spec,
+                );
+            }
+        }
     }
 }
 
