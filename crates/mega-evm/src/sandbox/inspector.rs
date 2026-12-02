@@ -166,7 +166,7 @@ pub enum SandboxCompletionKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxRejectKind {
     /// Validate-reject or internal error before a mergeable frame was produced, or a
-    /// top-level create result that carries no address. Only a hook's `create` override
+    /// successful top-level create result that carries no address. Only a hook override
     /// produces the latter; it is charged like [`Self::AddressMismatch`] and nothing is
     /// applied.
     Rejected,
@@ -174,7 +174,10 @@ pub enum SandboxRejectKind {
     PostAccountingHalt,
     /// Applying sandbox state to the parent journal failed.
     ApplyFailed,
-    /// Deployed address did not match the derived address.
+    /// The top-level create succeeded at an address other than the derived keyless deploy
+    /// address, with or without runtime code. Only a hook override produces this; REX5+
+    /// books the sandbox's gas and resource usage as for a completed run, and nothing is
+    /// applied.
     AddressMismatch,
 }
 

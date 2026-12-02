@@ -16,7 +16,9 @@ use mega_evm::{
     MegaSpecId, TestExternalEnvs,
 };
 use revm::{
-    bytecode::opcode::{CALL, CODECOPY, ISZERO, JUMPDEST, JUMPI, MSTORE8, POP, RETURN, SSTORE},
+    bytecode::opcode::{
+        CALL, CODECOPY, ISZERO, JUMPDEST, JUMPI, LOG0, MSTORE8, POP, PUSH0, RETURN, SSTORE,
+    },
     context::{ContextTr, JournalTr},
     handler::{EvmTr, FrameResult},
     inspector::NoOpInspector,
@@ -320,13 +322,18 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for IdentityShortCircuit
 
 struct CreateShortCircuit {
     address: Option<Address>,
+    output: Bytes,
     intercepted: bool,
     end: Option<SandboxEndOutcome>,
 }
 
 impl CreateShortCircuit {
     fn new(address: Option<Address>) -> Self {
-        Self { address, intercepted: false, end: None }
+        Self::with_output(address, Bytes::from_static(&[0x00]))
+    }
+
+    fn with_output(address: Option<Address>, output: Bytes) -> Self {
+        Self { address, output, intercepted: false, end: None }
     }
 }
 
@@ -343,11 +350,35 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateShortCircuit {
         Some(CreateOutcome::new(
             InterpreterResult::new(
                 InstructionResult::Return,
-                Bytes::from_static(&[0x00]),
+                self.output.clone(),
                 Gas::new(inputs.gas_limit()),
             ),
             self.address,
         ))
+    }
+
+    fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
+        self.end = Some(outcome.clone());
+    }
+}
+
+/// Moves the root CREATE's reported address to [`OTHER_DEPLOY_ADDRESS`] in `create_end`,
+/// leaving the frame's result and output as the constructor produced them.
+#[derive(Default)]
+struct CreateEndAddressRewriter {
+    end: Option<SandboxEndOutcome>,
+}
+
+impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateEndAddressRewriter {
+    fn create_end(
+        &mut self,
+        context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &CreateInputs,
+        outcome: &mut CreateOutcome,
+    ) {
+        if context.journal_ref().depth() == 0 {
+            outcome.address = Some(OTHER_DEPLOY_ADDRESS);
+        }
     }
 
     fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
@@ -972,6 +1003,124 @@ fn test_inspector_create_short_circuit_without_address_is_rejected() {
             }),
             "{spec:?}: parent must not hold sandbox state"
         );
+    }
+}
+
+/// Init code that emits one `LOG0` and returns empty runtime code.
+fn logging_empty_code_constructor() -> Bytes {
+    BytecodeBuilder::default().append_many([PUSH0, PUSH0, LOG0, PUSH0, PUSH0, RETURN]).build()
+}
+
+/// Asserts the outer call reverted with `AddressMismatch`, the hook saw
+/// `NotApplied { AddressMismatch }`, and no sandbox state or log reached the parent.
+fn assert_address_mismatch_not_applied(
+    result: &ResultAndState<MegaHaltReason>,
+    end: Option<SandboxEndOutcome>,
+    signer: Address,
+    case: &str,
+    spec: MegaSpecId,
+) {
+    let error = match &result.result {
+        ExecutionResult::Revert { output, .. } => decode_error_result(output),
+        other => panic!("{case}: expected a reverting outer CALL, got {other:?}"),
+    };
+    assert!(
+        matches!(error, Some(KeylessDeployError::AddressMismatch)),
+        "{case}: expected AddressMismatch, got {error:?}"
+    );
+    match end {
+        Some(SandboxEndOutcome::NotApplied { reason: SandboxRejectKind::AddressMismatch }) => {}
+        other => panic!("{case}: expected NotApplied(AddressMismatch), got {other:?}"),
+    }
+    assert!(result.result.logs().is_empty(), "{case}: no sandbox log reaches the parent");
+    assert_parent_did_not_receive_sandbox_apply(result, signer, signer.create(0), spec);
+}
+
+/// The no-intervention control arm of an empty-code deploy: applied as `EmptyCode`, so the
+/// signer's nonce bump reaches the parent.
+fn run_unintervened_empty_code_deploy(spec: MegaSpecId, tx_bytes: Bytes, signer: Address) {
+    let rec = Rc::new(RefCell::new(RecordingInspector::default()));
+    let mut db = funded_db(signer);
+    let result = run_keyless_inspector(InspectorRunConfig {
+        spec,
+        db: &mut db,
+        tx_bytes,
+        gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+        inspector: Some(Rc::clone(&rec)),
+        tx_limits: None,
+        outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+    });
+    match last_end(&rec.borrow().events) {
+        SandboxEndOutcome::Applied { completion: SandboxCompletionKind::EmptyCode, .. } => {}
+        other => panic!("{spec:?}: control arm expected Applied(EmptyCode), got {other:?}"),
+    }
+    assert_eq!(
+        result.state.get(&signer).map(|account| account.info.nonce),
+        Some(1),
+        "{spec:?}: control arm applies the signer nonce bump"
+    );
+}
+
+/// A `create_end` hook that moves the root CREATE to another address is rejected as
+/// `AddressMismatch` when the constructor returns empty runtime code, exactly as it is for
+/// a non-empty deploy: the address is checked before the empty-code classification. Covers
+/// REX5+ `EmptyCode`, pre-REX5 `ExecutionFailed { EmptyCodeDeployed }`, and the REX6
+/// same-transaction `SELFDESTRUCT` constructor.
+#[test]
+fn test_inspector_create_end_address_rewrite_with_empty_code_skips_apply() {
+    let constructors = [
+        ("logging_empty_code", logging_empty_code_constructor()),
+        ("selfdestructing", selfdestructing_constructor()),
+    ];
+    for spec in SPECS {
+        for (name, init_code) in &constructors {
+            let case = format!("{name} {spec:?}");
+            let (tx_bytes, signer) = create_pre_eip155_deploy_tx(init_code.clone());
+            run_unintervened_empty_code_deploy(spec, tx_bytes.clone(), signer);
+
+            let inspector = Rc::new(RefCell::new(CreateEndAddressRewriter::default()));
+            let mut db = funded_db(signer);
+            let result = run_keyless_inspector(InspectorRunConfig {
+                spec,
+                db: &mut db,
+                tx_bytes,
+                gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+                inspector: Some(Rc::clone(&inspector)),
+                tx_limits: None,
+                outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+            });
+            let end = inspector.borrow().end.clone();
+            assert_address_mismatch_not_applied(&result, end, signer, &case, spec);
+        }
+    }
+}
+
+/// A `create` short-circuit that returns empty bytes at another address is rejected as
+/// `AddressMismatch`, like the one-byte short-circuit in
+/// `test_inspector_create_short_circuit_address_mismatch_skips_apply`.
+#[test]
+fn test_inspector_create_short_circuit_empty_output_address_mismatch_skips_apply() {
+    for spec in SPECS {
+        let case = format!("empty output {spec:?}");
+        let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());
+        let _control = run_unintervened_success_deploy(spec, tx_bytes.clone(), signer);
+
+        let inspector = Rc::new(RefCell::new(CreateShortCircuit::with_output(
+            Some(OTHER_DEPLOY_ADDRESS),
+            Bytes::new(),
+        )));
+        let mut db = funded_db(signer);
+        let result = run_keyless_inspector(InspectorRunConfig {
+            spec,
+            db: &mut db,
+            tx_bytes,
+            gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+            inspector: Some(Rc::clone(&inspector)),
+            tx_limits: None,
+            outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+        });
+        let end = inspector.borrow().end.clone();
+        assert_address_mismatch_not_applied(&result, end, signer, &case, spec);
     }
 }
 

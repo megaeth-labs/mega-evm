@@ -505,19 +505,10 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
                 }
             }
 
-            // Address is known on `Deployed` before apply, and apply does not change
-            // either side of the comparison. Checking first keeps `NotApplied {
-            // AddressMismatch }` honest: the parent journal never receives sandbox
-            // state on this path.
-            if let SandboxCompletion::Deployed { deploy_address: deployed, .. } = &completion {
-                if *deployed != deploy_address {
-                    lifecycle.end(SandboxEndOutcome::NotApplied {
-                        reason: SandboxRejectKind::AddressMismatch,
-                    });
-                    return make_error!(KeylessDeployError::AddressMismatch);
-                }
-            }
-
+            // Every successful create reaching this arm landed at `deploy_address`:
+            // `process_sandbox_transact_result` turns any other address into
+            // `CreateRejected` before it classifies the completion, so nothing below
+            // applies state from a create that a hook moved.
             if let Err(e) = apply_sandbox_state(ctx, state, deploy_signer) {
                 lifecycle
                     .end(SandboxEndOutcome::NotApplied { reason: SandboxRejectKind::ApplyFailed });
@@ -572,10 +563,11 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
                 }
             }
         }
-        SandboxRun::NoContractCreated { gas_used, limit_usage, volatile_accesses } => {
-            // The sandbox ran a top-level create frame that produced no address, which only
-            // an inspector `create` override can do. The sandbox did execute, so charge it
-            // exactly like `AddressMismatch`: REX5+ books gas and usage, nothing is applied.
+        SandboxRun::CreateRejected { error, gas_used, limit_usage, volatile_accesses } => {
+            // The sandbox's top-level create succeeded with no address or at another
+            // address, which only a hook override can produce. The sandbox did execute, so
+            // REX5+ books its gas and usage first, exactly like a completed run; nothing is
+            // applied.
             if ctx.spec.is_enabled(MegaSpecId::REX5) {
                 if let Some(halt) = apply_sandbox_post_accounting(
                     ctx,
@@ -592,8 +584,12 @@ pub(crate) fn execute_keyless_deploy_call_at_depth<DB: AlloyDatabase, ExtEnvs: E
                     return halt;
                 }
             }
-            lifecycle.end(SandboxEndOutcome::NotApplied { reason: SandboxRejectKind::Rejected });
-            make_error!(KeylessDeployError::NoContractCreated)
+            let reason = match error {
+                KeylessDeployError::AddressMismatch => SandboxRejectKind::AddressMismatch,
+                _ => SandboxRejectKind::Rejected,
+            };
+            lifecycle.end(SandboxEndOutcome::NotApplied { reason });
+            make_error!(error)
         }
         SandboxRun::Outcome(SandboxOutcome::Rejected(e)) => {
             // Sandbox bailed before producing a frame — typically a validate-reject
@@ -754,6 +750,7 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
     let sandbox_ctx = sandbox_ctx.with_block(block).with_chain(chain).with_inside_sandbox(true);
     let is_rex5_enabled = sandbox_ctx.mega_spec().is_enabled(MegaSpecId::REX5);
     let is_rex6_enabled = sandbox_ctx.mega_spec().is_enabled(MegaSpecId::REX6);
+    let deploy_address = calculate_keyless_deploy_address(sandbox_tx.caller());
     match hook {
         Some(hook) => {
             let mut sandbox_evm =
@@ -764,6 +761,7 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
                 sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
             process_sandbox_transact_result(
                 result,
+                deploy_address,
                 limit_usage,
                 volatile_accesses,
                 is_rex5_enabled,
@@ -780,6 +778,7 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
                 sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
             process_sandbox_transact_result(
                 result,
+                deploy_address,
                 limit_usage,
                 volatile_accesses,
                 is_rex5_enabled,
@@ -867,16 +866,21 @@ pub enum SandboxOutcome {
 /// What one sandbox run produced, as seen by the interceptor.
 ///
 /// Wraps the public [`SandboxOutcome`] with the one shape that is not an outcome the outer
-/// caller can report as-is: a top-level create frame that produced no address.
+/// caller can report as-is: a successful top-level create that did not land at the keyless
+/// deploy address.
 #[derive(Debug)]
 pub(crate) enum SandboxRun {
-    /// The sandbox completed or was rejected; see [`SandboxOutcome`].
+    /// The sandbox completed or was rejected; see [`SandboxOutcome`]. A successful create
+    /// in `Completed` always landed at the keyless deploy address.
     Outcome(SandboxOutcome),
-    /// Sandbox EVM ran, but its top-level create frame produced no address. Only an
-    /// inspector `create` override returning `address: None` reaches this arm; the no-hook
-    /// path always creates. The sandbox executed, so gas and resource usage are charged
-    /// like `Completed`, while no state is applied.
-    NoContractCreated {
+    /// Sandbox EVM ran, and its top-level create succeeded but produced no address or an
+    /// address other than the keyless deploy address. Only a hook override (`create`,
+    /// `create_end`, `frame_start` or `frame_end`) reaches this arm; the no-hook path
+    /// always creates at the deploy address. The sandbox executed, so gas and resource
+    /// usage are charged like `Completed`, while no state is applied.
+    CreateRejected {
+        /// `NoContractCreated` (no address) or `AddressMismatch` (another address).
+        error: KeylessDeployError,
         /// Gas consumed by the sandbox EVM execution.
         gas_used: u64,
         /// Resource usage from the sandbox's additional limit trackers.
@@ -971,6 +975,10 @@ impl SandboxCompletion {
 /// - `InvalidTransaction` when `IsTxError::is_tx_error()` returns `true`.
 /// - `InternalError` for everything else (DB I/O, header validation, `EVMError::Custom`).
 ///
+/// A successful create is checked against `deploy_address` first, before the empty-code
+/// classification below drops the created address: no address or any other address
+/// returns [`SandboxRun::CreateRejected`], whatever the runtime code.
+///
 /// `is_rex5_enabled` gates the empty-code branch: REX5+ produces
 /// [`SandboxCompletion::EmptyCode`] (which forwards the constructor's emitted logs into
 /// the parent receipt per the keyless-deploy spec), pre-REX5 collapses to
@@ -989,6 +997,7 @@ impl SandboxCompletion {
 /// surface (`Deployed { addr }` returned for create+SELFDESTRUCT) for replay parity.
 fn process_sandbox_transact_result<E: core::fmt::Display + IsTxError>(
     result: Result<ResultAndState<MegaHaltReason>, E>,
+    deploy_address: Address,
     limit_usage: LimitUsage,
     volatile_accesses: VolatileDataAccess,
     is_rex5_enabled: bool,
@@ -1013,12 +1022,24 @@ fn process_sandbox_transact_result<E: core::fmt::Display + IsTxError>(
                     // `TxKind::Create`, so revm never produces this on its own; an
                     // inspector `create` override answering `address: None` does. The
                     // sandbox executed, so its gas and usage are reported for charging.
-                    return SandboxRun::NoContractCreated {
+                    return SandboxRun::CreateRejected {
+                        error: KeylessDeployError::NoContractCreated,
                         gas_used,
                         limit_usage,
                         volatile_accesses,
                     };
                 };
+                // Check the address before the empty-code branch below drops it, so a create
+                // a hook moved is rejected whether or not it returned runtime code. Without a
+                // hook the root create always lands at `deploy_address`.
+                if created_addr != deploy_address {
+                    return SandboxRun::CreateRejected {
+                        error: KeylessDeployError::AddressMismatch,
+                        gas_used,
+                        limit_usage,
+                        volatile_accesses,
+                    };
+                }
                 // REX6: also treat same-tx create + SELFDESTRUCT as empty-code. revm reports
                 // `Success` with the constructor's returned bytecode, but
                 // `apply_sandbox_created_selfdestruct` zeroes the account on merge — so the
@@ -1464,13 +1485,21 @@ mod tests {
         });
         let out = process_sandbox_transact_result(
             result,
+            Address::ZERO,
             LimitUsage::default(),
             VolatileDataAccess::empty(),
             true,
             false,
         );
         assert!(
-            matches!(out, SandboxRun::NoContractCreated { gas_used: 1, .. }),
+            matches!(
+                out,
+                SandboxRun::CreateRejected {
+                    error: KeylessDeployError::NoContractCreated,
+                    gas_used: 1,
+                    ..
+                }
+            ),
             "unexpected: {out:?}",
         );
     }
@@ -1491,15 +1520,101 @@ mod tests {
         });
         let out = process_sandbox_transact_result(
             result,
+            Address::ZERO,
             LimitUsage::default(),
             VolatileDataAccess::empty(),
             true,
             false,
         );
         assert!(
-            matches!(out, SandboxRun::NoContractCreated { gas_used: 1, .. }),
+            matches!(
+                out,
+                SandboxRun::CreateRejected {
+                    error: KeylessDeployError::NoContractCreated,
+                    gas_used: 1,
+                    ..
+                }
+            ),
             "unexpected: {out:?}",
         );
+    }
+
+    /// A successful create at an address other than `deploy_address` maps to
+    /// `AddressMismatch` before the empty-code classification, on every spec gate and
+    /// whether or not runtime code came back. At `deploy_address` the same results classify
+    /// as usual.
+    #[test]
+    fn test_process_result_create_elsewhere_maps_to_address_mismatch() {
+        let deploy_address = Address::repeat_byte(0x11);
+        let elsewhere = Address::repeat_byte(0x22);
+        let run = |created: Address, code: &'static [u8], rex5: bool, rex6: bool| {
+            let result: Result<ResultAndState<MegaHaltReason>, FakeTxErr> = Ok(ResultAndState {
+                result: ExecutionResult::Success {
+                    reason: revm::context::result::SuccessReason::Return,
+                    gas: revm::context::result::ResultGas::default().with_total_gas_spent(1),
+                    logs: Vec::new(),
+                    output: Output::Create(Bytes::from_static(code), Some(created)),
+                },
+                state: EvmState::default(),
+            });
+            process_sandbox_transact_result(
+                result,
+                deploy_address,
+                LimitUsage::default(),
+                VolatileDataAccess::empty(),
+                rex5,
+                rex6,
+            )
+        };
+        for (rex5, rex6) in [(false, false), (true, false), (true, true)] {
+            for code in [&[][..], &[0x00][..]] {
+                let out = run(elsewhere, code, rex5, rex6);
+                assert!(
+                    matches!(
+                        out,
+                        SandboxRun::CreateRejected {
+                            error: KeylessDeployError::AddressMismatch,
+                            gas_used: 1,
+                            ..
+                        }
+                    ),
+                    "rex5={rex5} rex6={rex6} code={code:?}: unexpected {out:?}",
+                );
+            }
+            let out = run(deploy_address, &[0x00], rex5, rex6);
+            assert!(
+                matches!(
+                    out,
+                    SandboxRun::Outcome(SandboxOutcome::Completed {
+                        completion: SandboxCompletion::Deployed { deploy_address: at, .. },
+                        ..
+                    }) if at == deploy_address
+                ),
+                "rex5={rex5} rex6={rex6}: unexpected {out:?}",
+            );
+            let out = run(deploy_address, &[], rex5, rex6);
+            let expected_empty = if rex5 {
+                matches!(
+                    out,
+                    SandboxRun::Outcome(SandboxOutcome::Completed {
+                        completion: SandboxCompletion::EmptyCode { .. },
+                        ..
+                    })
+                )
+            } else {
+                matches!(
+                    out,
+                    SandboxRun::Outcome(SandboxOutcome::Completed {
+                        completion: SandboxCompletion::ExecutionFailed {
+                            error: KeylessDeployError::EmptyCodeDeployed { .. },
+                            ..
+                        },
+                        ..
+                    })
+                )
+            };
+            assert!(expected_empty, "rex5={rex5} rex6={rex6}: unexpected {out:?}");
+        }
     }
 
     /// `transact_raw` error where `is_tx_error()` is `false` (DB I/O, header validation,
@@ -1512,6 +1627,7 @@ mod tests {
             Err(FakeTxErr { is_tx: false, msg: "db blew up" });
         let out = process_sandbox_transact_result(
             result,
+            Address::ZERO,
             LimitUsage::default(),
             VolatileDataAccess::empty(),
             true,
@@ -1534,6 +1650,7 @@ mod tests {
             Err(FakeTxErr { is_tx: true, msg: "intrinsic gas too low" });
         let out = process_sandbox_transact_result(
             result,
+            Address::ZERO,
             LimitUsage::default(),
             VolatileDataAccess::empty(),
             true,
