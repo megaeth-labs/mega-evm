@@ -18,11 +18,12 @@ use mega_evm::{
 use revm::{
     bytecode::opcode::{CALL, CODECOPY, ISZERO, JUMPDEST, JUMPI, MSTORE8, POP, RETURN, SSTORE},
     context::{ContextTr, JournalTr},
-    handler::EvmTr,
+    handler::{EvmTr, FrameResult},
     inspector::NoOpInspector,
     interpreter::{
         interpreter::EthInterpreter, interpreter_types::Jumps, CallInputs, CallOutcome,
-        CreateInputs, CreateOutcome, Gas, InstructionResult, Interpreter, InterpreterResult,
+        CreateInputs, CreateOutcome, FrameInput, Gas, InstructionResult, Interpreter,
+        InterpreterResult,
     },
 };
 use revm_inspectors::tracing::{TracingInspector, TracingInspectorConfig};
@@ -347,6 +348,105 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateShortCircuit {
             ),
             self.address,
         ))
+    }
+
+    fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
+        self.end = Some(outcome.clone());
+    }
+}
+
+/// Short-circuits the identity precompile call from `frame_start` instead of `call`, with
+/// the outcome [`IdentityShortCircuit`] returns.
+#[derive(Default)]
+struct FrameStartIdentityShortCircuit {
+    events: Vec<InspectedEvent>,
+    identity_frame_ends: usize,
+    end: Option<SandboxEndOutcome>,
+}
+
+impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for FrameStartIdentityShortCircuit {
+    fn frame_start(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        let FrameInput::Call(inputs) = frame_input else { return None };
+        (inputs.target_address == IDENTITY_PRECOMPILE).then(|| {
+            FrameResult::Call(CallOutcome::new(
+                InterpreterResult::new(
+                    InstructionResult::Return,
+                    Bytes::from(IDENTITY_OVERRIDE.to_be_bytes::<32>()),
+                    Gas::new(inputs.gas_limit),
+                ),
+                inputs.return_memory_offset.clone(),
+            ))
+        })
+    }
+
+    fn call(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        inputs: &mut CallInputs,
+    ) -> Option<CallOutcome> {
+        self.events.push(InspectedEvent::Call { target: inputs.target_address });
+        None
+    }
+
+    fn call_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        inputs: &CallInputs,
+        _outcome: &mut CallOutcome,
+    ) {
+        self.events.push(InspectedEvent::CallEnd { target: inputs.target_address });
+    }
+
+    fn frame_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        _frame_result: &mut FrameResult,
+    ) {
+        if matches!(frame_input, FrameInput::Call(inputs) if inputs.target_address == IDENTITY_PRECOMPILE)
+        {
+            assert!(
+                matches!(
+                    self.events.last(),
+                    Some(InspectedEvent::CallEnd { target }) if *target == IDENTITY_PRECOMPILE
+                ),
+                "frame_end must follow the short-circuited frame's call_end: {:?}",
+                self.events
+            );
+            self.identity_frame_ends += 1;
+        }
+    }
+
+    fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
+        self.end = Some(outcome.clone());
+    }
+}
+
+/// Reverts the call to [`SUCCESS_TARGET`] from `frame_end`, the rewrite
+/// [`CallEndReverterRecorder`] makes from `call_end`.
+#[derive(Default)]
+struct FrameEndReverter {
+    end: Option<SandboxEndOutcome>,
+}
+
+impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for FrameEndReverter {
+    fn frame_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        if let (FrameInput::Call(inputs), FrameResult::Call(outcome)) = (frame_input, frame_result)
+        {
+            if inputs.target_address == SUCCESS_TARGET {
+                outcome.result.result = InstructionResult::Revert;
+                outcome.result.output = Bytes::new();
+            }
+        }
     }
 
     fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
@@ -917,6 +1017,126 @@ fn test_inspector_call_end_rewrite_reverts_constructor() {
             other => panic!("{spec:?}: expected Applied(ExecutionFailed), got {other:?}"),
         }
         assert!(result.result.is_success(), "{spec:?}: execution-failed is success-style outer");
+    }
+}
+
+/// A `frame_start` short-circuit lands exactly like the same outcome returned from `call`:
+/// the constructor stores the override, result, state, and usage match the `call` arm, the
+/// `call` hook is skipped for the short-circuited frame, and `call_end` then `frame_end`
+/// still close it once.
+#[test]
+fn test_inspector_frame_start_short_circuit_matches_the_call_short_circuit() {
+    for spec in SPECS {
+        let (tx_bytes, signer) =
+            create_pre_eip155_deploy_tx(constructor_calls_identity_and_stores_return());
+        let deploy_address = signer.create(0);
+        let mut db_call = funded_db(signer);
+        let mut db_frame = db_call.clone();
+
+        let (call_arm, call_usage) = run_keyless_inspector_with_usage(InspectorRunConfig {
+            spec,
+            db: &mut db_call,
+            tx_bytes: tx_bytes.clone(),
+            gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+            inspector: Some(Rc::new(RefCell::new(IdentityShortCircuit::default()))),
+            tx_limits: None,
+            outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+        });
+        let inspector = Rc::new(RefCell::new(FrameStartIdentityShortCircuit::default()));
+        let (frame_arm, frame_usage) = run_keyless_inspector_with_usage(InspectorRunConfig {
+            spec,
+            db: &mut db_frame,
+            tx_bytes,
+            gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+            inspector: Some(Rc::clone(&inspector)),
+            tx_limits: None,
+            outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+        });
+
+        let case = format!("frame_start vs call short-circuit {spec:?}");
+        assert_eq!(
+            slot_value(&frame_arm, deploy_address, U256::ZERO),
+            Some(IDENTITY_OVERRIDE),
+            "{case}: the constructor stores the override"
+        );
+        assert_result_and_state_eq(&frame_arm, &call_arm, &case);
+        assert_usage_eq(frame_usage, call_usage, &case);
+
+        let inspector = inspector.borrow();
+        let identity_calls = inspector
+            .events
+            .iter()
+            .filter(
+                |e| matches!(e, InspectedEvent::Call { target } if *target == IDENTITY_PRECOMPILE),
+            )
+            .count();
+        let identity_call_ends = inspector
+            .events
+            .iter()
+            .filter(|e| matches!(e, InspectedEvent::CallEnd { target } if *target == IDENTITY_PRECOMPILE))
+            .count();
+        assert_eq!(identity_calls, 0, "{case}: call is skipped: {:?}", inspector.events);
+        assert_eq!(identity_call_ends, 1, "{case}: call_end still runs: {:?}", inspector.events);
+        assert_eq!(inspector.identity_frame_ends, 1, "{case}: frame_end still runs once");
+        match inspector.end.clone() {
+            Some(SandboxEndOutcome::Applied {
+                completion: SandboxCompletionKind::Deployed,
+                ..
+            }) => {}
+            other => panic!("{case}: expected Applied(Deployed), got {other:?}"),
+        }
+    }
+}
+
+/// A `frame_end` rewrite of a call outcome is kept exactly like the same rewrite made in
+/// `call_end`: the constructor sees the call revert, and result, state, and usage match.
+#[test]
+fn test_inspector_frame_end_rewrite_matches_the_call_end_rewrite() {
+    for spec in SPECS {
+        let (tx_bytes, signer) = create_pre_eip155_deploy_tx(constructor_calls_success_target());
+        let mut db_call_end = funded_db(signer);
+        db_call_end.set_account_code(SUCCESS_TARGET, Bytes::from_static(&[0x00]));
+        let mut db_frame_end = db_call_end.clone();
+
+        let call_end_hook = Rc::new(RefCell::new(CallEndReverterRecorder::default()));
+        let (call_end_arm, call_end_usage) = run_keyless_inspector_with_usage(InspectorRunConfig {
+            spec,
+            db: &mut db_call_end,
+            tx_bytes: tx_bytes.clone(),
+            gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+            inspector: Some(Rc::clone(&call_end_hook)),
+            tx_limits: None,
+            outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+        });
+        let frame_end_hook = Rc::new(RefCell::new(FrameEndReverter::default()));
+        let (frame_end_arm, frame_end_usage) =
+            run_keyless_inspector_with_usage(InspectorRunConfig {
+                spec,
+                db: &mut db_frame_end,
+                tx_bytes,
+                gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+                inspector: Some(Rc::clone(&frame_end_hook)),
+                tx_limits: None,
+                outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+            });
+
+        let case = format!("frame_end vs call_end rewrite {spec:?}");
+        for (arm, end) in [
+            ("call_end", call_end_hook.borrow().end.clone()),
+            ("frame_end", frame_end_hook.borrow().end.clone()),
+        ] {
+            match end {
+                Some(SandboxEndOutcome::Applied {
+                    completion: SandboxCompletionKind::ExecutionFailed,
+                    ..
+                }) => {}
+                other => {
+                    panic!("{case}: {arm} arm expected Applied(ExecutionFailed), got {other:?}")
+                }
+            }
+        }
+        assert_result_and_state_eq(&frame_end_arm, &call_end_arm, &case);
+        assert_usage_eq(frame_end_usage, call_end_usage, &case);
     }
 }
 

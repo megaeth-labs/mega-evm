@@ -16,10 +16,12 @@ use mega_evm::{
     EvmTxRuntimeLimits, IKeylessDeploy, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId,
 };
 use revm::{
+    handler::FrameResult,
     inspector::NoOpInspector,
     interpreter::{
         interpreter::EthInterpreter, interpreter_types::Jumps, CallInputs, CallOutcome,
-        CreateInputs, CreateOutcome, Gas, InstructionResult, Interpreter, InterpreterResult,
+        CreateInputs, CreateOutcome, FrameInput, Gas, InstructionResult, Interpreter,
+        InterpreterResult,
     },
     Inspector,
 };
@@ -1085,6 +1087,301 @@ fn test_defaults_only_hook_is_inert() {
             assert!(baseline.result.is_success(), "{case}: {:?}", baseline.result);
             assert_result_and_state_eq(&observed, &baseline, &case);
             assert_usage_eq(observed_usage, baseline_usage, &case);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameKind {
+    Call,
+    Create,
+}
+
+/// The frame-level and log hooks, in the order a hook receives them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FrameEvent {
+    FrameStart(FrameKind),
+    /// `call` or `create`.
+    Dispatch(FrameKind),
+    /// `call_end` or `create_end`.
+    DispatchEnd(FrameKind),
+    FrameEnd(FrameKind),
+    /// `log_full`, with the account the handed interpreter executes in and the log's emitter.
+    LogFull {
+        frame: Address,
+        emitter: Address,
+    },
+    Log,
+}
+
+fn frame_kind(input: &FrameInput) -> FrameKind {
+    match input {
+        FrameInput::Call(_) => FrameKind::Call,
+        FrameInput::Create(_) => FrameKind::Create,
+        FrameInput::Empty => panic!("an empty frame input reached a sandbox hook"),
+    }
+}
+
+/// Hand-written hook: overrides `log` but not `log_full`, so the trait's default `log_full`
+/// is what reaches `log`.
+#[derive(Default)]
+struct LocalFrameRecorder {
+    events: Vec<FrameEvent>,
+}
+
+impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for LocalFrameRecorder {
+    fn frame_start(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        self.events.push(FrameEvent::FrameStart(frame_kind(frame_input)));
+        None
+    }
+
+    fn frame_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        _frame_result: &mut FrameResult,
+    ) {
+        self.events.push(FrameEvent::FrameEnd(frame_kind(frame_input)));
+    }
+
+    fn call(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &mut CallInputs,
+    ) -> Option<CallOutcome> {
+        self.events.push(FrameEvent::Dispatch(FrameKind::Call));
+        None
+    }
+
+    fn call_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &CallInputs,
+        _outcome: &mut CallOutcome,
+    ) {
+        self.events.push(FrameEvent::DispatchEnd(FrameKind::Call));
+    }
+
+    fn create(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &mut CreateInputs,
+    ) -> Option<CreateOutcome> {
+        self.events.push(FrameEvent::Dispatch(FrameKind::Create));
+        None
+    }
+
+    fn create_end(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &CreateInputs,
+        _outcome: &mut CreateOutcome,
+    ) {
+        self.events.push(FrameEvent::DispatchEnd(FrameKind::Create));
+    }
+
+    fn log(
+        &mut self,
+        _context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _log: alloy_primitives::Log,
+    ) {
+        self.events.push(FrameEvent::Log);
+    }
+}
+
+/// Generic revm inspector, attached through the blanket impl. Its `log_full` records the
+/// interpreter it is handed and then calls `log`, as revm's default does.
+#[derive(Default)]
+struct GenericFrameRecorder {
+    events: Vec<FrameEvent>,
+}
+
+impl<CTX> Inspector<CTX> for GenericFrameRecorder {
+    fn frame_start(
+        &mut self,
+        _context: &mut CTX,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        self.events.push(FrameEvent::FrameStart(frame_kind(frame_input)));
+        None
+    }
+
+    fn frame_end(
+        &mut self,
+        _context: &mut CTX,
+        frame_input: &FrameInput,
+        _frame_result: &mut FrameResult,
+    ) {
+        self.events.push(FrameEvent::FrameEnd(frame_kind(frame_input)));
+    }
+
+    fn call(&mut self, _context: &mut CTX, _inputs: &mut CallInputs) -> Option<CallOutcome> {
+        self.events.push(FrameEvent::Dispatch(FrameKind::Call));
+        None
+    }
+
+    fn call_end(&mut self, _context: &mut CTX, _inputs: &CallInputs, _outcome: &mut CallOutcome) {
+        self.events.push(FrameEvent::DispatchEnd(FrameKind::Call));
+    }
+
+    fn create(&mut self, _context: &mut CTX, _inputs: &mut CreateInputs) -> Option<CreateOutcome> {
+        self.events.push(FrameEvent::Dispatch(FrameKind::Create));
+        None
+    }
+
+    fn create_end(
+        &mut self,
+        _context: &mut CTX,
+        _inputs: &CreateInputs,
+        _outcome: &mut CreateOutcome,
+    ) {
+        self.events.push(FrameEvent::DispatchEnd(FrameKind::Create));
+    }
+
+    fn log(&mut self, _context: &mut CTX, _log: alloy_primitives::Log) {
+        self.events.push(FrameEvent::Log);
+    }
+
+    fn log_full(
+        &mut self,
+        interp: &mut Interpreter<EthInterpreter>,
+        context: &mut CTX,
+        log: alloy_primitives::Log,
+    ) {
+        self.events
+            .push(FrameEvent::LogFull { frame: interp.input.target_address, emitter: log.address });
+        Inspector::<CTX>::log(self, context, log);
+    }
+}
+
+/// Runs the deep mixed constructor (three CREATE frames, two reverting CALLs, one `LOG1`)
+/// with and without `hook` and checks the hooked run against the unhooked one.
+fn run_frame_recorder<H>(spec: MegaSpecId, hook: &Rc<RefCell<H>>, case: &str)
+where
+    H: SandboxInspector<mega_evm::EmptyExternalEnv> + 'static,
+{
+    let (tx_bytes, signer) =
+        create_pre_eip155_deploy_tx(mega_evm::test_utils::deep_mixed_init(REVERTER));
+    let mut db_base = funded_db(signer);
+    db_base
+        .set_account_code(REVERTER, Bytes::from_static(&mega_evm::test_utils::REVERTING_RUNTIME));
+    let mut db_obs = db_base.clone();
+
+    let (baseline, baseline_usage) = run_keyless_with_usage(RunConfig {
+        spec,
+        db: &mut db_base,
+        tx_bytes: tx_bytes.clone(),
+        gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+        hook: None::<Rc<RefCell<H>>>,
+        tx_limits: None,
+        outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+    });
+    let (observed, observed_usage) = run_keyless_with_usage(RunConfig {
+        spec,
+        db: &mut db_obs,
+        tx_bytes,
+        gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+        hook: Some(Rc::clone(hook)),
+        tx_limits: None,
+        outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+    });
+    assert!(baseline.result.is_success(), "{case}: {:?}", baseline.result);
+    assert_result_and_state_eq(&observed, &baseline, case);
+    assert_usage_eq(observed_usage, baseline_usage, case);
+}
+
+/// Every frame is bracketed `frame_start`, `call`/`create`, ..., `call_end`/`create_end`,
+/// `frame_end`, with the four hooks adjacent and agreeing on the frame kind, and the deep
+/// mixed constructor yields three CREATE frames and two CALL frames.
+fn assert_frames_bracketed(events: &[FrameEvent], case: &str) {
+    let frames: Vec<&FrameEvent> = events
+        .iter()
+        .filter(|e| !matches!(e, FrameEvent::Log | FrameEvent::LogFull { .. }))
+        .collect();
+    let mut open = Vec::new();
+    for (i, event) in frames.iter().enumerate() {
+        match event {
+            FrameEvent::FrameStart(kind) => {
+                assert_eq!(
+                    frames.get(i + 1),
+                    Some(&&FrameEvent::Dispatch(*kind)),
+                    "{case}: frame_start must be followed by its call/create: {events:?}"
+                );
+                open.push(*kind);
+            }
+            FrameEvent::Dispatch(kind) => assert_eq!(
+                i.checked_sub(1).map(|j| frames[j]),
+                Some(&FrameEvent::FrameStart(*kind)),
+                "{case}: call/create must follow its frame_start: {events:?}"
+            ),
+            FrameEvent::DispatchEnd(kind) => assert_eq!(
+                frames.get(i + 1),
+                Some(&&FrameEvent::FrameEnd(*kind)),
+                "{case}: call_end/create_end must be followed by its frame_end: {events:?}"
+            ),
+            FrameEvent::FrameEnd(kind) => {
+                assert_eq!(
+                    i.checked_sub(1).map(|j| frames[j]),
+                    Some(&FrameEvent::DispatchEnd(*kind)),
+                    "{case}: frame_end must follow its call_end/create_end: {events:?}"
+                );
+                assert_eq!(open.pop(), Some(*kind), "{case}: frame_end closes the open frame");
+            }
+            FrameEvent::Log | FrameEvent::LogFull { .. } => unreachable!(),
+        }
+    }
+    assert!(open.is_empty(), "{case}: unclosed frames {open:?}: {events:?}");
+    let starts = |kind| frames.iter().filter(|e| ***e == FrameEvent::FrameStart(kind)).count();
+    assert_eq!(starts(FrameKind::Create), 3, "{case}: sandbox, child, grandchild CREATE frames");
+    assert_eq!(starts(FrameKind::Call), 2, "{case}: two reverting CALL frames");
+}
+
+/// A hand-written hook receives `frame_start` / `frame_end` around every sandbox frame, and
+/// the trait's default `log_full` delivers each log to `log` exactly once, on every spec,
+/// without changing the run.
+#[test]
+fn test_local_hook_receives_frame_hooks_and_default_log_full_reaches_log() {
+    for spec in SPECS {
+        let case = format!("local frame recorder {spec:?}");
+        let hook = Rc::new(RefCell::new(LocalFrameRecorder::default()));
+        run_frame_recorder(spec, &hook, &case);
+        let events = hook.borrow().events.clone();
+        assert_frames_bracketed(&events, &case);
+        let logs: Vec<&FrameEvent> = events
+            .iter()
+            .filter(|e| matches!(e, FrameEvent::Log | FrameEvent::LogFull { .. }))
+            .collect();
+        assert_eq!(logs, [&FrameEvent::Log], "{case}: one LOG1, delivered once to log");
+    }
+}
+
+/// A generic revm inspector attached through the blanket impl receives `frame_start`,
+/// `frame_end`, and `log_full`: the interpreter `log_full` is handed executes in the account
+/// that emitted the log, and the bridge does not deliver `log` a second time.
+#[test]
+fn test_blanket_impl_forwards_frame_hooks_and_log_full() {
+    for spec in SPECS {
+        let case = format!("generic frame recorder {spec:?}");
+        let hook = Rc::new(RefCell::new(GenericFrameRecorder::default()));
+        run_frame_recorder(spec, &hook, &case);
+        let events = hook.borrow().events.clone();
+        assert_frames_bracketed(&events, &case);
+        let logs: Vec<&FrameEvent> = events
+            .iter()
+            .filter(|e| matches!(e, FrameEvent::Log | FrameEvent::LogFull { .. }))
+            .collect();
+        match logs.as_slice() {
+            [FrameEvent::LogFull { frame, emitter }, FrameEvent::Log] => {
+                assert_eq!(
+                    frame, emitter,
+                    "{case}: log_full gets the emitting frame's interpreter"
+                );
+            }
+            other => panic!("{case}: expected log_full then log once, got {other:?}"),
         }
     }
 }
