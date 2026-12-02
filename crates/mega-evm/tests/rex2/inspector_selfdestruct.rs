@@ -23,8 +23,10 @@
 //! SELFDESTRUCT appends are exactly revm's. The expected callbacks below are therefore the same on
 //! every executing spec.
 //!
-//! Every test also runs the transaction without an inspector and asserts that the result, the
-//! state and the resource usage are identical: the fix changes the callback only.
+//! Every test whose inspector only observes also runs the transaction without an inspector and
+//! asserts that the result, the state and the resource usage are identical: the fix changes the
+//! callback only. One test uses an inspector that executes a SELFDESTRUCT itself; it pins the
+//! callback the loop gives such an inspector instead.
 
 use alloy_primitives::{address, Address, Bytes, U256};
 use mega_evm::{
@@ -34,13 +36,24 @@ use mega_evm::{
 };
 use revm::{
     bytecode::opcode::{ADDRESS, CALL, GAS, POP, PUSH0, SELFDESTRUCT},
-    context::{tx::TxEnvBuilder, TxEnv},
+    context::{
+        result::{ExecutionResult, SuccessReason},
+        tx::TxEnvBuilder,
+        TxEnv,
+    },
     inspector::{InspectorEvent, InspectorEvmTr, TestInspector},
+    interpreter::{
+        interpreter::EthInterpreter,
+        interpreter_types::{InputsTr, Jumps},
+        CallInputs, CallOutcome, CreateInputs, CreateOutcome, Host, InstructionResult, Interpreter,
+    },
+    primitives::Log,
+    Inspector,
 };
 
 const CALLER: Address = address!("0000000000000000000000000000000000380500");
-const CONTRACT: Address = address!("0000000000000000000000000000000000380501");
-const OUTER: Address = address!("0000000000000000000000000000000000380502");
+pub(super) const CONTRACT: Address = address!("0000000000000000000000000000000000380501");
+pub(super) const OUTER: Address = address!("0000000000000000000000000000000000380502");
 const BENEFICIARY: Address = address!("0000000000000000000000000000000000380599");
 
 const CALLER_BALANCE: u64 = 1_000_000_000_000;
@@ -64,7 +77,10 @@ const SELFDESTRUCT_DISABLED_SPECS: [MegaSpecId; 4] =
 /// One `Inspector::selfdestruct` callback: `(contract, beneficiary, value)`.
 type Selfdestruct = (Address, Address, U256);
 
-fn context(spec: MegaSpecId, db: MemoryDatabase) -> MegaContext<MemoryDatabase, EmptyExternalEnv> {
+/// The context every test runs on.
+pub(super) type TestContext = MegaContext<MemoryDatabase, EmptyExternalEnv>;
+
+fn context(spec: MegaSpecId, db: MemoryDatabase) -> TestContext {
     let mut context = MegaContext::new(db, spec);
     context.modify_chain(|chain| {
         chain.operator_fee_scalar = Some(U256::ZERO);
@@ -82,12 +98,12 @@ fn mega_tx(tx: &TxEnv) -> MegaTransaction {
 /// Runs `tx` on `spec` once with a [`TestInspector`] and once without an inspector.
 ///
 /// Asserts that both runs produce the same result, state and resource usage, then returns the
-/// inspected outcome and the selfdestruct callbacks the inspector received.
-fn run(
+/// inspected outcome and every event the inspector recorded.
+pub(super) fn run_events(
     spec: MegaSpecId,
     db: &MemoryDatabase,
     tx: &TxEnv,
-) -> (MegaTransactionOutcome, Vec<Selfdestruct>) {
+) -> (MegaTransactionOutcome, Vec<InspectorEvent>) {
     let mut plain_evm = MegaEvm::new(context(spec, db.clone()));
     let plain = plain_evm.execute_transaction(mega_tx(tx)).expect("plain run must execute");
 
@@ -109,8 +125,13 @@ fn run(
         "{spec:?}: the inspector changed the resource usage",
     );
 
-    let selfdestructs = InspectorEvmTr::inspector(&mut inspected_evm)
-        .get_events()
+    let events = InspectorEvmTr::inspector(&mut inspected_evm).get_events();
+    (inspected, events)
+}
+
+/// The selfdestruct callbacks among `events`, in order.
+fn selfdestructs(events: Vec<InspectorEvent>) -> Vec<Selfdestruct> {
+    events
         .into_iter()
         .filter_map(|event| match event {
             InspectorEvent::Selfdestruct { address, beneficiary, value } => {
@@ -118,8 +139,114 @@ fn run(
             }
             _ => None,
         })
-        .collect();
-    (inspected, selfdestructs)
+        .collect()
+}
+
+/// [`run_events`], keeping only the selfdestruct callbacks.
+fn run(
+    spec: MegaSpecId,
+    db: &MemoryDatabase,
+    tx: &TxEnv,
+) -> (MegaTransactionOutcome, Vec<Selfdestruct>) {
+    let (outcome, events) = run_events(spec, db, tx);
+    (outcome, selfdestructs(events))
+}
+
+/// A [`TestInspector`] that also acts from its `step` hook.
+///
+/// It records every callback as [`TestInspector`] does. In `step`, after recording the step, it
+/// passes the interpreter and the context to `intervene`, which may change them, for example by
+/// ending the frame.
+struct InterveningInspector<F> {
+    recorder: TestInspector,
+    intervene: F,
+}
+
+impl<F> Inspector<TestContext, EthInterpreter> for InterveningInspector<F>
+where
+    F: FnMut(&mut Interpreter<EthInterpreter>, &mut TestContext),
+{
+    fn step(&mut self, interp: &mut Interpreter<EthInterpreter>, context: &mut TestContext) {
+        self.recorder.step(interp, context);
+        (self.intervene)(interp, context);
+    }
+
+    fn step_end(&mut self, interp: &mut Interpreter<EthInterpreter>, context: &mut TestContext) {
+        self.recorder.step_end(interp, context);
+    }
+
+    fn log(&mut self, context: &mut TestContext, log: Log) {
+        Inspector::<TestContext, EthInterpreter>::log(&mut self.recorder, context, log);
+    }
+
+    fn call(&mut self, context: &mut TestContext, inputs: &mut CallInputs) -> Option<CallOutcome> {
+        Inspector::<TestContext, EthInterpreter>::call(&mut self.recorder, context, inputs)
+    }
+
+    fn call_end(
+        &mut self,
+        context: &mut TestContext,
+        inputs: &CallInputs,
+        outcome: &mut CallOutcome,
+    ) {
+        Inspector::<TestContext, EthInterpreter>::call_end(
+            &mut self.recorder,
+            context,
+            inputs,
+            outcome,
+        );
+    }
+
+    fn create(
+        &mut self,
+        context: &mut TestContext,
+        inputs: &mut CreateInputs,
+    ) -> Option<CreateOutcome> {
+        Inspector::<TestContext, EthInterpreter>::create(&mut self.recorder, context, inputs)
+    }
+
+    fn create_end(
+        &mut self,
+        context: &mut TestContext,
+        inputs: &CreateInputs,
+        outcome: &mut CreateOutcome,
+    ) {
+        Inspector::<TestContext, EthInterpreter>::create_end(
+            &mut self.recorder,
+            context,
+            inputs,
+            outcome,
+        );
+    }
+
+    fn selfdestruct(&mut self, contract: Address, target: Address, value: U256) {
+        Inspector::<TestContext, EthInterpreter>::selfdestruct(
+            &mut self.recorder,
+            contract,
+            target,
+            value,
+        );
+    }
+}
+
+/// Runs `tx` on `spec` with an [`InterveningInspector`] that calls `intervene` from every `step`.
+///
+/// An inspector that intervenes may change the execution, so unlike [`run_events`] this does not
+/// compare the run with one without an inspector. Returns the outcome and every recorded event.
+pub(super) fn run_intervened<F>(
+    spec: MegaSpecId,
+    db: &MemoryDatabase,
+    tx: &TxEnv,
+    intervene: F,
+) -> (MegaTransactionOutcome, Vec<InspectorEvent>)
+where
+    F: FnMut(&mut Interpreter<EthInterpreter>, &mut TestContext),
+{
+    let inspector = InterveningInspector { recorder: TestInspector::new(), intervene };
+    let mut evm = MegaEvm::new(context(spec, db.clone())).with_inspector(inspector);
+    let outcome = evm.execute_transaction(mega_tx(tx)).expect("inspected run must execute");
+    let events = InspectorEvmTr::inspector(&mut evm).recorder.get_events();
+    (outcome, events)
 }
 
 fn balance(outcome: &MegaTransactionOutcome, address: Address) -> U256 {
@@ -149,7 +276,7 @@ fn call_contract_code(value: u64) -> Bytes {
         .build()
 }
 
-fn call_tx(to: Address, value: u64) -> TxEnv {
+pub(super) fn call_tx(to: Address, value: u64) -> TxEnv {
     TxEnvBuilder::default()
         .caller(CALLER)
         .call(to)
@@ -168,7 +295,7 @@ fn create_tx(init_code: Bytes, value: u64) -> TxEnv {
         .build_fill()
 }
 
-fn funded_db() -> MemoryDatabase {
+pub(super) fn funded_db() -> MemoryDatabase {
     MemoryDatabase::default().account_balance(CALLER, U256::from(CALLER_BALANCE))
 }
 
@@ -332,5 +459,49 @@ fn test_nested_selfdestruct_to_other_address_reports_contract_balance() {
         assert!(outcome.result.is_success(), "{spec:?}: got {:?}", outcome.result);
         assert_eq!(balance(&outcome, BENEFICIARY), U256::from(PRESET), "{spec:?}");
         assert_eq!(selfdestructs, vec![(CONTRACT, BENEFICIARY, U256::from(PRESET))], "{spec:?}");
+    }
+}
+
+/// An inspector that executes a SELFDESTRUCT itself from its `step` hook, as the first instruction
+/// after a frame resumes, gets no callback for it. This boundary comes with the revm #3805 change:
+/// the loop marks where an instruction's journal entries begin only before an instruction it runs
+/// itself, and a frame that resumes after a call enters the loop afresh, with no mark.
+///
+/// `OUTER` calls `CONTRACT`. When `OUTER` resumes, before its `POP` runs, the inspector
+/// selfdestructs `OUTER` to `BENEFICIARY` through the host and ends the frame with `SelfDestruct`.
+/// The inspector bypasses the instruction table, so the path is the same on every spec, including
+/// those whose table disables the opcode. Expected on every spec: the transaction succeeds with
+/// `SelfDestruct`, `OUTER`'s balance has moved to `BENEFICIARY` (so the journal holds the
+/// transfer), and no callback fires.
+#[test]
+fn test_inspector_executed_selfdestruct_on_frame_resume_reports_nothing() {
+    const PRESET: u64 = 700;
+    let db = funded_db()
+        .account_code(OUTER, call_contract_code(0))
+        .account_balance(OUTER, U256::from(PRESET))
+        .account_code(CONTRACT, BytecodeBuilder::default().stop().build());
+    let tx = call_tx(OUTER, 0);
+
+    for &spec in MegaSpecId::ALL {
+        let (outcome, events) = run_intervened(spec, &db, &tx, |interp, context| {
+            // `POP` is the first instruction `OUTER` runs after its CALL returns.
+            let frame = interp.input.target_address();
+            if frame == OUTER && interp.bytecode.opcode() == POP {
+                Host::selfdestruct(context, frame, BENEFICIARY, false)
+                    .expect("the beneficiary must load");
+                interp.halt(InstructionResult::SelfDestruct);
+            }
+        });
+        assert!(
+            matches!(
+                outcome.result,
+                ExecutionResult::Success { reason: SuccessReason::SelfDestruct, .. }
+            ),
+            "{spec:?}: got {:?}",
+            outcome.result,
+        );
+        assert_eq!(balance(&outcome, BENEFICIARY), U256::from(PRESET), "{spec:?}");
+        assert_eq!(balance(&outcome, OUTER), U256::ZERO, "{spec:?}");
+        assert_eq!(selfdestructs(events), vec![], "{spec:?}");
     }
 }
