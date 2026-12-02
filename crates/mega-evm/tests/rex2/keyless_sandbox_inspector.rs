@@ -403,6 +403,53 @@ impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for CreateEndAddressRewr
     }
 }
 
+/// Replaces the sandbox's resource-limit tracker with an unlimited one at the root
+/// `frame_start`, so the sandbox's own limit checks stop seeing the parent's remaining budget,
+/// and replaces the root CREATE's reported address in `create_end` (with another address or
+/// none).
+struct LimitTrackerSwap {
+    spec: MegaSpecId,
+    address: Option<Address>,
+    swapped: bool,
+    end: Option<SandboxEndOutcome>,
+}
+
+impl LimitTrackerSwap {
+    fn new(spec: MegaSpecId, address: Option<Address>) -> Self {
+        Self { spec, address, swapped: false, end: None }
+    }
+}
+
+impl<E: mega_evm::ExternalEnvTypes> SandboxInspector<E> for LimitTrackerSwap {
+    fn frame_start(
+        &mut self,
+        context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        if context.journal_ref().depth() == 0 && !self.swapped {
+            *context.additional_limit.borrow_mut() =
+                mega_evm::AdditionalLimit::new(self.spec, EvmTxRuntimeLimits::no_limits());
+            self.swapped = true;
+        }
+        None
+    }
+
+    fn create_end(
+        &mut self,
+        context: &mut mega_evm::MegaContext<mega_evm::sandbox::SandboxDb<'_>, E>,
+        _inputs: &CreateInputs,
+        outcome: &mut CreateOutcome,
+    ) {
+        if context.journal_ref().depth() == 0 {
+            outcome.address = self.address;
+        }
+    }
+
+    fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
+        self.end = Some(outcome.clone());
+    }
+}
+
 /// Short-circuits the identity precompile call from `frame_start` instead of `call`, with
 /// the outcome [`IdentityShortCircuit`] returns.
 #[derive(Default)]
@@ -1292,6 +1339,67 @@ fn test_create_end_forced_success_does_not_escape_the_parent_limit() {
                         "{case}: the outer call halts, got {:?}",
                         result.result
                     );
+                }
+                assert_parent_did_not_receive_sandbox_apply(
+                    &result,
+                    signer,
+                    signer.create(0),
+                    spec,
+                );
+            }
+        }
+    }
+}
+
+/// From REX5 the rejected-create path books the sandbox's usage before it reports the
+/// rejection, and usage over the parent's limit halts the outer call as `PostAccountingHalt`.
+/// Interventions on frames and outcomes cannot carry a successful CREATE past the sandbox's own
+/// limit checks (`test_create_end_forced_success_does_not_escape_the_parent_limit`), but a hook
+/// also holds the sandbox's context and can replace its limit tracker. The outer transaction
+/// here allows two KV updates and the outer call uses one, so the sandbox's own limit would
+/// stop it; with the tracker replaced the sandbox's root CREATE succeeds, the hook moves or
+/// drops its address, and the usage the sandbox reports takes the parent to three. Without the
+/// outer limit the same hook ends in the plain rejection, so the halt comes from the
+/// rejected-create path's post-accounting.
+#[test]
+fn test_create_rejected_post_accounting_halts_when_a_hook_replaces_the_sandbox_limits() {
+    let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());
+    let kv_limit = EvmTxRuntimeLimits::no_limits().with_tx_kv_updates_limit(2);
+    for spec in [MegaSpecId::REX5, MegaSpecId::REX6] {
+        for (name, address, rejection) in [
+            ("mismatch", Some(OTHER_DEPLOY_ADDRESS), SandboxRejectKind::AddressMismatch),
+            ("no address", None, SandboxRejectKind::Rejected),
+        ] {
+            for (tx_limits, reason) in
+                [(None, rejection), (Some(kv_limit), SandboxRejectKind::PostAccountingHalt)]
+            {
+                let case = format!("{name} {spec:?} limited={}", tx_limits.is_some());
+                let inspector = Rc::new(RefCell::new(LimitTrackerSwap::new(spec, address)));
+                let mut db = funded_db(signer);
+                let result = run_keyless_inspector(InspectorRunConfig {
+                    spec,
+                    db: &mut db,
+                    tx_bytes: tx_bytes.clone(),
+                    gas_limit_override: LARGE_GAS_LIMIT_OVERRIDE,
+                    inspector: Some(Rc::clone(&inspector)),
+                    tx_limits,
+                    outer_gas_limit: DEFAULT_OUTER_GAS_LIMIT,
+                });
+                assert!(inspector.borrow().swapped, "{case}: the hook replaced the tracker");
+                assert_eq!(
+                    inspector.borrow().end,
+                    Some(SandboxEndOutcome::NotApplied { reason }),
+                    "{case}: sandbox end"
+                );
+                if tx_limits.is_some() {
+                    match &result.result {
+                        ExecutionResult::Halt { reason, .. } => assert_eq!(
+                            *reason,
+                            MegaHaltReason::KVUpdateLimitExceeded { limit: 2, actual: 3 },
+                            "{case}: outer halt"
+                        ),
+                        other => panic!("{case}: the outer call halts, got {other:?}"),
+                    }
                 }
                 assert_parent_did_not_receive_sandbox_apply(
                     &result,
