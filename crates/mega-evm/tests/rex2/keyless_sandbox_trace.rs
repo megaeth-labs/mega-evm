@@ -484,10 +484,11 @@ fn test_clear_discards_recorded_sandboxes() {
 }
 
 /// A panic that unwinds out of a sandbox skips `sandbox_end`, so the tracer still holds that
-/// sandbox's partial recording. After the host discards the transaction and reuses the EVM
-/// and the tracer, the next sandbox's `sandbox_start` drops the partial recording instead of
-/// asserting on it, records from a fresh arena, and the splice grafts only the sandbox that
-/// ended: the outer trace is the one a fresh tracer pair produces for the same transaction.
+/// sandbox's partial recording. The host discards the transaction and reuses the EVM and the
+/// tracer without the `clear` the tracer's docs ask for, which exercises the backstop: the next
+/// sandbox's `sandbox_start` drops the partial recording instead of asserting on it, records
+/// from a fresh arena, and the splice grafts only the sandbox that ended: the outer trace is
+/// the one a fresh tracer pair produces for the same transaction.
 #[test]
 fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
     let (tx_a, signer_a) = create_pre_eip155_deploy_tx(constructor_calls(PANICKING_ACCOUNT));
@@ -516,7 +517,8 @@ fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
     assert_eq!(sandbox.borrow().pending(), 0, "the panicked sandbox never ended");
 
     // The host's side of the crate's panic contract, before it reuses the EVM: discard the
-    // transaction and drop its partial outer trace. The sandbox tracer is left as it is.
+    // transaction and drop its partial outer trace. The sandbox tracer is deliberately not
+    // cleared, so the backstop in `sandbox_start` is what the rest of the test checks.
     evm.discard_tx();
     outer.fuse();
 
@@ -552,11 +554,12 @@ fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
 
 /// A panic later in the transaction, after `sandbox_end`, leaves a finished recording the host
 /// never splices. The host discards the transaction and retries the same payload on the same EVM
-/// and tracer; a recording pairs with an outer frame by the intercepted call's shape, so the
-/// discarded run's recording would match the retry's frame. `sandbox_start` drops it, and the
-/// retry's splice grafts the retry's own sandbox: the outer trace is the one a fresh tracer pair
-/// produces. The constructor's call target reverts in the discarded run and succeeds in the
-/// retry, so a graft of the discarded recording would show.
+/// and tracer without the `clear` the tracer's docs ask for, which exercises the backstop; a
+/// recording pairs with an outer frame by the intercepted call's shape, so the discarded run's
+/// recording would match the retry's frame. `sandbox_start` drops it, and the retry's splice
+/// grafts the retry's own sandbox: the outer trace is the one a fresh tracer pair produces. The
+/// constructor's call target reverts in the discarded run and succeeds in the retry, so a graft
+/// of the discarded recording would show.
 #[test]
 fn test_sandbox_start_drops_a_finished_recording_a_discarded_transaction_left() {
     let (tx_bytes, signer) = create_pre_eip155_deploy_tx(constructor_calls(SWITCHED_TARGET));
@@ -586,7 +589,7 @@ fn test_sandbox_start_drops_a_finished_recording_a_discarded_transaction_left() 
     assert_eq!(sandbox.borrow().pending(), 1, "the sandbox ended before the panic");
 
     // The host's side of the crate's panic contract, as in the in-flight case; the tracer is
-    // left as it is.
+    // deliberately not cleared.
     evm.discard_tx();
     outer.fuse();
 

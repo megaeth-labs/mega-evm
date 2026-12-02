@@ -1190,10 +1190,12 @@ fn test_inspector_create_short_circuit_empty_output_address_mismatch_skips_apply
 }
 
 /// The outer call's own gas and usage, with nothing from a sandbox booked: the same keyless
-/// call refused before any sandbox starts. REX5+ uses the preflight, which refuses it under a
-/// one-KV-update transaction limit (the outer call's own update fills it, and the sandbox
-/// transaction needs one more); pre-REX5 uses a signer that cannot pay. Neither path reaches a
-/// sandbox outcome arm, so the reference does not come from the code under test.
+/// call turned down before its sandbox runs anything. REX5+ uses the preflight, which refuses
+/// it before any sandbox starts under a one-KV-update transaction limit (the outer call's own
+/// update fills it, and the sandbox transaction needs one more). Pre-REX5 uses a signer that
+/// cannot pay: the sandbox runner rejects it after `sandbox_start` and it returns through the
+/// plain-rejection arm, which books nothing before REX5. Neither path goes through the
+/// rejected-create arm under test, so the reference does not come from it.
 fn outer_only_reference(spec: MegaSpecId, tx_bytes: Bytes, signer: Address) -> (u64, LimitUsage) {
     let rec = Rc::new(RefCell::new(RecordingInspector::default()));
     let (mut db, tx_limits, expected) = if spec.is_enabled(MegaSpecId::REX5) {
@@ -1288,10 +1290,11 @@ fn test_create_rejected_books_sandbox_usage_from_rex5_only() {
 /// deployment books. The over-budget root CREATE reaches the hook as a revert; the hook turns it
 /// into a return, but the sandbox's own end-of-run limit check, which runs after every hook,
 /// marks the run out of gas, so the outer call ends through the completed-run path. Without the
-/// limit the same hook reaches the rejected-create path (`AddressMismatch` or `Rejected`). So a
-/// successful CREATE never brings more than the parent's remaining budget into the
-/// rejected-create path, whose post-accounting books that usage without overflowing the limit;
-/// `test_create_rejected_books_sandbox_usage_from_rex5_only` pins what it books.
+/// limit the same hook reaches the rejected-create path (`AddressMismatch` or `Rejected`). So
+/// interventions on frames and outcomes never bring more than the parent's remaining budget
+/// into the rejected-create path; `test_create_rejected_books_sandbox_usage_from_rex5_only` pins
+/// what it books. A hook that replaces the sandbox's limit tracker does overflow it there
+/// (`test_create_rejected_post_accounting_halts_when_a_hook_replaces_the_sandbox_limits`).
 #[test]
 fn test_create_end_forced_success_does_not_escape_the_parent_limit() {
     let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());

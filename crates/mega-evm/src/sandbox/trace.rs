@@ -232,8 +232,8 @@ impl SandboxTrace {
 /// intervenes: `frame_start` / `call` / `create` answer `None` and inputs and outcomes pass
 /// through untouched.
 ///
-/// Recording is per execution, so a tracer kept across transactions does not need a reset;
-/// splicing drains what was recorded, and [`Self::clear`] discards it. Do one or the other
+/// Recording is per execution, so a tracer kept across transactions needs nothing beyond
+/// this: splicing drains what was recorded, and [`Self::clear`] discards it. Do one or the other
 /// after every transaction, before the outer inspector moves on: pairing matches a recorded
 /// sandbox to an outer frame by the fields of the intercepted call, and a recording left
 /// behind would match a later call with the same caller, gas, value, and calldata (a retry
@@ -242,13 +242,14 @@ impl SandboxTrace {
 ///
 /// A panicked transaction can leave a recording behind: a partial one still in flight when
 /// the panic unwinds out of the sandbox, or a finished one when the panic comes later in the
-/// same transaction, before the host splices. A transaction runs at most one sandbox (the
-/// interceptor only sandboxes top-level calls), so whatever the tracer holds when the next
-/// sandbox starts belongs to an earlier transaction, and `sandbox_start` drops it. A host that
-/// discards the panicked transaction (see `MegaEvm::discard_tx`) and keeps the tracer needs no
-/// extra reset. This does not replace splicing: a transaction's sandbox appears in its trace
-/// only if the host splices before the next transaction, and a leftover stays until a sandbox
-/// starts, which a call turned down before its sandbox never does.
+/// same transaction, before the host splices. A host that discards the panicked transaction
+/// (see `MegaEvm::discard_tx`) and keeps the tracer must call [`Self::clear`], as after any
+/// transaction it does not splice: otherwise a later call that the interceptor turns down
+/// before its sandbox starts (the retry above) gets the leftover spliced under it.
+/// `sandbox_start` also drops whatever the tracer still holds, since a transaction runs at most
+/// one sandbox (the interceptor only sandboxes top-level calls) and anything held then belongs
+/// to an earlier transaction; that is a backstop for a host that skipped [`Self::clear`], not a
+/// replacement for it.
 #[derive(Debug)]
 pub struct SandboxTracer {
     config: TracingInspectorConfig,
@@ -398,12 +399,13 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
 
     fn sandbox_start(&mut self, info: &SandboxStartInfo) {
         // The interceptor only sandboxes top-level calls, so a transaction runs at most one
-        // sandbox and anything still held here belongs to an earlier transaction that was never
-        // spliced: a recording left in flight by a panic out of the sandbox, or a finished one
-        // whose transaction panicked after the sandbox ended. The host discarded that
-        // transaction, so neither has a trace to graft into, and a finished one would otherwise
-        // pair with this transaction's outer frame when the call is the same. Drop both; nothing
-        // else reads `current` or `finished` between sandboxes.
+        // sandbox and anything still held here belongs to an earlier transaction that the host
+        // neither spliced nor cleared: a recording left in flight by a panic out of the sandbox,
+        // or a finished one whose transaction panicked after the sandbox ended. The host
+        // discarded that transaction, so neither has a trace to graft into, and a finished one
+        // would otherwise pair with this transaction's outer frame when the call is the same.
+        // Drop both as a backstop (the host's reset is `clear`); nothing else reads `current` or
+        // `finished` between sandboxes.
         self.finished.clear();
         self.current = Some(SandboxTrace {
             start: info.clone(),
