@@ -22,11 +22,14 @@
 //! idempotent and a tracer reused across transactions never carries frames over: a sandbox
 //! whose outer frame is not in the arena being spliced into is dropped.
 //!
-//! A host that executes untraced transactions before the traced one, such as a replay of a
-//! block's earlier transactions, attaches [`SandboxTracer`] only while the traced transaction
-//! runs. A recording is paired with the outer frame by the intercepted call's depth, caller,
-//! gas limit, value, and input, so a sandbox recorded during an earlier transaction and never
-//! spliced would be grafted under a later identical call that ran no sandbox.
+//! A host that executes other transactions before the traced one, such as a replay of a block's
+//! earlier transactions, attaches [`SandboxTracer`] only while the traced transaction runs. That
+//! holds whatever the host does with the outer tracer meanwhile: the `mega-evme` replay runs
+//! those transactions with it recording and discards the records (`fuse`) before the target, so
+//! only the sandbox recorder is scoped to the target. A recording is paired with the outer frame by
+//! the intercepted call's depth, caller, gas limit, value, and input, so a sandbox recorded during
+//! an earlier transaction and never spliced would be grafted under a later identical call that ran
+//! no sandbox.
 //!
 //! Requires the `inspectors` feature.
 
