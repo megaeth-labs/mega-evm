@@ -73,11 +73,13 @@
 //! (also forwarded from [`crate::MegaEvm`] and [`crate::MegaBlockExecutor`]): every hook of
 //! revm's `Inspector`, with its `&mut` inputs and override return values, plus a paired
 //! `sandbox_start` / `sandbox_end` lifecycle. Interventions take effect inside the sandbox as they
-//! would on a top-level EVM; a hook that returns `None` from `call`/`create` and leaves its `&mut`
-//! inputs, outcomes, interpreter, and context unchanged does not change execution results. Reverted
-//! inner frames still emit their events; whether sandbox state was applied to the parent is
-//! reported by [`SandboxEndOutcome::state_applied`]. With no hook attached the sandbox path is
-//! unchanged.
+//! would on a top-level EVM; a hook that returns `None` from `frame_start`/`call`/`create` and
+//! leaves its `&mut` inputs, outcomes, interpreter, and context unchanged does not change execution
+//! results. Reverted inner frames still emit their events; whether sandbox state was applied to the
+//! parent is reported by [`SandboxEndOutcome::state_applied`]. With no hook attached the sandbox's
+//! consensus output (result, state, gas, and resource usage) is what it was before the hook
+//! existed; the no-hook path adds only checks and handle clones that touch neither the journal nor
+//! gas nor resource limits.
 //!
 //! Attaching a hook does not change sandbox external-env semantics: pre-REX4 sandboxes
 //! always run with [`crate::EmptyExternalEnv`] (minimum bucket capacity, no oracle

@@ -26,7 +26,13 @@
 //!
 //! # Contract
 //!
-//! 1. With no hook attached, the sandbox path is unchanged.
+//! 1. With no hook attached, the sandbox's consensus output is unchanged: result, state, gas, and
+//!    the four resource dimensions (compute gas, data size, KV updates, state growth) are what they
+//!    were before the hook existed. The no-hook path is not the same statements: it adds hook-slot
+//!    `Option` checks and handle clones, a read of the outer frame's remaining gas, and a check
+//!    that the created address is the deploy address ahead of the empty-code classification, which
+//!    a sandbox without a hook always passes. None of these touches the journal, gas, or resource
+//!    limits.
 //! 2. Attaching a hook without intervening leaves result, state, gas, and usage identical to the
 //!    unattached path.
 //! 3. Interventions take effect inside the sandbox as they would on a top-level EVM. Reported
@@ -200,7 +206,8 @@ impl SandboxEndOutcome {
 ///
 /// Signatures match [`Inspector`]`<`[`MegaContext`]`<`[`SandboxDb`]`<'_>, ExtEnvs>,
 /// `[`EthInterpreter`]`>`. All hooks have empty / `None` defaults so adding a hook is not a
-/// breaking change; a hook that only reads, returning `None` from `call` / `create` and leaving
+/// breaking change; a hook that only reads, returning `None` from `frame_start` / `call` /
+/// `create` and leaving
 /// its `&mut` inputs, outcomes, interpreter, and context unchanged, observes without
 /// intervening. Method-level lifetimes on
 /// [`MegaContext`]`<`[`SandboxDb`]`<'_>, _>` keep the trait object-safe.

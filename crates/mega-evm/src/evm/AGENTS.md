@@ -44,7 +44,8 @@ The hook slots are attached by the host, not per transaction, so `discard_tx` le
 A host that executes other transactions before the traced one attaches the `SandboxTracer` only while the traced transaction runs, whatever it does with the outer tracer for those transactions (the `mega-evme` replay kernel runs them with the outer tracer recording and fuses it before the target, so only the sandbox recorder is target-scoped): recordings pair with outer frames by the intercepted call's shape, so a sandbox recorded earlier and never spliced would graft under a later identical call.
 
 Contract:
-1. With no hook attached, the sandbox path is unchanged.
+1. With no hook attached, the sandbox's consensus output (result, state, gas, and the four resource dimensions) is what it was before the hook existed.
+   The no-hook path is not the same statements: it adds hook-slot `Option` checks and handle clones, a read of the outer frame's remaining gas, and the created-address check ahead of the empty-code classification, which a sandbox without a hook always passes; none of them touches the journal, gas, or resource limits.
 2. Attaching a hook without intervening leaves result, state, gas, and usage identical to the unattached path.
 3. Interventions take effect inside the sandbox as they would on a top-level EVM; reported `gas_used` and usage are the post-intervention values, and the parent frame records them as-is without a conservation check.
    Malformed synthetic outcomes, such as a `memory_offset` outside the frame's memory, panic exactly as they would on a top-level EVM; the sandbox neither isolates nor amplifies that.

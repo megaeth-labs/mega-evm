@@ -769,8 +769,8 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
             )
         }
         None => {
-            // Preserve the existing zero-observation path for every caller which
-            // has not attached a sandbox hook.
+            // No hook attached: the sandbox EVM runs without an inspector, as it did
+            // before the hook existed.
             let mut sandbox_evm = MegaEvm::new(sandbox_ctx);
             let result = sandbox_evm.transact_raw(sandbox_tx);
             let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
