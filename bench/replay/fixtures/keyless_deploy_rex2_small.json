@@ -48,12 +48,6 @@
         "code": "0x",
         "nonce": "0x9",
         "storage": {}
-      },
-      "0x7a0d94f55792c434d74a40883c6ed8545e406d12": {
-        "balance": "0x0",
-        "code": "0x",
-        "nonce": "0x0",
-        "storage": {}
       }
     },
     "post": {
