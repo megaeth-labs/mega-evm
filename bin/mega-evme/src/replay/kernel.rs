@@ -53,7 +53,9 @@
 //! and the abort is attributed to the target the driver was working on.
 
 use std::{
+    cell::RefCell,
     collections::HashSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -72,6 +74,7 @@ use mega_evm::{
         database::{states::bundle_state::BundleRetention, State, StateBuilder},
         DatabaseRef, Inspector,
     },
+    sandbox::trace::SandboxTracer,
     MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaContext, MegaEvmFactory, MegaHaltReason,
     MegaHardforks, MegaSpecId, MegaTransaction, MegaTransactionExt, MegaTxEnvelope,
 };
@@ -233,6 +236,17 @@ pub(super) trait TargetLifecycle {
         tx: &'tx Transaction,
         inspector: &mut Self::Inspector,
     ) -> Result<Self::Tx<'tx>>;
+
+    /// Recorder for the keyless sandboxes the target runs, if the driver wants them.
+    ///
+    /// A `KeylessDeploy` call executes its deployment in a nested sandbox EVM that
+    /// [`Self::Inspector`] never sees. A driver that renders a trace returns the
+    /// recorder here; the kernel attaches it right before the target executes and
+    /// detaches it right after, so no other transaction of the block reaches it.
+    /// Called once per target, after [`Self::before_target`].
+    fn sandbox_tracer(&self) -> Option<Rc<RefCell<SandboxTracer>>> {
+        None
+    }
 
     /// Observe one target between its execution and its commit.
     ///
@@ -588,9 +602,17 @@ where
                 *RecoveredTx::signer(&prepared),
             )?;
 
-            let outcome = block_executor
-                .run_transaction(prepared)
-                .map_err(ReplayError::BlockExecutionError)?;
+            // A sandbox recorder sees the target alone: attached here, detached as soon
+            // as the target returns, whether it executed or failed.
+            let sandbox_tracer = lifecycle.sandbox_tracer();
+            if let Some(tracer) = &sandbox_tracer {
+                block_executor.set_keyless_sandbox_hook(Rc::clone(tracer));
+            }
+            let outcome = block_executor.run_transaction(prepared);
+            if sandbox_tracer.is_some() {
+                block_executor.clear_keyless_sandbox_hook();
+            }
+            let outcome = outcome.map_err(ReplayError::BlockExecutionError)?;
 
             // The driver's hook runs before commit: the database is the state
             // after the preceding transactions, with this target's own result

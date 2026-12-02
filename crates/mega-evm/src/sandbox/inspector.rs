@@ -57,9 +57,10 @@ use std::rc::Rc;
 
 use alloy_primitives::{Address, Bytes, Log, U256};
 use revm::{
+    handler::FrameResult,
     interpreter::{
         interpreter::EthInterpreter, CallInputs, CallOutcome, CreateInputs, CreateOutcome,
-        Interpreter,
+        FrameInput, Interpreter,
     },
     Inspector,
 };
@@ -226,17 +227,53 @@ pub trait SandboxInspector<ExtEnvs: ExternalEnvTypes> {
         let _ = context;
     }
 
-    /// Called when a log is emitted inside the sandbox.
+    /// Called when a log is emitted inside the sandbox, matching [`Inspector::log`].
     #[inline]
-    fn log(
+    fn log(&mut self, context: &mut MegaContext<SandboxDb<'_>, ExtEnvs>, log: Log) {
+        let _ = context;
+        let _ = log;
+    }
+
+    /// Called when a log is emitted inside the sandbox with the interpreter at hand,
+    /// matching [`Inspector::log_full`]. The default forwards to [`Self::log`].
+    #[inline]
+    fn log_full(
         &mut self,
         interp: &mut Interpreter<EthInterpreter>,
         context: &mut MegaContext<SandboxDb<'_>, ExtEnvs>,
         log: Log,
     ) {
         let _ = interp;
+        self.log(context, log);
+    }
+
+    /// Called before a frame's `call` / `create` dispatch, matching [`Inspector::frame_start`].
+    ///
+    /// Returning `Some` skips the frame, including the [`Self::call`] / [`Self::create`] hook;
+    /// [`Self::frame_end`] still runs.
+    #[inline]
+    fn frame_start(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, ExtEnvs>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
         let _ = context;
-        let _ = log;
+        let _ = frame_input;
+        None
+    }
+
+    /// Called after [`Self::call_end`] / [`Self::create_end`], matching
+    /// [`Inspector::frame_end`]. Mutations of `frame_result` are kept.
+    #[inline]
+    fn frame_end(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, ExtEnvs>,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        let _ = context;
+        let _ = frame_input;
+        let _ = frame_result;
     }
 
     /// Called when a call frame is about to start.
@@ -348,13 +385,37 @@ where
     }
 
     #[inline]
-    fn log(
+    fn log(&mut self, context: &mut MegaContext<SandboxDb<'_>, E>, log: Log) {
+        Inspector::log(self, context, log);
+    }
+
+    #[inline]
+    fn log_full(
         &mut self,
         interp: &mut Interpreter<EthInterpreter>,
         context: &mut MegaContext<SandboxDb<'_>, E>,
         log: Log,
     ) {
-        Inspector::log(self, interp, context, log);
+        Inspector::log_full(self, interp, context, log);
+    }
+
+    #[inline]
+    fn frame_start(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        Inspector::frame_start(self, context, frame_input)
+    }
+
+    #[inline]
+    fn frame_end(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        Inspector::frame_end(self, context, frame_input, frame_result);
     }
 
     #[inline]
@@ -453,13 +514,37 @@ impl<E: ExternalEnvTypes> Inspector<MegaContext<SandboxDb<'_>, E>, EthInterprete
     }
 
     #[inline]
-    fn log(
+    fn log(&mut self, context: &mut MegaContext<SandboxDb<'_>, E>, log: Log) {
+        self.inspector.borrow_mut().log(context, log);
+    }
+
+    #[inline]
+    fn log_full(
         &mut self,
         interp: &mut Interpreter<EthInterpreter>,
         context: &mut MegaContext<SandboxDb<'_>, E>,
         log: Log,
     ) {
-        self.inspector.borrow_mut().log(interp, context, log);
+        self.inspector.borrow_mut().log_full(interp, context, log);
+    }
+
+    #[inline]
+    fn frame_start(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        self.inspector.borrow_mut().frame_start(context, frame_input)
+    }
+
+    #[inline]
+    fn frame_end(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        self.inspector.borrow_mut().frame_end(context, frame_input, frame_result);
     }
 
     #[inline]

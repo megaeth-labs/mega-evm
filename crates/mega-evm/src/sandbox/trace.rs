@@ -33,10 +33,11 @@ use alloy_primitives::{Address, Bytes, Log, U256};
 use revm::{
     bytecode::opcode::{self, OpCode},
     context::ContextTr,
+    handler::FrameResult,
     inspector::JournalExt,
     interpreter::{
         interpreter::EthInterpreter, CallInputs, CallOutcome, CreateInputs, CreateOutcome,
-        InstructionResult, Interpreter,
+        FrameInput, InstructionResult, Interpreter,
     },
     Inspector,
 };
@@ -102,8 +103,29 @@ where
         Inspector::step_end(&mut *self.0.borrow_mut(), interp, context);
     }
 
-    fn log(&mut self, interp: &mut Interpreter, context: &mut CTX, log: Log) {
-        Inspector::log(&mut *self.0.borrow_mut(), interp, context, log);
+    fn log(&mut self, context: &mut CTX, log: Log) {
+        Inspector::log(&mut *self.0.borrow_mut(), context, log);
+    }
+
+    fn log_full(&mut self, interp: &mut Interpreter, context: &mut CTX, log: Log) {
+        Inspector::log_full(&mut *self.0.borrow_mut(), interp, context, log);
+    }
+
+    fn frame_start(
+        &mut self,
+        context: &mut CTX,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        Inspector::frame_start(&mut *self.0.borrow_mut(), context, frame_input)
+    }
+
+    fn frame_end(
+        &mut self,
+        context: &mut CTX,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        Inspector::frame_end(&mut *self.0.borrow_mut(), context, frame_input, frame_result);
     }
 
     fn call(&mut self, context: &mut CTX, inputs: &mut CallInputs) -> Option<CallOutcome> {
@@ -266,13 +288,39 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
         self.with_current(|t| Inspector::step_end(&mut t.tracer, interp, context));
     }
 
-    fn log(
+    fn log(&mut self, context: &mut MegaContext<SandboxDb<'_>, E>, log: Log) {
+        self.with_current(|t| Inspector::log(&mut t.tracer, context, log));
+    }
+
+    fn log_full(
         &mut self,
         interp: &mut Interpreter<EthInterpreter>,
         context: &mut MegaContext<SandboxDb<'_>, E>,
         log: Log,
     ) {
-        self.with_current(|t| Inspector::log(&mut t.tracer, interp, context, log));
+        self.with_current(|t| Inspector::log_full(&mut t.tracer, interp, context, log));
+    }
+
+    fn frame_start(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &mut FrameInput,
+    ) -> Option<FrameResult> {
+        self.with_current(|t| {
+            let _ = Inspector::frame_start(&mut t.tracer, context, frame_input);
+        });
+        None
+    }
+
+    fn frame_end(
+        &mut self,
+        context: &mut MegaContext<SandboxDb<'_>, E>,
+        frame_input: &FrameInput,
+        frame_result: &mut FrameResult,
+    ) {
+        self.with_current(|t| {
+            Inspector::frame_end(&mut t.tracer, context, frame_input, frame_result)
+        });
     }
 
     fn call(
@@ -410,10 +458,8 @@ fn graft(outer: &mut TracingInspector, parent_idx: usize, mut trace: SandboxTrac
     let sandbox_nodes = core::mem::take(trace.tracer.traces_mut().nodes_mut());
     let remapped = sandbox_nodes.into_iter().enumerate().map(|(old_idx, mut node)| {
         node.idx = base + old_idx;
+        // A step's depth is its frame's depth plus one, so moving the frame moves its steps.
         node.trace.depth += depth_offset;
-        for step in &mut node.trace.steps {
-            step.depth += depth_offset as u64;
-        }
         node.parent = Some(match node.parent {
             None => parent_idx,
             Some(parent) => base + parent,
@@ -434,11 +480,7 @@ fn graft(outer: &mut TracingInspector, parent_idx: usize, mut trace: SandboxTrac
     let calllike = parent.trace.steps.iter().filter(|s| is_calllike_opcode(s.op.get())).count();
     if calllike < parent.children.len() {
         let step_idx = parent.trace.steps.len();
-        let create_depth = parent.trace.depth as u64 + 1;
-        let contract = parent.trace.address;
         parent.trace.steps.push(intercepted_create_step(
-            create_depth,
-            contract,
             trace.start.outer_call.gas_remaining,
             trace.start.effective_gas_limit,
         ));
@@ -463,21 +505,17 @@ fn is_calllike_opcode(op: u8) -> bool {
 /// Placeholder CREATE recorded on an intercepted `KeylessDeploy` CALL so struct-log output can
 /// descend into the spliced sandbox frame.
 ///
+/// Like every recorded step, it renders one level below the frame that holds it and executes
+/// in that frame's account, the `KeylessDeploy` contract.
+///
 /// `gas_remaining` is the outer frame's gas when the sandbox started; `gas_cost` is the gas
 /// reserved for the sandbox, the way Geth reports the gas handed to a callee on the calling
 /// step. Pre-REX5 the reservation is the caller's override and can exceed the outer frame's
 /// gas; the sandbox pays for itself there.
-fn intercepted_create_step(
-    depth: u64,
-    contract: Address,
-    gas_remaining: u64,
-    gas_cost: u64,
-) -> CallTraceStep {
+fn intercepted_create_step(gas_remaining: u64, gas_cost: u64) -> CallTraceStep {
     CallTraceStep {
-        depth,
         pc: 0,
         op: OpCode::new(opcode::CREATE).expect("CREATE is a defined opcode"),
-        contract,
         stack: None,
         push_stack: None,
         memory: None,
