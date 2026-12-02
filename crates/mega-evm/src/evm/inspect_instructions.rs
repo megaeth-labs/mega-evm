@@ -5,7 +5,8 @@
 //! that appends no entry (under EIP-6780, a pre-existing contract that names itself as the
 //! beneficiary) is then reported with an older entry's values, such as the transaction's value
 //! transfer. revm #3805 records the journal length before each instruction and reads only the
-//! entries the SELFDESTRUCT appended.
+//! entries appended after that point. These are the SELFDESTRUCT's own entries, unless an
+//! inspector's `step_end` hook also writes to the journal.
 //!
 //! mega-evm stays on revm 40, whose revm-inspector does not have that change, so the inspected
 //! frame loop (`inspect_frame_run`) calls this copy instead of revm's. Apart from the #3805 change,
