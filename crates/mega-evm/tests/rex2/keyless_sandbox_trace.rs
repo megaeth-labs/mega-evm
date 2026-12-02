@@ -71,6 +71,10 @@ const SENTINEL_READER: Address = address!("0000000000000000000000000000000000ddd
 /// sandbox mid-execution.
 const PANICKING_ACCOUNT: Address = address!("0000000000000000000000000000000000eeeeee");
 
+/// The account a constructor calls, whose code changes between a discarded run and its retry
+/// so that the two sandbox recordings differ.
+const SWITCHED_TARGET: Address = address!("00000000000000000000000000000000005e5e5e");
+
 type SandboxHandle = Rc<RefCell<SandboxTracer>>;
 
 /// The message of the panic [`PanickingDatabase`] injects on reading `address`.
@@ -78,18 +82,22 @@ fn injected_panic_message(address: Address) -> String {
     format!("injected panic reading account {address}")
 }
 
-/// A [`MemoryDatabase`] whose read of one account panics.
+/// A [`MemoryDatabase`] whose first read of one account panics. The panic fires once, so the
+/// transaction that follows the discarded one can read the account.
 #[derive(Debug)]
 struct PanickingDatabase {
     inner: MemoryDatabase,
-    panic_on_account: Address,
+    panic_on_account: Option<Address>,
 }
 
 impl revm::Database for PanickingDatabase {
     type Error = Infallible;
 
     fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, Infallible> {
-        assert!(address != self.panic_on_account, "{}", injected_panic_message(address));
+        if self.panic_on_account == Some(address) {
+            self.panic_on_account = None;
+            panic!("{}", injected_panic_message(address));
+        }
         self.inner.basic(address)
     }
 
@@ -487,7 +495,7 @@ fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
     assert_ne!(signer_a, signer_b);
     let mut inner = funded_db(signer_a);
     inner.set_account_balance(signer_b, U256::from(LARGE_SIGNER_BALANCE));
-    let mut db = PanickingDatabase { inner, panic_on_account: PANICKING_ACCOUNT };
+    let mut db = PanickingDatabase { inner, panic_on_account: Some(PANICKING_ACCOUNT) };
 
     let (outer, sandbox) = paired(all_config());
     let context = configured_context(&mut db, MegaSpecId::REX5);
@@ -539,6 +547,79 @@ fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
         nodes.iter().all(|node| node.trace.address != signer_a.create(0)),
         "no frame of the panicked sandbox is spliced"
     );
+    assert_eq!(nodes, clean_outer.borrow().traces().nodes(), "same trace as a fresh tracer pair");
+}
+
+/// A panic later in the transaction, after `sandbox_end`, leaves a finished recording the host
+/// never splices. The host discards the transaction and retries the same payload on the same EVM
+/// and tracer; a recording pairs with an outer frame by the intercepted call's shape, so the
+/// discarded run's recording would match the retry's frame. `sandbox_start` drops it, and the
+/// retry's splice grafts the retry's own sandbox: the outer trace is the one a fresh tracer pair
+/// produces. The constructor's call target reverts in the discarded run and succeeds in the
+/// retry, so a graft of the discarded recording would show.
+#[test]
+fn test_sandbox_start_drops_a_finished_recording_a_discarded_transaction_left() {
+    let (tx_bytes, signer) = create_pre_eip155_deploy_tx(constructor_calls(SWITCHED_TARGET));
+    // `MegaContext::new` leaves the block beneficiary at `Address::ZERO`; the outer transaction
+    // first reads it after the sandbox has ended.
+    let beneficiary = Address::ZERO;
+    let mut inner = funded_db(signer);
+    inner.set_account_code(SWITCHED_TARGET, Bytes::from_static(&REVERTING_RUNTIME));
+    let mut db = PanickingDatabase { inner, panic_on_account: Some(beneficiary) };
+
+    let (outer, sandbox) = paired(all_config());
+    let context = configured_context(&mut db, MegaSpecId::REX5);
+    let mut evm = MegaEvm::new(context).with_inspector(outer.clone());
+    evm.set_keyless_sandbox_hook(Rc::clone(&sandbox));
+
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        evm.inspect_tx(keyless_deploy_call_tx(tx_bytes.clone(), LARGE_GAS_LIMIT_OVERRIDE))
+    }));
+    let Err(payload) = unwound else {
+        panic!("the injected database panic must unwind out of the transaction");
+    };
+    assert_eq!(
+        panic_message(payload.as_ref()),
+        injected_panic_message(beneficiary),
+        "the transaction unwound with a panic other than the injected one"
+    );
+    assert_eq!(sandbox.borrow().pending(), 1, "the sandbox ended before the panic");
+
+    // The host's side of the crate's panic contract, as in the in-flight case; the tracer is
+    // left as it is.
+    evm.discard_tx();
+    outer.fuse();
+
+    alloy_evm::Evm::db_mut(&mut evm)
+        .inner
+        .set_account_code(SWITCHED_TARGET, Bytes::from_static(&[STOP]));
+    let result = evm
+        .inspect_tx(keyless_deploy_call_tx(tx_bytes.clone(), LARGE_GAS_LIMIT_OVERRIDE))
+        .expect("keyless deploy transact");
+    assert!(result.result.is_success(), "{:?}", result.result);
+    assert_eq!(sandbox.borrow().pending(), 1, "only the retry's sandbox is recorded");
+    splice_sandbox_traces(&mut outer.borrow_mut(), &mut sandbox.borrow_mut());
+
+    let (clean_outer, clean_sandbox) = paired(all_config());
+    let mut clean_db = funded_db(signer);
+    clean_db.set_account_code(SWITCHED_TARGET, Bytes::from_static(&[STOP]));
+    trace_keyless_deploy(
+        MegaSpecId::REX5,
+        &mut clean_db,
+        tx_bytes,
+        clean_outer.clone(),
+        &clean_sandbox,
+    );
+    splice_sandbox_traces(&mut clean_outer.borrow_mut(), &mut clean_sandbox.borrow_mut());
+
+    let outer_ref = outer.borrow();
+    let nodes = outer_ref.traces().nodes();
+    assert_arena_consistent(nodes, "after the discarded transaction");
+    let target_call = nodes
+        .iter()
+        .find(|node| node.trace.address == SWITCHED_TARGET)
+        .expect("the constructor's call is in the trace");
+    assert!(target_call.trace.success, "the retry's call succeeds; the discarded one reverted");
     assert_eq!(nodes, clean_outer.borrow().traces().nodes(), "same trace as a fresh tracer pair");
 }
 

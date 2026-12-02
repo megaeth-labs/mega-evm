@@ -240,10 +240,15 @@ impl SandboxTrace {
 /// of the same payload that the interceptor turns down before it reaches the sandbox, for
 /// instance) even though it belongs to an earlier transaction.
 ///
-/// A sandbox that a panic unwinds out of never ends, so its partial recording stays in
-/// flight and is never spliced. The next sandbox to start drops it, so a host that discards
-/// the panicked transaction (see `MegaEvm::discard_tx`) and keeps the tracer needs no extra
-/// reset for it.
+/// A panicked transaction can leave a recording behind: a partial one still in flight when
+/// the panic unwinds out of the sandbox, or a finished one when the panic comes later in the
+/// same transaction, before the host splices. A transaction runs at most one sandbox (the
+/// interceptor only sandboxes top-level calls), so whatever the tracer holds when the next
+/// sandbox starts belongs to an earlier transaction, and `sandbox_start` drops it. A host that
+/// discards the panicked transaction (see `MegaEvm::discard_tx`) and keeps the tracer needs no
+/// extra reset. This does not replace splicing: a transaction's sandbox appears in its trace
+/// only if the host splices before the next transaction, and a leftover stays until a sandbox
+/// starts, which a call turned down before its sandbox never does.
 #[derive(Debug)]
 pub struct SandboxTracer {
     config: TracingInspectorConfig,
@@ -392,18 +397,14 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
     }
 
     fn sandbox_start(&mut self, info: &SandboxStartInfo) {
-        // A recording still in flight belongs to a sandbox that never reached `sandbox_end`: a
-        // panic unwound out of it, and the host discarded that transaction and went on. Its arena
-        // is partial and its transaction has no trace left to splice into, so the assignment
-        // below drops it; nothing else reads `current` between sandboxes.
-        //
-        // The interceptor only sandboxes top-level calls, so a second execution always belongs
-        // to a later transaction: a recording still pending here was neither spliced nor
-        // cleared after the transaction that produced it.
-        debug_assert!(
-            self.finished.is_empty(),
-            "a recorded sandbox was neither spliced nor cleared before the next transaction"
-        );
+        // The interceptor only sandboxes top-level calls, so a transaction runs at most one
+        // sandbox and anything still held here belongs to an earlier transaction that was never
+        // spliced: a recording left in flight by a panic out of the sandbox, or a finished one
+        // whose transaction panicked after the sandbox ended. The host discarded that
+        // transaction, so neither has a trace to graft into, and a finished one would otherwise
+        // pair with this transaction's outer frame when the call is the same. Drop both; nothing
+        // else reads `current` or `finished` between sandboxes.
+        self.finished.clear();
         self.current = Some(SandboxTrace {
             start: info.clone(),
             tracer: TracingInspector::new(self.config),
