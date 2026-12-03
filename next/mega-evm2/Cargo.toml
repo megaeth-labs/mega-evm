@@ -1,0 +1,46 @@
+[package]
+name = "mega-evm2"
+description = "The Satin execution engine for MegaETH, built on evm2."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# megaeth
+op-evm2 = { workspace = true, features = ["std"] }
+
+# evm2
+evm2 = { workspace = true, features = ["std", "map-foldhash", "secp256k1", "portable", "blst", "c-kzg"] }
+evm2-macros.workspace = true
+
+# alloy
+alloy-consensus = { workspace = true, features = ["std"] }
+alloy-eips = { workspace = true, features = ["std"] }
+alloy-primitives = { workspace = true, features = ["std"] }
+alloy-rlp.workspace = true
+
+# misc
+secp256k1 = { workspace = true, features = ["std", "recovery"] }
+
+[dev-dependencies]
+# evm2: every tracer and inspector of the fork's inspector crate, the JavaScript tracer included
+# (`tests/inspectors`).
+evm2-inspectors = { workspace = true, features = ["std", "js-tracer"] }
+
+# alloy
+alloy-rpc-types-trace.workspace = true
+
+# misc
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+[features]
+default = []
+# Everything that exists only for the differential comparison: start-ledger settlements, the
+# precompile pricing report, the `MEGA_EVM2_DISABLE` negative-control switches and the
+# `MEGA_EVM2_DEBUG` traces.
+compare = []
+# Satin's test SALT bucket hasher (FNV-1a, `TestExternalEnvs`' `SimpleBucketHasher`) in place of
+# SALT's production one, the default: the differential scenarios name their buckets with it.
+salt-test-hasher = []

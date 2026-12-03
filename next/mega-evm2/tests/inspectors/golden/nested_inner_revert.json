@@ -1,0 +1,1763 @@
+{
+  "access_list": [
+    {
+      "address": "0x0000000000000000000000000000000000400003",
+      "storageKeys": [
+        "0x0000000000000000000000000000000000000000000000000000000000000001"
+      ]
+    }
+  ],
+  "call": {
+    "calls": [
+      {
+        "error": "execution reverted",
+        "from": "0x0000000000000000000000000000000000400002",
+        "gas": "0x94b994",
+        "gasUsed": "0x1be83",
+        "input": "0x",
+        "to": "0x0000000000000000000000000000000000400003",
+        "type": "CALL",
+        "value": "0x1"
+      }
+    ],
+    "executionGasUsed": "0x9d48",
+    "from": "0x0000000000000000000000000000000000400000",
+    "gas": "0x989680",
+    "gasRefund": "0x0",
+    "gasUsed": "0x112d8",
+    "input": "0x",
+    "logs": [
+      {
+        "address": "0x0000000000000000000000000000000000400002",
+        "data": "0x",
+        "index": "0x0",
+        "position": "0x1",
+        "topics": []
+      }
+    ],
+    "stateGasUsed": "0x7590",
+    "to": "0x0000000000000000000000000000000000400002",
+    "type": "CALL",
+    "value": "0x0"
+  },
+  "erc7562": {
+    "accessedSlots": {
+      "reads": {},
+      "transientReads": {},
+      "transientWrites": {},
+      "writes": {}
+    },
+    "calls": [
+      {
+        "accessedSlots": {
+          "reads": {},
+          "transientReads": {},
+          "transientWrites": {},
+          "writes": {
+            "0x0000000000000000000000000000000000000000000000000000000000000001": 1
+          }
+        },
+        "contractSize": {},
+        "error": "execution reverted",
+        "extCodeAccessInfo": [],
+        "from": "0x0000000000000000000000000000000000400002",
+        "gas": "0x94b994",
+        "gasUsed": "0x1be83",
+        "input": "0x",
+        "outOfGas": false,
+        "to": "0x0000000000000000000000000000000000400003",
+        "type": "CALL",
+        "usedOpcodes": {
+          "0x55": 1,
+          "0xa1": 1,
+          "0xfd": 1
+        },
+        "value": "0x1"
+      }
+    ],
+    "contractSize": {
+      "0x0000000000000000000000000000000000400003": {
+        "contractSize": 75,
+        "opcode": 241
+      }
+    },
+    "extCodeAccessInfo": [],
+    "from": "0x0000000000000000000000000000000000400000",
+    "gas": "0x989680",
+    "gasUsed": "0x112d8",
+    "input": "0x",
+    "outOfGas": false,
+    "to": "0x0000000000000000000000000000000000400002",
+    "type": "CALL",
+    "usedOpcodes": {
+      "0x0": 1,
+      "0xa0": 1,
+      "0xf1": 1
+    },
+    "value": "0x0"
+  },
+  "flat_call": [
+    {
+      "action": {
+        "callType": "call",
+        "from": "0x0000000000000000000000000000000000400000",
+        "gas": "0x989680",
+        "input": "0x",
+        "to": "0x0000000000000000000000000000000000400002",
+        "value": "0x0"
+      },
+      "blockHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "blockNumber": 1,
+      "result": {
+        "gasUsed": "0x112d8",
+        "output": "0x"
+      },
+      "subtraces": 1,
+      "traceAddress": [],
+      "transactionHash": "0x48c922b32f9f286b00b66ce31f950c4baa99f9fe7aba1119f12dac5247684c63",
+      "transactionPosition": 0,
+      "type": "call"
+    },
+    {
+      "action": {
+        "callType": "call",
+        "from": "0x0000000000000000000000000000000000400002",
+        "gas": "0x94b994",
+        "input": "0x",
+        "to": "0x0000000000000000000000000000000000400003",
+        "value": "0x1"
+      },
+      "blockHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "blockNumber": 1,
+      "error": "Reverted",
+      "result": {
+        "gasUsed": "0x1be83",
+        "output": "0x"
+      },
+      "subtraces": 0,
+      "traceAddress": [
+        0
+      ],
+      "transactionHash": "0x48c922b32f9f286b00b66ce31f950c4baa99f9fe7aba1119f12dac5247684c63",
+      "transactionPosition": 0,
+      "type": "call"
+    }
+  ],
+  "four_byte": {},
+  "js": {
+    "block": 1,
+    "faults": [],
+    "frames": [
+      [
+        "enter",
+        "CALL",
+        "0x0000000000000000000000000000000000400002",
+        "0x0000000000000000000000000000000000400003",
+        "0x",
+        9746836,
+        "1"
+      ],
+      [
+        "exit",
+        114307,
+        "0x",
+        "execution reverted"
+      ]
+    ],
+    "from": "0x0000000000000000000000000000000000400000",
+    "gas": 10000000,
+    "gasPrice": "0",
+    "gasUsed": 70360,
+    "input": "0x",
+    "output": "0x",
+    "senderBalance": "1000000000000000",
+    "senderNonce": 1,
+    "steps": [
+      [
+        "PUSH0",
+        1,
+        0,
+        9957720,
+        2,
+        0,
+        0
+      ],
+      [
+        "PUSH0",
+        1,
+        1,
+        9957718,
+        2,
+        0,
+        1
+      ],
+      [
+        "PUSH0",
+        1,
+        2,
+        9957716,
+        2,
+        0,
+        2
+      ],
+      [
+        "PUSH0",
+        1,
+        3,
+        9957714,
+        2,
+        0,
+        3
+      ],
+      [
+        "PUSH32",
+        1,
+        4,
+        9957712,
+        3,
+        0,
+        4
+      ],
+      [
+        "PUSH20",
+        1,
+        37,
+        9957709,
+        3,
+        0,
+        5
+      ],
+      [
+        "GAS",
+        1,
+        58,
+        9957706,
+        2,
+        0,
+        6
+      ],
+      [
+        "CALL",
+        1,
+        59,
+        9957704,
+        9758836,
+        0,
+        7
+      ],
+      [
+        "PUSH32",
+        2,
+        0,
+        9746836,
+        3,
+        0,
+        0
+      ],
+      [
+        "PUSH32",
+        2,
+        33,
+        9746833,
+        3,
+        0,
+        1
+      ],
+      [
+        "SSTORE",
+        2,
+        66,
+        9746830,
+        12100,
+        0,
+        2
+      ],
+      [
+        "PUSH1",
+        2,
+        67,
+        9633290,
+        3,
+        0,
+        0
+      ],
+      [
+        "PUSH0",
+        2,
+        69,
+        9633287,
+        2,
+        0,
+        1
+      ],
+      [
+        "PUSH0",
+        2,
+        70,
+        9633285,
+        2,
+        0,
+        2
+      ],
+      [
+        "LOG1",
+        2,
+        71,
+        9633283,
+        750,
+        0,
+        3
+      ],
+      [
+        "PUSH0",
+        2,
+        72,
+        9632533,
+        2,
+        0,
+        0
+      ],
+      [
+        "PUSH0",
+        2,
+        73,
+        9632531,
+        2,
+        0,
+        1
+      ],
+      [
+        "REVERT",
+        2,
+        74,
+        9632529,
+        0,
+        0,
+        2
+      ],
+      [
+        "POP",
+        1,
+        60,
+        9824357,
+        2,
+        0,
+        1
+      ],
+      [
+        "PUSH0",
+        1,
+        61,
+        9824355,
+        2,
+        0,
+        0
+      ],
+      [
+        "PUSH0",
+        1,
+        62,
+        9824353,
+        2,
+        0,
+        1
+      ],
+      [
+        "LOG0",
+        1,
+        63,
+        9824351,
+        375,
+        0,
+        2
+      ],
+      [
+        "STOP",
+        1,
+        64,
+        9823976,
+        0,
+        0,
+        0
+      ]
+    ],
+    "to": "0x0000000000000000000000000000000000400002",
+    "toCode": "0x5f5f5f5f7f00000000000000000000000000000000000000000000000000000000000000017300000000000000000000000000000000004000035af1505f5fa000",
+    "toExists": true,
+    "type": "CALL",
+    "value": "0"
+  },
+  "keccak_preimage": {},
+  "mux": {
+    "4byteTracer": {},
+    "callTracer": {
+      "calls": [
+        {
+          "error": "execution reverted",
+          "from": "0x0000000000000000000000000000000000400002",
+          "gas": "0x94b994",
+          "gasUsed": "0x1be83",
+          "input": "0x",
+          "to": "0x0000000000000000000000000000000000400003",
+          "type": "CALL",
+          "value": "0x1"
+        }
+      ],
+      "executionGasUsed": "0x9d48",
+      "from": "0x0000000000000000000000000000000000400000",
+      "gas": "0x989680",
+      "gasRefund": "0x0",
+      "gasUsed": "0x112d8",
+      "input": "0x",
+      "logs": [
+        {
+          "address": "0x0000000000000000000000000000000000400002",
+          "data": "0x",
+          "index": "0x0",
+          "position": "0x1",
+          "topics": []
+        }
+      ],
+      "stateGasUsed": "0x7590",
+      "to": "0x0000000000000000000000000000000000400002",
+      "type": "CALL",
+      "value": "0x0"
+    },
+    "flatCallTracer": [
+      {
+        "action": {
+          "callType": "call",
+          "from": "0x0000000000000000000000000000000000400000",
+          "gas": "0x989680",
+          "input": "0x",
+          "to": "0x0000000000000000000000000000000000400002",
+          "value": "0x0"
+        },
+        "blockHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "blockNumber": 1,
+        "result": {
+          "gasUsed": "0x112d8",
+          "output": "0x"
+        },
+        "subtraces": 1,
+        "traceAddress": [],
+        "transactionHash": "0x48c922b32f9f286b00b66ce31f950c4baa99f9fe7aba1119f12dac5247684c63",
+        "transactionPosition": 0,
+        "type": "call"
+      },
+      {
+        "action": {
+          "callType": "call",
+          "from": "0x0000000000000000000000000000000000400002",
+          "gas": "0x94b994",
+          "input": "0x",
+          "to": "0x0000000000000000000000000000000000400003",
+          "value": "0x1"
+        },
+        "blockHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "blockNumber": 1,
+        "error": "Reverted",
+        "result": {
+          "gasUsed": "0x1be83",
+          "output": "0x"
+        },
+        "subtraces": 0,
+        "traceAddress": [
+          0
+        ],
+        "transactionHash": "0x48c922b32f9f286b00b66ce31f950c4baa99f9fe7aba1119f12dac5247684c63",
+        "transactionPosition": 0,
+        "type": "call"
+      }
+    ],
+    "prestateTracer": {
+      "post": {
+        "0x0000000000000000000000000000000000400000": {
+          "nonce": 1
+        }
+      },
+      "pre": {
+        "0x0000000000000000000000000000000000400000": {
+          "balance": "0x38d7ea4c68000"
+        }
+      }
+    },
+    "{\n    frames: [],\n    steps: [],\n    faults: [],\n    step: function(log, db) {\n        this.steps.push([log.op.toString(), log.getDepth(), log.getPC(), log.getGas(),\n            log.getCost(), log.getRefund(), log.stack.length()]);\n    },\n    fault: function(log, db) {\n        this.faults.push([log.op.toString(), log.getDepth(), log.getError()]);\n    },\n    enter: function(frame) {\n        this.frames.push([\"enter\", frame.getType(), toHex(frame.getFrom()), toHex(frame.getTo()),\n            toHex(frame.getInput()), frame.getGas(), String(frame.getValue())]);\n    },\n    exit: function(res) {\n        this.frames.push([\"exit\", res.getGasUsed(), toHex(res.getOutput()), res.getError()]);\n    },\n    result: function(ctx, db) {\n        return {\n            type: ctx.type,\n            from: toHex(ctx.from),\n            to: toHex(ctx.to),\n            input: toHex(ctx.input),\n            gas: ctx.gas,\n            gasUsed: ctx.gasUsed,\n            gasPrice: String(ctx.gasPrice),\n            value: String(ctx.value),\n            block: ctx.block,\n            output: toHex(ctx.output),\n            error: ctx.error,\n            senderBalance: String(db.getBalance(ctx.from)),\n            senderNonce: db.getNonce(ctx.from),\n            toExists: db.exists(ctx.to),\n            toCode: toHex(db.getCode(ctx.to)),\n            frames: this.frames,\n            steps: this.steps,\n            faults: this.faults,\n        };\n    }\n}": {
+      "block": 1,
+      "faults": [],
+      "frames": [
+        [
+          "enter",
+          "CALL",
+          "0x0000000000000000000000000000000000400002",
+          "0x0000000000000000000000000000000000400003",
+          "0x",
+          9746836,
+          "1"
+        ],
+        [
+          "exit",
+          114307,
+          "0x",
+          "execution reverted"
+        ]
+      ],
+      "from": "0x0000000000000000000000000000000000400000",
+      "gas": 10000000,
+      "gasPrice": "0",
+      "gasUsed": 70360,
+      "input": "0x",
+      "output": "0x",
+      "senderBalance": "1000000000000000",
+      "senderNonce": 1,
+      "steps": [
+        [
+          "PUSH0",
+          1,
+          0,
+          9957720,
+          2,
+          0,
+          0
+        ],
+        [
+          "PUSH0",
+          1,
+          1,
+          9957718,
+          2,
+          0,
+          1
+        ],
+        [
+          "PUSH0",
+          1,
+          2,
+          9957716,
+          2,
+          0,
+          2
+        ],
+        [
+          "PUSH0",
+          1,
+          3,
+          9957714,
+          2,
+          0,
+          3
+        ],
+        [
+          "PUSH32",
+          1,
+          4,
+          9957712,
+          3,
+          0,
+          4
+        ],
+        [
+          "PUSH20",
+          1,
+          37,
+          9957709,
+          3,
+          0,
+          5
+        ],
+        [
+          "GAS",
+          1,
+          58,
+          9957706,
+          2,
+          0,
+          6
+        ],
+        [
+          "CALL",
+          1,
+          59,
+          9957704,
+          9758836,
+          0,
+          7
+        ],
+        [
+          "PUSH32",
+          2,
+          0,
+          9746836,
+          3,
+          0,
+          0
+        ],
+        [
+          "PUSH32",
+          2,
+          33,
+          9746833,
+          3,
+          0,
+          1
+        ],
+        [
+          "SSTORE",
+          2,
+          66,
+          9746830,
+          12100,
+          0,
+          2
+        ],
+        [
+          "PUSH1",
+          2,
+          67,
+          9633290,
+          3,
+          0,
+          0
+        ],
+        [
+          "PUSH0",
+          2,
+          69,
+          9633287,
+          2,
+          0,
+          1
+        ],
+        [
+          "PUSH0",
+          2,
+          70,
+          9633285,
+          2,
+          0,
+          2
+        ],
+        [
+          "LOG1",
+          2,
+          71,
+          9633283,
+          750,
+          0,
+          3
+        ],
+        [
+          "PUSH0",
+          2,
+          72,
+          9632533,
+          2,
+          0,
+          0
+        ],
+        [
+          "PUSH0",
+          2,
+          73,
+          9632531,
+          2,
+          0,
+          1
+        ],
+        [
+          "REVERT",
+          2,
+          74,
+          9632529,
+          0,
+          0,
+          2
+        ],
+        [
+          "POP",
+          1,
+          60,
+          9824357,
+          2,
+          0,
+          1
+        ],
+        [
+          "PUSH0",
+          1,
+          61,
+          9824355,
+          2,
+          0,
+          0
+        ],
+        [
+          "PUSH0",
+          1,
+          62,
+          9824353,
+          2,
+          0,
+          1
+        ],
+        [
+          "LOG0",
+          1,
+          63,
+          9824351,
+          375,
+          0,
+          2
+        ],
+        [
+          "STOP",
+          1,
+          64,
+          9823976,
+          0,
+          0,
+          0
+        ]
+      ],
+      "to": "0x0000000000000000000000000000000000400002",
+      "toCode": "0x5f5f5f5f7f00000000000000000000000000000000000000000000000000000000000000017300000000000000000000000000000000004000035af1505f5fa000",
+      "toExists": true,
+      "type": "CALL",
+      "value": "0"
+    }
+  },
+  "noop": {},
+  "opcode_gas": [
+    [
+      "CALL",
+      1,
+      12000
+    ],
+    [
+      "GAS",
+      1,
+      2
+    ],
+    [
+      "LOG0",
+      1,
+      375
+    ],
+    [
+      "LOG1",
+      1,
+      750
+    ],
+    [
+      "POP",
+      1,
+      2
+    ],
+    [
+      "PUSH0",
+      10,
+      20
+    ],
+    [
+      "PUSH1",
+      1,
+      3
+    ],
+    [
+      "PUSH20",
+      1,
+      3
+    ],
+    [
+      "PUSH32",
+      3,
+      9
+    ],
+    [
+      "REVERT",
+      1,
+      0
+    ],
+    [
+      "SSTORE",
+      1,
+      12100
+    ],
+    [
+      "STOP",
+      1,
+      0
+    ]
+  ],
+  "otterscan": [
+    {
+      "from": "0x0000000000000000000000000000000000400002",
+      "to": "0x0000000000000000000000000000000000400003",
+      "type": 0,
+      "value": "0x1"
+    }
+  ],
+  "outcome": {
+    "gas_used": 70360,
+    "output": "0x",
+    "status": true
+  },
+  "parity": {
+    "output": "0x",
+    "stateDiff": {
+      "0x0000000000000000000000000000000000400000": {
+        "balance": "=",
+        "code": "=",
+        "nonce": {
+          "*": {
+            "from": "0x0",
+            "to": "0x1"
+          }
+        },
+        "storage": {}
+      }
+    },
+    "trace": [
+      {
+        "action": {
+          "callType": "call",
+          "from": "0x0000000000000000000000000000000000400000",
+          "gas": "0x97f158",
+          "input": "0x",
+          "to": "0x0000000000000000000000000000000000400002",
+          "value": "0x0"
+        },
+        "result": {
+          "gasUsed": "0x20a70",
+          "output": "0x"
+        },
+        "subtraces": 1,
+        "traceAddress": [],
+        "type": "call"
+      },
+      {
+        "action": {
+          "callType": "call",
+          "from": "0x0000000000000000000000000000000000400002",
+          "gas": "0x94b994",
+          "input": "0x",
+          "to": "0x0000000000000000000000000000000000400003",
+          "value": "0x1"
+        },
+        "error": "Reverted",
+        "result": {
+          "gasUsed": "0x1be83",
+          "output": "0x"
+        },
+        "subtraces": 0,
+        "traceAddress": [
+          0
+        ],
+        "type": "call"
+      }
+    ],
+    "vmTrace": {
+      "code": "0x5f5f5f5f7f00000000000000000000000000000000000000000000000000000000000000017300000000000000000000000000000000004000035af1505f5fa000",
+      "ops": [
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9957718
+          },
+          "op": "PUSH0",
+          "pc": 0,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9957716
+          },
+          "op": "PUSH0",
+          "pc": 1,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9957714
+          },
+          "op": "PUSH0",
+          "pc": 2,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9957712
+          },
+          "op": "PUSH0",
+          "pc": 3,
+          "sub": null
+        },
+        {
+          "cost": 3,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x1"
+            ],
+            "store": null,
+            "used": 9957709
+          },
+          "op": "PUSH32",
+          "pc": 4,
+          "sub": null
+        },
+        {
+          "cost": 3,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x400003"
+            ],
+            "store": null,
+            "used": 9957706
+          },
+          "op": "PUSH20",
+          "pc": 37,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x97f148"
+            ],
+            "store": null,
+            "used": 9957704
+          },
+          "op": "GAS",
+          "pc": 58,
+          "sub": null
+        },
+        {
+          "cost": 9758836,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9824357
+          },
+          "op": "CALL",
+          "pc": 59,
+          "sub": {
+            "code": "0x7f00000000000000000000000000000000000000000000000000000000000000017f00000000000000000000000000000000000000000000000000000000000000015560425f5fa15f5ffd",
+            "ops": [
+              {
+                "cost": 3,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x1"
+                  ],
+                  "store": null,
+                  "used": 9746833
+                },
+                "op": "PUSH32",
+                "pc": 0,
+                "sub": null
+              },
+              {
+                "cost": 3,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x1"
+                  ],
+                  "store": null,
+                  "used": 9746830
+                },
+                "op": "PUSH32",
+                "pc": 33,
+                "sub": null
+              },
+              {
+                "cost": 12100,
+                "ex": {
+                  "mem": null,
+                  "push": [],
+                  "store": {
+                    "key": "0x1",
+                    "val": "0x1"
+                  },
+                  "used": 9633290
+                },
+                "op": "SSTORE",
+                "pc": 66,
+                "sub": null
+              },
+              {
+                "cost": 3,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x42"
+                  ],
+                  "store": null,
+                  "used": 9633287
+                },
+                "op": "PUSH1",
+                "pc": 67,
+                "sub": null
+              },
+              {
+                "cost": 2,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x0"
+                  ],
+                  "store": null,
+                  "used": 9633285
+                },
+                "op": "PUSH0",
+                "pc": 69,
+                "sub": null
+              },
+              {
+                "cost": 2,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x0"
+                  ],
+                  "store": null,
+                  "used": 9633283
+                },
+                "op": "PUSH0",
+                "pc": 70,
+                "sub": null
+              },
+              {
+                "cost": 750,
+                "ex": {
+                  "mem": null,
+                  "push": [],
+                  "store": null,
+                  "used": 9632533
+                },
+                "op": "LOG1",
+                "pc": 71,
+                "sub": null
+              },
+              {
+                "cost": 2,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x0"
+                  ],
+                  "store": null,
+                  "used": 9632531
+                },
+                "op": "PUSH0",
+                "pc": 72,
+                "sub": null
+              },
+              {
+                "cost": 2,
+                "ex": {
+                  "mem": null,
+                  "push": [
+                    "0x0"
+                  ],
+                  "store": null,
+                  "used": 9632529
+                },
+                "op": "PUSH0",
+                "pc": 73,
+                "sub": null
+              },
+              {
+                "cost": 0,
+                "ex": {
+                  "mem": null,
+                  "push": [],
+                  "store": null,
+                  "used": 9632529
+                },
+                "op": "REVERT",
+                "pc": 74,
+                "sub": null
+              }
+            ]
+          }
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [],
+            "store": null,
+            "used": 9824355
+          },
+          "op": "POP",
+          "pc": 60,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9824353
+          },
+          "op": "PUSH0",
+          "pc": 61,
+          "sub": null
+        },
+        {
+          "cost": 2,
+          "ex": {
+            "mem": null,
+            "push": [
+              "0x0"
+            ],
+            "store": null,
+            "used": 9824351
+          },
+          "op": "PUSH0",
+          "pc": 62,
+          "sub": null
+        },
+        {
+          "cost": 375,
+          "ex": {
+            "mem": null,
+            "push": [],
+            "store": null,
+            "used": 9823976
+          },
+          "op": "LOG0",
+          "pc": 63,
+          "sub": null
+        },
+        {
+          "cost": 0,
+          "ex": {
+            "mem": null,
+            "push": [],
+            "store": null,
+            "used": 9823976
+          },
+          "op": "STOP",
+          "pc": 64,
+          "sub": null
+        }
+      ]
+    }
+  },
+  "prestate": {
+    "0x0000000000000000000000000000000000400000": {
+      "balance": "0x38d7ea4c68000"
+    },
+    "0x0000000000000000000000000000000000400002": {
+      "balance": "0x1",
+      "code": "0x5f5f5f5f7f00000000000000000000000000000000000000000000000000000000000000017300000000000000000000000000000000004000035af1505f5fa000"
+    },
+    "0x0000000000000000000000000000000000400003": {
+      "balance": "0x0",
+      "code": "0x7f00000000000000000000000000000000000000000000000000000000000000017f00000000000000000000000000000000000000000000000000000000000000015560425f5fa15f5ffd",
+      "storage": {
+        "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "prestate_diff": {
+    "post": {
+      "0x0000000000000000000000000000000000400000": {
+        "nonce": 1
+      }
+    },
+    "pre": {
+      "0x0000000000000000000000000000000000400000": {
+        "balance": "0x38d7ea4c68000"
+      }
+    }
+  },
+  "state_gas": {
+    "executionGasUsed": "0x9d48",
+    "gasRefund": "0x0",
+    "gasUsed": "0x112d8",
+    "stateGasUsed": "0x7590"
+  },
+  "storage": {
+    "slots": [],
+    "unique_loads": 0,
+    "warm_loads": 0
+  },
+  "struct_log": {
+    "executionGasUsed": "0x9d48",
+    "failed": false,
+    "gas": 70360,
+    "gasRefund": "0x0",
+    "returnValue": "0x",
+    "stateGasUsed": "0x7590",
+    "structLogs": [
+      {
+        "depth": 1,
+        "gas": 9957720,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 0,
+        "stack": []
+      },
+      {
+        "depth": 1,
+        "gas": 9957718,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 1,
+        "stack": [
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957716,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 2,
+        "stack": [
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957714,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 3,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957712,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 4,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957709,
+        "gasCost": 3,
+        "op": "PUSH20",
+        "pc": 37,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957706,
+        "gasCost": 2,
+        "op": "GAS",
+        "pc": 58,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1",
+          "0x400003"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957704,
+        "gasCost": 9758836,
+        "op": "CALL",
+        "pc": 59,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1",
+          "0x400003",
+          "0x97f148"
+        ],
+        "stateGasCost": 7040
+      },
+      {
+        "depth": 2,
+        "gas": 9746836,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 0,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9746833,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 33,
+        "stack": [
+          "0x1"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9746830,
+        "gasCost": 12100,
+        "op": "SSTORE",
+        "pc": 66,
+        "stack": [
+          "0x1",
+          "0x1"
+        ],
+        "stateGasCost": 101440,
+        "storage": {
+          "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      },
+      {
+        "depth": 2,
+        "gas": 9633290,
+        "gasCost": 3,
+        "op": "PUSH1",
+        "pc": 67,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9633287,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 69,
+        "stack": [
+          "0x42"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9633285,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 70,
+        "stack": [
+          "0x42",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9633283,
+        "gasCost": 750,
+        "op": "LOG1",
+        "pc": 71,
+        "stack": [
+          "0x42",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9632533,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 72,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9632531,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 73,
+        "stack": [
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9632529,
+        "gasCost": 0,
+        "op": "REVERT",
+        "pc": 74,
+        "stack": [
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9824357,
+        "gasCost": 2,
+        "op": "POP",
+        "pc": 60,
+        "stack": [
+          "0x0"
+        ],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824355,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 61,
+        "stack": [],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824353,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 62,
+        "stack": [
+          "0x0"
+        ],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824351,
+        "gasCost": 375,
+        "op": "LOG0",
+        "pc": 63,
+        "stack": [
+          "0x0",
+          "0x0"
+        ],
+        "stateGasCost": 2816,
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9823976,
+        "gasCost": 0,
+        "op": "STOP",
+        "pc": 64,
+        "stack": [],
+        "stateGasReservoir": 105664
+      }
+    ]
+  },
+  "struct_log_full": {
+    "executionGasUsed": "0x9d48",
+    "failed": false,
+    "gas": 70360,
+    "gasRefund": "0x0",
+    "returnValue": "0x",
+    "stateGasUsed": "0x7590",
+    "structLogs": [
+      {
+        "depth": 1,
+        "gas": 9957720,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 0,
+        "stack": []
+      },
+      {
+        "depth": 1,
+        "gas": 9957718,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 1,
+        "stack": [
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957716,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 2,
+        "stack": [
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957714,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 3,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957712,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 4,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957709,
+        "gasCost": 3,
+        "op": "PUSH20",
+        "pc": 37,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957706,
+        "gasCost": 2,
+        "op": "GAS",
+        "pc": 58,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1",
+          "0x400003"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9957704,
+        "gasCost": 9758836,
+        "op": "CALL",
+        "pc": 59,
+        "stack": [
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x0",
+          "0x1",
+          "0x400003",
+          "0x97f148"
+        ],
+        "stateGasCost": 7040
+      },
+      {
+        "depth": 2,
+        "gas": 9746836,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 0,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9746833,
+        "gasCost": 3,
+        "op": "PUSH32",
+        "pc": 33,
+        "stack": [
+          "0x1"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9746830,
+        "gasCost": 12100,
+        "op": "SSTORE",
+        "pc": 66,
+        "stack": [
+          "0x1",
+          "0x1"
+        ],
+        "stateGasCost": 101440,
+        "storage": {
+          "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"
+        }
+      },
+      {
+        "depth": 2,
+        "gas": 9633290,
+        "gasCost": 3,
+        "op": "PUSH1",
+        "pc": 67,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9633287,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 69,
+        "stack": [
+          "0x42"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9633285,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 70,
+        "stack": [
+          "0x42",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9633283,
+        "gasCost": 750,
+        "op": "LOG1",
+        "pc": 71,
+        "stack": [
+          "0x42",
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9632533,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 72,
+        "stack": []
+      },
+      {
+        "depth": 2,
+        "gas": 9632531,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 73,
+        "stack": [
+          "0x0"
+        ]
+      },
+      {
+        "depth": 2,
+        "gas": 9632529,
+        "gasCost": 0,
+        "op": "REVERT",
+        "pc": 74,
+        "stack": [
+          "0x0",
+          "0x0"
+        ]
+      },
+      {
+        "depth": 1,
+        "gas": 9824357,
+        "gasCost": 2,
+        "op": "POP",
+        "pc": 60,
+        "stack": [
+          "0x0"
+        ],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824355,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 61,
+        "stack": [],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824353,
+        "gasCost": 2,
+        "op": "PUSH0",
+        "pc": 62,
+        "stack": [
+          "0x0"
+        ],
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9824351,
+        "gasCost": 375,
+        "op": "LOG0",
+        "pc": 63,
+        "stack": [
+          "0x0",
+          "0x0"
+        ],
+        "stateGasCost": 2816,
+        "stateGasReservoir": 108480
+      },
+      {
+        "depth": 1,
+        "gas": 9823976,
+        "gasCost": 0,
+        "op": "STOP",
+        "pc": 64,
+        "stack": [],
+        "stateGasReservoir": 105664
+      }
+    ]
+  },
+  "transfer": {
+    "logs": [
+      {
+        "address": "0x0000000000000000000000000000000000400002",
+        "data": "0x",
+        "topics": []
+      }
+    ],
+    "transfers": []
+  }
+}
