@@ -43,15 +43,18 @@ use revm::{
 };
 
 use crate::{
-    constants, evm::host::CallTargetLoadPhase, is_system_originated, AdditionalLimit, BucketId,
-    DynamicGasCost, EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs,
-    MegaSpecId, TxRuntimeLimit, VolatileDataAccess, VolatileDataAccessTracker,
-    VolatileDataAccessType,
+    constants,
+    evm::host::CallTargetLoadPhase,
+    is_system_originated,
+    sandbox::{SandboxHookHandle, SandboxInspector},
+    AdditionalLimit, BucketId, DynamicGasCost, EmptyExternalEnv, EvmTxRuntimeLimits,
+    ExternalEnvTypes, ExternalEnvs, MegaSpecId, TxRuntimeLimit, VolatileDataAccess,
+    VolatileDataAccessTracker, VolatileDataAccessType,
 };
 
 /// `MegaETH` EVM context type. This struct wraps [`OpContext`] and implements the [`ContextTr`]
 /// trait to be used as the context for the [`crate::Evm`].
-#[derive(Debug, derive_more::Deref, derive_more::DerefMut)]
+#[derive(derive_more::Debug, derive_more::Deref, derive_more::DerefMut)]
 pub struct MegaContext<DB: Database, ExtEnvs: ExternalEnvTypes> {
     /// The inner context.
     #[deref]
@@ -109,6 +112,26 @@ pub struct MegaContext<DB: Database, ExtEnvs: ExternalEnvTypes> {
     /// materialization charge in `validate`, which is paid by the outer keyless-deploy call
     /// before the sandbox runs).
     pub(crate) inside_sandbox: Rc<RefCell<bool>>,
+
+    /// Hook for nested sandbox execution, typed against this context's `ExtEnvs`.
+    ///
+    /// `None` keeps the historical no-inspector sandbox path. REX4+ sandboxes
+    /// share the parent env and deliver opcode-level hooks through this slot.
+    /// [`Self::with_external_envs`] panics if this field or the
+    /// [`EmptyExternalEnv`] hook slot is set: the hook cannot be carried across
+    /// an env-type change and must be attached after external environments are
+    /// assembled. Setting a hook replaces the previous one.
+    #[debug(ignore)]
+    pub(crate) keyless_sandbox_hook: Option<SandboxHookHandle<ExtEnvs>>,
+
+    /// Hook handle typed against [`EmptyExternalEnv`].
+    ///
+    /// Pre-REX4 sandboxes always execute with [`EmptyExternalEnv`]. Opcode-level
+    /// hooks on that path use this slot so attaching a hook cannot change
+    /// sandbox env semantics. Set and cleared together with
+    /// [`Self::keyless_sandbox_hook`].
+    #[debug(ignore)]
+    pub(crate) keyless_sandbox_hook_empty: Option<SandboxHookHandle<EmptyExternalEnv>>,
 
     /// The system address for the current block.
     /// Pre-REX5: always `MEGA_SYSTEM_ADDRESS` (the legacy hardcoded constant).
@@ -223,6 +246,8 @@ impl<DB: Database, ExtEnvs: ExternalEnvTypes> MegaContext<DB, ExtEnvs> {
             call_target_load_phase: CallTargetLoadPhase::Idle,
             first_frame_code_pending: false,
             inside_sandbox: Rc::new(RefCell::new(false)),
+            keyless_sandbox_hook: None,
+            keyless_sandbox_hook_empty: None,
             system_address: crate::MEGA_SYSTEM_ADDRESS,
             inner,
         }
@@ -301,6 +326,8 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
             call_target_load_phase: CallTargetLoadPhase::Idle,
             first_frame_code_pending: false,
             inside_sandbox: Rc::new(RefCell::new(false)),
+            keyless_sandbox_hook: None,
+            keyless_sandbox_hook_empty: None,
             system_address: crate::MEGA_SYSTEM_ADDRESS,
             inner,
         }
@@ -331,6 +358,8 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
             call_target_load_phase: CallTargetLoadPhase::Idle,
             first_frame_code_pending: false,
             inside_sandbox: self.inside_sandbox,
+            keyless_sandbox_hook: self.keyless_sandbox_hook,
+            keyless_sandbox_hook_empty: self.keyless_sandbox_hook_empty,
             system_address: self.system_address,
         }
     }
@@ -453,6 +482,17 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
     /// external environments, the dynamic gas cost calculator and oracle environment
     /// are reinitialized with the new configurations.
     ///
+    /// The returned context has no sandbox hook (neither the parent-env slot
+    /// nor the [`EmptyExternalEnv`] slot): the hook is parameterized by env
+    /// type and cannot be carried across this conversion. Attach the hook
+    /// after external environments are assembled.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a sandbox hook is already attached
+    /// (`set sandbox hook after external envs are wired`), in every build
+    /// profile, rather than dropping the hook.
+    ///
     /// # Arguments
     ///
     /// * `external_envs` - The new external environments configuration
@@ -464,6 +504,10 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
         self,
         external_envs: ExternalEnvs<NewExtEnvTypes>,
     ) -> MegaContext<DB, NewExtEnvTypes> {
+        assert!(
+            self.keyless_sandbox_hook.is_none() && self.keyless_sandbox_hook_empty.is_none(),
+            "set sandbox hook after external envs are wired",
+        );
         let parent_block_number = self.inner.block.number.to::<u64>().saturating_sub(1);
         let spec = self.spec;
         let salt_env = Rc::new(external_envs.salt_env);
@@ -483,6 +527,9 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
             call_target_load_phase: CallTargetLoadPhase::Idle,
             first_frame_code_pending: false,
             inside_sandbox: self.inside_sandbox,
+            // Hook is parameterized by `ExtEnvs`; a type change cannot keep it.
+            keyless_sandbox_hook: None,
+            keyless_sandbox_hook_empty: None,
             system_address: self.system_address,
         }
     }
@@ -564,6 +611,43 @@ impl<DB: Database, ExtEnvs: ExternalEnvTypes> MegaContext<DB, ExtEnvs> {
     pub fn with_inside_sandbox(self, value: bool) -> Self {
         self.set_inside_sandbox(value);
         self
+    }
+
+    /// Attaches a hook for nested sandbox execution on every spec.
+    ///
+    /// The hook must implement [`SandboxInspector`] for both this context's
+    /// `ExtEnvs` and [`EmptyExternalEnv`]. The same handle is stored as two
+    /// type-erased slots so hooks fire for pre-REX4 sandboxes (always
+    /// [`EmptyExternalEnv`]) and for REX4+ sandboxes (shared parent env); a
+    /// sandbox's lifecycle events go to the same slot as its opcode-level hooks.
+    /// A type that implements [`revm::Inspector`] for every sandbox context
+    /// lifetime satisfies both bounds via the blanket impl.
+    ///
+    /// Attaching a hook does not change sandbox external-env semantics at any
+    /// spec. Setting a hook replaces the previous one. Interventions take effect
+    /// inside the sandbox as they would on a top-level EVM; reported gas and
+    /// usage are the post-intervention values. The hook is node-local and
+    /// non-consensus. There is no take/drain API; recorded data stays in the
+    /// caller's hook.
+    ///
+    /// [`Self::clear_keyless_sandbox_hook`] is the only way to detach.
+    pub fn set_keyless_sandbox_hook<I>(&mut self, hook: Rc<RefCell<I>>)
+    where
+        I: SandboxInspector<ExtEnvs> + SandboxInspector<EmptyExternalEnv> + 'static,
+    {
+        let cloned = Rc::clone(&hook);
+        let parent: SandboxHookHandle<ExtEnvs> = cloned;
+        let empty: SandboxHookHandle<EmptyExternalEnv> = hook;
+        self.keyless_sandbox_hook = Some(parent);
+        self.keyless_sandbox_hook_empty = Some(empty);
+    }
+
+    /// Detaches any sandbox hook from both env-type slots.
+    ///
+    /// Restores the no-hook sandbox path.
+    pub fn clear_keyless_sandbox_hook(&mut self) {
+        self.keyless_sandbox_hook = None;
+        self.keyless_sandbox_hook_empty = None;
     }
 
     /// Gets the current total data size generated from transaction execution.
@@ -975,6 +1059,10 @@ mod tests {
     };
 
     use crate::TestExternalEnvs;
+
+    struct NopInspector;
+
+    impl<E: ExternalEnvTypes> crate::sandbox::SandboxInspector<E> for NopInspector {}
 
     /// A gas schedule an embedder could install: the spec table with one entry moved off its
     /// mainnet value. Distinct from every `GasParams::new_spec(..)` table, so a conversion that
@@ -1475,5 +1563,73 @@ mod tests {
             .borrow_mut()
             .new_account_gas(address!("0000000000000000000000000000000000100003"))
             .expect("bucket lookup against the supplied env should succeed");
+    }
+
+    #[test]
+    fn test_clear_keyless_sandbox_hook_clears_both_slots() {
+        let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
+        assert!(context.keyless_sandbox_hook.is_some());
+        assert!(context.keyless_sandbox_hook_empty.is_some());
+
+        context.clear_keyless_sandbox_hook();
+        assert!(context.keyless_sandbox_hook.is_none());
+        assert!(context.keyless_sandbox_hook_empty.is_none());
+    }
+
+    #[test]
+    fn test_setting_a_hook_replaces_the_previous_one() {
+        let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        let first = Rc::new(RefCell::new(NopInspector));
+        context.set_keyless_sandbox_hook(Rc::clone(&first));
+        assert_eq!(Rc::strong_count(&first), 3, "both slots hold the hook");
+
+        context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
+        assert_eq!(Rc::strong_count(&first), 1, "the new hook replaced the first");
+        assert!(context.keyless_sandbox_hook.is_some());
+        assert!(context.keyless_sandbox_hook_empty.is_some());
+
+        context.clear_keyless_sandbox_hook();
+        assert!(context.keyless_sandbox_hook.is_none());
+        assert!(context.keyless_sandbox_hook_empty.is_none());
+    }
+
+    #[test]
+    fn test_with_db_keeps_the_sandbox_hook() {
+        let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
+        let context = context.with_db(EmptyDB::default());
+        assert!(context.keyless_sandbox_hook.is_some());
+        assert!(context.keyless_sandbox_hook_empty.is_some());
+    }
+
+    #[test]
+    fn test_mega_evm_clear_keyless_sandbox_hook() {
+        use revm::handler::EvmTr;
+
+        let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
+        let mut evm = crate::MegaEvm::new(context);
+        evm.clear_keyless_sandbox_hook();
+        assert!(evm.ctx_ref().keyless_sandbox_hook.is_none());
+        assert!(evm.ctx_ref().keyless_sandbox_hook_empty.is_none());
+    }
+
+    #[test]
+    fn test_with_external_envs_without_hook_leaves_slots_empty() {
+        let context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        let context =
+            context.with_external_envs(TestExternalEnvs::<std::convert::Infallible>::new().into());
+        assert!(context.keyless_sandbox_hook.is_none());
+        assert!(context.keyless_sandbox_hook_empty.is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "set sandbox hook after external envs are wired")]
+    fn test_with_external_envs_panics_when_hook_is_attached() {
+        let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
+        context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
+        let _ =
+            context.with_external_envs(TestExternalEnvs::<std::convert::Infallible>::new().into());
     }
 }
