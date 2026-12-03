@@ -77,10 +77,9 @@ const SWITCHED_TARGET: Address = address!("00000000000000000000000000000000005e5
 
 type SandboxHandle = Rc<RefCell<SandboxTracer>>;
 
-/// The message of the panic [`PanickingDatabase`] injects on reading `address`.
-fn injected_panic_message(address: Address) -> String {
-    format!("injected panic reading account {address}")
-}
+/// The message of the panic [`PanickingDatabase`] injects. It names no account: the database
+/// panics on one account only, so the message alone tells the injected panic from any other.
+const INJECTED_PANIC_MESSAGE: &str = "injected panic from PanickingDatabase::basic";
 
 /// A [`MemoryDatabase`] whose first read of one account panics. The panic fires once, so the
 /// transaction that follows the discarded one can read the account.
@@ -96,7 +95,7 @@ impl revm::Database for PanickingDatabase {
     fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, Infallible> {
         if self.panic_on_account == Some(address) {
             self.panic_on_account = None;
-            panic!("{}", injected_panic_message(address));
+            panic!("{INJECTED_PANIC_MESSAGE}");
         }
         self.inner.basic(address)
     }
@@ -511,7 +510,7 @@ fn test_sandbox_start_drops_a_recording_left_in_flight_by_a_panic() {
     };
     assert_eq!(
         panic_message(payload.as_ref()),
-        injected_panic_message(PANICKING_ACCOUNT),
+        INJECTED_PANIC_MESSAGE,
         "the sandbox unwound with a panic other than the injected one"
     );
     assert_eq!(sandbox.borrow().pending(), 0, "the panicked sandbox never ended");
@@ -583,7 +582,7 @@ fn test_sandbox_start_drops_a_finished_recording_a_discarded_transaction_left() 
     };
     assert_eq!(
         panic_message(payload.as_ref()),
-        injected_panic_message(beneficiary),
+        INJECTED_PANIC_MESSAGE,
         "the transaction unwound with a panic other than the injected one"
     );
     assert_eq!(sandbox.borrow().pending(), 1, "the sandbox ended before the panic");
