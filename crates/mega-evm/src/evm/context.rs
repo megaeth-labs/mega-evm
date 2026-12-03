@@ -117,8 +117,8 @@ pub struct MegaContext<DB: Database, ExtEnvs: ExternalEnvTypes> {
     ///
     /// `None` keeps the historical no-inspector sandbox path. REX4+ sandboxes
     /// share the parent env and deliver opcode-level hooks through this slot.
-    /// Changing `ExtEnvs` via [`Self::with_external_envs`] resets this field
-    /// and the [`EmptyExternalEnv`] hook slot: the hook cannot be carried across
+    /// [`Self::with_external_envs`] panics if this field or the
+    /// [`EmptyExternalEnv`] hook slot is set: the hook cannot be carried across
     /// an env-type change and must be attached after external environments are
     /// assembled. Setting a hook replaces the previous one.
     #[debug(ignore)]
@@ -482,11 +482,16 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
     /// external environments, the dynamic gas cost calculator and oracle environment
     /// are reinitialized with the new configurations.
     ///
-    /// Changing `ExtEnvs` resets the sandbox hook (both the parent-env slot
-    /// and the [`EmptyExternalEnv`] slot): the hook is parameterized by env
+    /// The returned context has no sandbox hook (neither the parent-env slot
+    /// nor the [`EmptyExternalEnv`] slot): the hook is parameterized by env
     /// type and cannot be carried across this conversion. Attach the hook
-    /// after external environments are assembled. Debug builds assert if a
-    /// hook is already attached (`set sandbox hook after external envs are wired`).
+    /// after external environments are assembled.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a sandbox hook is already attached
+    /// (`set sandbox hook after external envs are wired`), in every build
+    /// profile, rather than dropping the hook.
     ///
     /// # Arguments
     ///
@@ -499,7 +504,7 @@ impl<DB: Database, ExtEnvTypes: ExternalEnvTypes> MegaContext<DB, ExtEnvTypes> {
         self,
         external_envs: ExternalEnvs<NewExtEnvTypes>,
     ) -> MegaContext<DB, NewExtEnvTypes> {
-        debug_assert!(
+        assert!(
             self.keyless_sandbox_hook.is_none() && self.keyless_sandbox_hook_empty.is_none(),
             "set sandbox hook after external envs are wired",
         );
@@ -1620,9 +1625,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "set sandbox hook after external envs are wired")]
-    fn test_with_external_envs_panics_in_debug_when_hook_is_attached() {
+    fn test_with_external_envs_panics_when_hook_is_attached() {
         let mut context = MegaContext::new(EmptyDB::default(), MegaSpecId::REX4);
         context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopInspector)));
         let _ =

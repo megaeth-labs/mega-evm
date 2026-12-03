@@ -1874,9 +1874,8 @@ fn test_setting_a_hook_replaces_the_previous_and_clear_restores_parity() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 #[should_panic(expected = "set sandbox hook after external envs are wired")]
-fn test_with_external_envs_panics_in_debug_when_inspector_is_attached() {
+fn test_with_external_envs_panics_when_inspector_is_attached() {
     let mut context = MegaContext::new(revm::database::EmptyDB::default(), MegaSpecId::REX4);
     context.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopSandboxInspector)));
     let _ = context.with_external_envs(TestExternalEnvs::<std::convert::Infallible>::new().into());
