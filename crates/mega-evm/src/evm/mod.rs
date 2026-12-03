@@ -29,6 +29,7 @@ mod context;
 mod execution;
 mod factory;
 mod host;
+mod inspect_instructions;
 mod instructions;
 mod interfaces;
 mod limit;
