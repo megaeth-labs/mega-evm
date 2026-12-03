@@ -1,5 +1,5 @@
 //! Tests for `sandbox::trace`: the paired outer inspector and `SandboxTracer`, and
-//! `splice_sandbox_traces`, which grafts each recorded sandbox under the intercepted
+//! `splice_sandbox_traces`, which grafts the recorded sandbox under the intercepted
 //! `KeylessDeploy` CALL that started it.
 //!
 //! Compiled only with the `inspectors` feature, which gates `sandbox::trace` itself.
@@ -440,9 +440,9 @@ fn test_splice_without_the_outer_frame_drops_the_sandbox() {
 }
 
 /// A sandbox that revm's validation rejects before it enters a frame (the keyless signer
-/// cannot pay) is still recorded: it claims its outer frame at the splice and grafts nothing.
+/// cannot pay) is still recorded, and the splice consumes it and grafts nothing.
 #[test]
-fn test_validate_rejected_sandbox_claims_its_frame_and_grafts_nothing() {
+fn test_validate_rejected_sandbox_grafts_nothing() {
     let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());
     let mut db = MemoryDatabase::default();
     db.set_account_balance(signer, U256::from(1));
@@ -464,7 +464,7 @@ fn test_validate_rejected_sandbox_claims_its_frame_and_grafts_nothing() {
     assert!(nodes[0].trace.steps.is_empty(), "no synthetic CREATE step either");
 }
 
-/// `clear` discards recorded sandbox executions, so a later splice grafts nothing.
+/// `clear` discards the recording, so a later splice grafts nothing.
 #[test]
 fn test_clear_discards_recorded_sandboxes() {
     let (tx_bytes, signer) = create_pre_eip155_deploy_tx(success_constructor());

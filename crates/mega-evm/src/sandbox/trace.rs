@@ -4,9 +4,10 @@
 //! is a separate EVM whose journal reports its top-level CREATE at depth 0, and recording that
 //! into the outer arena would overwrite the CALL root. The pattern here is two recorders: the
 //! outer [`TracingInspector`] installed on the EVM, and a [`SandboxTracer`] attached as the
-//! keyless sandbox hook, which records every sandbox execution into an arena of its own. After the
-//! transaction returns, [`splice_sandbox_traces`] grafts each sandbox arena under the outer
-//! `KeylessDeploy` CALL frame that started it.
+//! keyless sandbox hook, which records the sandbox execution into an arena of its own. A
+//! transaction runs at most one sandbox (the interceptor only sandboxes top-level calls), so the
+//! tracer holds at most one recording. After the transaction returns, [`splice_sandbox_traces`]
+//! grafts that arena under the outer `KeylessDeploy` CALL frame that started it.
 //!
 //! ```ignore
 //! let (outer, sandbox) = paired(TracingInspectorConfig::all());
@@ -16,11 +17,17 @@
 //! splice_sandbox_traces(&mut outer.borrow_mut(), &mut sandbox.borrow_mut());
 //! ```
 //!
+//! Splice right after the transaction returns, as above: before normalizing the outer root
+//! (`set_transaction_gas_limit`, `set_transaction_caller`) and before `fuse`. The recording is
+//! paired with its outer frame on the intercepted call's caller and gas limit, among other
+//! fields, and that frame is the root those setters rewrite, so splicing after them, or after
+//! `fuse`, drops the recording without an error.
+//!
 //! When the outer inspector is owned elsewhere (a node's tracing RPC hands out a plain
 //! [`TracingInspector`]), attach [`SandboxTracer::handle`] on its own and splice into that
-//! inspector after each transaction. Splicing consumes the recorded sandboxes, so it is
-//! idempotent and a tracer reused across transactions never carries frames over: a sandbox
-//! whose outer frame is not in the arena being spliced into is dropped.
+//! inspector after each transaction. Splicing consumes the recording, so it is idempotent and a
+//! tracer reused across transactions never carries frames over: a recording whose outer frame is
+//! not in the arena being spliced into is dropped.
 //!
 //! A host that executes other transactions before the traced one, such as a replay of a block's
 //! earlier transactions, attaches [`SandboxTracer`] only while the traced transaction runs. That
@@ -36,7 +43,7 @@
 #[cfg(not(feature = "std"))]
 use alloc as std;
 use core::cell::{Ref, RefCell, RefMut};
-use std::{rc::Rc, vec, vec::Vec};
+use std::rc::Rc;
 
 use alloy_primitives::{Address, Bytes, Log, U256};
 use revm::{
@@ -184,14 +191,24 @@ struct SandboxTrace {
     start: SandboxStartInfo,
     /// Arena of the sandbox EVM, one per execution.
     tracer: TracingInspector,
-    /// Whether the sandbox EVM entered a frame; a validate-reject leaves this `false`.
-    entered: bool,
 }
 
 impl SandboxTrace {
+    /// Whether the arena recorded the sandbox's top-level frame.
+    ///
+    /// A fresh arena holds a default CALL node as its root until the first frame is recorded
+    /// over it. The sandbox runs a contract-creation transaction, so its top-level frame is a
+    /// CREATE, and a CALL can only run nested inside it: the root is a CREATE exactly when that
+    /// frame was recorded. It is not when revm's validation rejected the sandbox before any
+    /// frame, or when [`TracingInspector`]'s `create` hook returned without recording because
+    /// it could not load the caller.
+    fn recorded_root(&self) -> bool {
+        self.tracer.traces().nodes().first().is_some_and(|node| node.trace.kind.is_any_create())
+    }
+
     /// Finalizes the arena once the sandbox reported its outcome.
     fn finish(&mut self, outcome: &SandboxEndOutcome) {
-        if !self.entered {
+        if !self.recorded_root() {
             return;
         }
         let nodes = self.tracer.traces_mut().nodes_mut();
@@ -225,15 +242,16 @@ impl SandboxTrace {
 
 /// Sandbox-side recorder, attached as the keyless sandbox hook.
 ///
-/// Records each sandbox execution into a fresh [`TracingInspector`] arena and keeps it,
-/// together with the identity of the outer `KeylessDeploy` frame that started it, until
-/// [`splice_sandbox_traces`] grafts it into the outer trace. Attach it via
+/// Records a sandbox execution into a fresh [`TracingInspector`] arena and keeps it, together
+/// with the identity of the outer `KeylessDeploy` frame that started it, until
+/// [`splice_sandbox_traces`] grafts it into the outer trace. A transaction runs at most one
+/// sandbox, so the tracer holds at most one recording. Attach it via
 /// `set_keyless_sandbox_hook`; it implements [`SandboxInspector`] for every env type and never
 /// intervenes: `frame_start` / `call` / `create` answer `None` and inputs and outcomes pass
 /// through untouched.
 ///
 /// Recording is per execution, so a tracer kept across transactions needs nothing beyond
-/// this: splicing drains what was recorded, and [`Self::clear`] discards it. Do one or the other
+/// this: splicing takes the recording, and [`Self::clear`] discards it. Do one or the other
 /// after every transaction, before the outer inspector moves on: pairing matches a recorded
 /// sandbox to an outer frame by the fields of the intercepted call, and a recording left
 /// behind would match a later call with the same caller, gas, value, and calldata (a retry
@@ -253,14 +271,16 @@ impl SandboxTrace {
 #[derive(Debug)]
 pub struct SandboxTracer {
     config: TracingInspectorConfig,
+    /// The sandbox execution in flight, between `sandbox_start` and `sandbox_end`.
     current: Option<SandboxTrace>,
-    finished: Vec<SandboxTrace>,
+    /// The finished recording, until it is spliced or cleared.
+    finished: Option<SandboxTrace>,
 }
 
 impl SandboxTracer {
     /// A tracer whose sandbox arenas use `config`.
     pub fn new(config: TracingInspectorConfig) -> Self {
-        Self { config, current: None, finished: Vec::new() }
+        Self { config, current: None, finished: None }
     }
 
     /// [`Self::new`] wrapped for `set_keyless_sandbox_hook`.
@@ -268,15 +288,15 @@ impl SandboxTracer {
         Rc::new(RefCell::new(Self::new(config)))
     }
 
-    /// Number of recorded sandbox executions not yet spliced.
+    /// Number of finished sandbox recordings not yet spliced: `0` or `1`.
     pub fn pending(&self) -> usize {
-        self.finished.len()
+        usize::from(self.finished.is_some())
     }
 
-    /// Discards every recorded sandbox execution, including one in flight.
+    /// Discards the recording, finished or in flight.
     pub fn clear(&mut self) {
         self.current = None;
-        self.finished.clear();
+        self.finished = None;
     }
 
     fn with_current<R>(&mut self, f: impl FnOnce(&mut SandboxTrace) -> R) -> Option<R> {
@@ -350,7 +370,6 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
         inputs: &mut CallInputs,
     ) -> Option<CallOutcome> {
         self.with_current(|t| {
-            t.entered = true;
             let _ = Inspector::call(&mut t.tracer, context, inputs);
         });
         None
@@ -371,7 +390,6 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
         inputs: &mut CreateInputs,
     ) -> Option<CreateOutcome> {
         self.with_current(|t| {
-            t.entered = true;
             let _ = Inspector::create(&mut t.tracer, context, inputs);
         });
         None
@@ -406,18 +424,15 @@ impl<E: ExternalEnvTypes> SandboxInspector<E> for SandboxTracer {
         // would otherwise pair with this transaction's outer frame when the call is the same.
         // Drop both as a backstop (the host's reset is `clear`); nothing else reads `current` or
         // `finished` between sandboxes.
-        self.finished.clear();
-        self.current = Some(SandboxTrace {
-            start: info.clone(),
-            tracer: TracingInspector::new(self.config),
-            entered: false,
-        });
+        self.finished = None;
+        self.current =
+            Some(SandboxTrace { start: info.clone(), tracer: TracingInspector::new(self.config) });
     }
 
     fn sandbox_end(&mut self, outcome: &SandboxEndOutcome) {
         if let Some(mut trace) = self.current.take() {
             trace.finish(outcome);
-            self.finished.push(trace);
+            self.finished = Some(trace);
         }
     }
 }
@@ -435,14 +450,20 @@ fn is_outer_frame(node: &CallTraceNode, call: &OuterCallInfo) -> bool {
         trace.data == call.data
 }
 
-/// Grafts every sandbox execution recorded by `sandbox` under the outer `KeylessDeploy` CALL
+/// Grafts the sandbox execution recorded by `sandbox` under the outer `KeylessDeploy` CALL
 /// frame that started it, then leaves `sandbox` empty.
 ///
-/// Each recorded sandbox is paired with the first unclaimed outer frame that matches the
-/// call the sandbox reported at `sandbox_start`; frames are matched in arena order, which is
-/// execution order. A sandbox whose frame is not in `outer` (the outer inspector was fused
-/// before splicing, or belongs to another transaction) is dropped. A sandbox that never
-/// entered a frame (a validate-reject) claims its frame and grafts nothing.
+/// Call it right after the transaction returns, before normalizing the outer root
+/// (`TracingInspector::set_transaction_gas_limit`, `TracingInspector::set_transaction_caller`)
+/// and before `fuse`. The recording is paired with the first outer frame, in arena order, that
+/// matches the call the sandbox reported at `sandbox_start` on depth, caller, gas limit, value,
+/// and calldata. The interceptor only sandboxes a transaction's top-level call, so that frame
+/// is the arena root, the node those setters rewrite: after either of them, or after `fuse`, no
+/// frame matches and the recording is dropped without an error.
+///
+/// A recording whose frame is not in `outer` (the outer inspector was fused or normalized
+/// before splicing, or belongs to another transaction) is dropped. A sandbox that never entered
+/// a frame (a validate-reject) grafts nothing.
 ///
 /// Sandbox execution uses a fresh journal whose top-level CREATE is depth 0. Depths and arena
 /// indices are rewritten so the Geth call tree hangs the CREATE under the CALL.
@@ -454,30 +475,33 @@ fn is_outer_frame(node: &CallTraceNode, call: &OuterCallInfo) -> bool {
 /// the outer frame's remaining gas at sandbox start as `gas` and the sandbox reservation as
 /// `gasCost`; the contract never executed it.
 pub fn splice_sandbox_traces(outer: &mut TracingInspector, sandbox: &mut SandboxTracer) {
-    let original_len = outer.traces().nodes().len();
-    let mut claimed = vec![false; original_len];
-
-    for trace in sandbox.finished.drain(..) {
-        let parent_idx = outer.traces().nodes()[..original_len]
-            .iter()
-            .enumerate()
-            .position(|(idx, node)| !claimed[idx] && is_outer_frame(node, &trace.start.outer_call));
-        let Some(parent_idx) = parent_idx else {
-            continue;
-        };
-        claimed[parent_idx] = true;
-        if trace.entered {
-            graft(outer, parent_idx, trace);
-        }
+    let Some(trace) = sandbox.finished.take() else {
+        return;
+    };
+    if !trace.recorded_root() {
+        return;
+    }
+    let parent_idx = outer
+        .traces()
+        .nodes()
+        .iter()
+        .position(|node| is_outer_frame(node, &trace.start.outer_call));
+    if let Some(parent_idx) = parent_idx {
+        graft(outer, parent_idx, trace);
     }
 }
 
 /// Moves the arena of `trace` under `outer`'s node `parent_idx`.
 fn graft(outer: &mut TracingInspector, parent_idx: usize, mut trace: SandboxTrace) {
+    let sandbox_nodes = core::mem::take(trace.tracer.traces_mut().nodes_mut());
+    // An arena always holds its root node, so this only keeps a malformed recording from
+    // linking `parent_idx` to a child index past the end of `outer`'s arena.
+    if sandbox_nodes.is_empty() {
+        return;
+    }
     let depth_offset = outer.traces().nodes()[parent_idx].trace.depth + 1;
     let base = outer.traces().nodes().len();
 
-    let sandbox_nodes = core::mem::take(trace.tracer.traces_mut().nodes_mut());
     let remapped = sandbox_nodes.into_iter().enumerate().map(|(old_idx, mut node)| {
         node.idx = base + old_idx;
         // A step's depth is its frame's depth plus one, so moving the frame moves its steps.
@@ -550,5 +574,128 @@ fn intercepted_create_step(gas_remaining: u64, gas_cost: u64) -> CallTraceStep {
         status: None,
         immediate_bytes: None,
         decoded: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        sandbox::inspector::SandboxRejectKind,
+        test_utils::{ErrorInjectingDatabase, MemoryDatabase},
+        EmptyExternalEnv,
+    };
+    use alloy_primitives::address;
+    use revm::{interpreter::CreateScheme, state::EvmState};
+    use revm_inspectors::tracing::types::CallKind;
+
+    const SIGNER: Address = address!("0x00000000000000000000000000000000000a11ce");
+
+    fn start_info() -> SandboxStartInfo {
+        SandboxStartInfo {
+            spec: MegaSpecId::REX5,
+            signer: SIGNER,
+            deploy_address: SIGNER.create(0),
+            gas_limit_override: 100_000,
+            effective_gas_limit: 100_000,
+            tx_gas_limit: 100_000,
+            outer_call: OuterCallInfo {
+                depth: 0,
+                caller: address!("0x00000000000000000000000000000000000ca11e"),
+                gas_limit: 500_000,
+                gas_remaining: 400_000,
+                value: U256::ZERO,
+                data: Bytes::from_static(&[0xde, 0xad]),
+            },
+        }
+    }
+
+    /// An outer arena whose root is the intercepted `KeylessDeploy` CALL that `info` describes.
+    fn outer_for(info: &SandboxStartInfo) -> TracingInspector {
+        let mut outer = TracingInspector::new(TracingInspectorConfig::all());
+        let root = &mut outer.traces_mut().nodes_mut()[0].trace;
+        root.address = KEYLESS_DEPLOY_ADDRESS;
+        root.caller = info.outer_call.caller;
+        root.gas_limit = info.outer_call.gas_limit;
+        root.value = info.outer_call.value;
+        root.data = info.outer_call.data.clone();
+        outer
+    }
+
+    /// Runs one sandbox lifecycle whose top-level CREATE reaches the tracer's `create` hook,
+    /// with the signer's account load failing when `fail_signer_load` is set, and splices it.
+    fn trace_one_create(fail_signer_load: bool) -> (TracingInspector, CallKind) {
+        let info = start_info();
+        let mut outer = outer_for(&info);
+        let mut tracer = SandboxTracer::new(TracingInspectorConfig::all());
+
+        let state = EvmState::default();
+        let mut db = ErrorInjectingDatabase::new(MemoryDatabase::default());
+        if fail_signer_load {
+            db.fail_on_account = Some(SIGNER);
+        }
+        let mut context = MegaContext::new(SandboxDb::new(&state, &mut db), MegaSpecId::REX5);
+        let mut inputs =
+            CreateInputs::new(SIGNER, CreateScheme::Create, U256::ZERO, Bytes::new(), 100_000, 0);
+
+        SandboxInspector::<EmptyExternalEnv>::sandbox_start(&mut tracer, &info);
+        let answer =
+            SandboxInspector::<EmptyExternalEnv>::create(&mut tracer, &mut context, &mut inputs);
+        assert!(answer.is_none(), "the tracer never intervenes");
+        let outcome = SandboxEndOutcome::NotApplied { reason: SandboxRejectKind::ApplyFailed };
+        SandboxInspector::<EmptyExternalEnv>::sandbox_end(&mut tracer, &outcome);
+        assert_eq!(tracer.pending(), 1);
+
+        let root = &tracer.finished.as_ref().expect("recorded").tracer.traces().nodes()[0];
+        let root_kind = root.trace.kind;
+        if fail_signer_load {
+            assert_eq!(root.trace.status, None, "finish leaves the arena's placeholder root alone");
+        }
+
+        splice_sandbox_traces(&mut outer, &mut tracer);
+        assert_eq!(tracer.pending(), 0, "splicing consumes the recording");
+        (outer, root_kind)
+    }
+
+    /// `TracingInspector::create` records nothing when it cannot load the caller, which leaves
+    /// the arena's default CALL root in place. That root is not grafted under `KeylessDeploy`,
+    /// while the same lifecycle with a loadable signer grafts its CREATE under the same frame.
+    #[test]
+    fn test_unrecorded_sandbox_create_grafts_nothing() {
+        let (outer, root_kind) = trace_one_create(true);
+        assert_eq!(root_kind, CallKind::Call, "the arena still holds its placeholder root");
+        let nodes = outer.traces().nodes();
+        assert_eq!(nodes.len(), 1, "no placeholder CALL is grafted");
+        assert!(nodes[0].children.is_empty());
+        assert!(nodes[0].trace.steps.is_empty(), "no synthetic CREATE step either");
+
+        let (outer, root_kind) = trace_one_create(false);
+        assert_eq!(root_kind, CallKind::Create);
+        let nodes = outer.traces().nodes();
+        assert_eq!(nodes.len(), 2, "the recorded CREATE is grafted under the outer frame");
+        assert_eq!(nodes[0].children, [1]);
+        assert_eq!(nodes[1].trace.kind, CallKind::Create);
+        assert_eq!(nodes[1].trace.address, SIGNER.create(0));
+    }
+
+    /// Grafting an arena with no nodes leaves the outer frame untouched instead of linking it
+    /// to a child index past the end of the outer arena.
+    #[test]
+    fn test_graft_of_an_empty_arena_leaves_the_outer_frame_alone() {
+        let info = start_info();
+        let mut outer = outer_for(&info);
+        let mut trace = SandboxTrace {
+            start: info,
+            tracer: TracingInspector::new(TracingInspectorConfig::all()),
+        };
+        trace.tracer.traces_mut().nodes_mut().clear();
+        assert!(!trace.recorded_root());
+
+        graft(&mut outer, 0, trace);
+        let nodes = outer.traces().nodes();
+        assert_eq!(nodes.len(), 1);
+        assert!(nodes[0].children.is_empty());
+        assert!(nodes[0].ordering.is_empty());
+        assert!(nodes[0].trace.steps.is_empty());
     }
 }
