@@ -29,6 +29,7 @@ bash diff/scripts/gate.sh sample                               # the gates on th
 MEGA_EVM2_CORPUS_DIR=<corpus> bash diff/scripts/gate.sh full   # the gates on the full corpus
 bash diff/scripts/controls.sh sample|full                      # negative controls
 bash diff/scripts/faults.sh                                    # fault injection
+bash scripts/no-jit-check.sh [lockfile]                        # no evm2-jit package in the lockfile
 bash diff/scripts/check-reference.sh sample                    # rebuild the reference, compare the sample
 bash scripts/mega-eest-gate.sh                                 # Mega EEST slice and negative control
 bash diff/scripts/rule-coverage.sh <rules.md>                  # which rule ids of the specification have a scenario

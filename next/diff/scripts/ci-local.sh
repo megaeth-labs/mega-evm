@@ -31,6 +31,7 @@ run() {
 }
 
 run cargo fmt --all --check
+run bash scripts/no-jit-check.sh
 run cargo clippy -p mega-evm2 --all-targets --locked -- -D warnings
 run cargo clippy -p mega-evm2 --all-targets --features compare --locked -- -D warnings
 run cargo clippy -p op-evm2 --all-targets --locked -- -D warnings
