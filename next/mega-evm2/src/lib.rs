@@ -1812,6 +1812,12 @@ mod tests {
         assert_eq!(satin_version().gas_params.get(GasId::TxEip7702PerAuthState), 35_190);
     }
 
+    /// The fork's pre-EIP-2780 authorization-refund path is unreachable only while this holds.
+    #[test]
+    fn test_satin_enables_eip2780() {
+        assert!(satin_version().feature(EvmFeatures::EIP2780));
+    }
+
     /// `SATIN-STATE-012`'s shares at the schedule's current prices: a fresh slot 20,000 − 10,000,
     /// a value call's or a keyless signer's new account 25,000 − 0, a `SELFDESTRUCT`'s new
     /// beneficiary 25,000 − 9,000 and a created account 32,000 − 12,000, flat; give-backs credit
