@@ -2,7 +2,7 @@
 
 `next/` builds against a thin fork of [alloy-rs/evm2](https://github.com/alloy-rs/evm2): [`megaeth-labs/evm2`](https://github.com/megaeth-labs/evm2).
 The engine pins `a782c390`.
-The fork's `main` is `4faf5883`: that pin plus one repository commit, which sets the code owners, removes upstream's CI and automation, adds a notice to the README and adds the issue template for syncs, and changes no Rust source.
+The fork's `main` is that pin plus one repository commit, `4faf5883`, which sets the code owners, removes upstream's CI and automation, adds a notice to the README and adds the issue template for syncs, and a commit that adds the fork's own CI ([The fork's CI](#the-forks-ci)); neither changes Rust source.
 The series' branches (this one's is `cz/feat/thin-fork-v6`; the earlier ones are below) stay on [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), the repository the earlier pins name and the one pull requests to upstream come from ([Moving the pin](#moving-the-pin)).
 `evm2-fork.env` holds the pin (`EVM2_FORK_REPO`, `EVM2_FORK_REV`); it is the only place CI reads it from.
 The series sits on upstream `39e30c25`, upstream `main` on 2026-11-26: a build commit for the engine's toolchain ([Build](#build)), thirteen patches of evm2 (the table below) and two of `evm2-inspectors`' step tracers ([Inspector patches](#inspector-patches)).
@@ -410,10 +410,10 @@ The steps are:
 
 1. Create a new branch of `megaeth-labs/evm2` at the target upstream commit.
    Do not build it on `RealiCZ/evm2`.
-2. Regenerate the repository commit on that base: it sets the code owners, removes upstream's CI and automation (including any workflow upstream added since), and adds the README notice and the issue template.
+2. Regenerate the repository commit on that base: it sets the code owners, removes upstream's CI and automation (including any workflow upstream added since), keeps the fork's own workflow and its scripts (`.github/workflows/fork.yml`, `.github/fork/`), and adds the README notice and the issue template.
 3. Re-apply the series on top.
 4. Merge `main` into the branch with `-s ours`.
-5. Open a reviewed pull request into `main` and merge it with a merge commit.
+5. Open a reviewed pull request into `main`, with its fork CI green ([The fork's CI](#the-forks-ci)), and merge it with a merge commit.
    Never squash or rebase it: that would leave the new pin outside `main`.
 6. Set `EVM2_FORK_REV` to a commit reachable from `main`.
    Branches other than `main` can be deleted, so a pin that only a branch contains can stop being fetchable.
@@ -422,3 +422,22 @@ Push the new commit to `megaeth-labs/evm2` before setting `EVM2_FORK_REV`; a pin
 Pull requests to upstream still come from [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), a GitHub fork of alloy-rs/evm2; `megaeth-labs/evm2` is not a GitHub fork, so it cannot open one.
 That repository also keeps this series' branch and the earlier series' branches, which earlier pins of this repository name.
 Local builds use the checkout next to this repository (`../evm2` from the repository root).
+
+## The fork's CI
+
+`megaeth-labs/evm2` runs one workflow of its own, [`.github/workflows/fork.yml`](https://github.com/megaeth-labs/evm2/blob/main/.github/workflows/fork.yml), on every pull request, on pushes to `main` and by hand.
+Upstream's workflows are not carried: they need upstream's runners and vendored actions.
+Its jobs run on GitHub-hosted `ubuntu-24.04` runners:
+
+- **fork / fmt, clippy, docs** and **fork / nextest** are the fork's own checks (`.github/fork/checks.sh`), on this workspace's toolchain and with LLVM 23 for the JIT crates.
+  They run fmt, clippy on every crate, feature and target with warnings denied, the docs with rustdoc warnings denied except `redundant_explicit_links`, and nextest on every crate with every feature on a 16 MiB test stack.
+- **engine / ci-local** and **engine / Mega EEST** run this workspace's `diff/scripts/ci-local.sh` and `scripts/mega-eest-gate.sh` against the pull request's fork code (`.github/fork/engine.sh`).
+  They check out this repository's engine branch of the day next to the fork, where `../../evm2` finds it: the `engine-ref` input of a manual run, else the fork's repository variable `ENGINE_REF`, else `cz/feat/satin-evm2`.
+  Setting that variable (repository admin) moves every run to another engine branch without a pull request.
+  So a fork change that alters Satin fails its own pull request, before it merges, instead of the next pin move.
+- **fork CI** passes when the four jobs pass: the one check to require on the fork's `main`, if it requires one.
+
+The engine jobs build with `--locked`.
+When `Cargo.lock` here does not match the fork's crates, as on a sync that moves their versions, they fail at once and name the cause instead of relocking.
+A sync's pull request runs them by hand with `engine-ref` set to the engine branch that moves the pin.
+Keep `FORK_TOOLCHAIN` in `fork.yml` equal to `rust-toolchain.toml`'s channel here, and change the names or arguments of `ci-local.sh` and `mega-eest-gate.sh` together with the fork's workflow.
