@@ -1,7 +1,7 @@
 //! `MegaETH` block execution.
 //!
 //! The engine-neutral modules compile without an EVM. The `evm` feature adds the fork → spec
-//! mapping and the block executor built on `mega-evm`.
+//! mapping, the block executor built on `mega-evm`, and the block-level entry points over it.
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 

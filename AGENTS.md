@@ -17,6 +17,7 @@ cargo build --release -p mega-evme       # CLI tool
 cargo test --workspace                    # all tests
 cargo test -p mega-evm                    # core crate only
 cargo test -p mega-executor               # block execution crate only
+cargo test -p mega-executor --no-default-features  # engine-neutral core only, without revm
 cargo test -p mega-evm -- test_name       # single test
 
 # Check compiler errors (preferred over clippy for quick checks)
@@ -109,7 +110,7 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
   `MegaHardfork`, the fork-order `MegaHardforks` trait (`has_reached`, the `is_<fork>_active_at_timestamp` predicates, `validate_schedule`), `MegaHardforkConfig`, and the per-fork params (`HardforkParams`, `SequencerRegistryConfig`, `SequencerRegistryRex6Config`).
   `chain.rs` is the single source of truth for the mainnet/testnet chain IDs and activation-timestamp schedules (`MAINNET_CHAIN_ID`, `TESTNET_CHAIN_ID`, `mainnet_hardforks()`, `testnet_hardforks()`, `known_hardfork_schedule(chain_id)`); look there to find or change when a fork activates on a given chain.
 - **`mega-executor`** — How a `MegaETH` block is executed.
-  Its engine-neutral modules (`config`, `env`, `roots`, `header`, `commitment`) build without an EVM; the `evm` feature (on by default) adds `evm/`: the block executor, its factory, block-level limit enforcement, and the fork→spec mapping in `evm/spec.rs` (`hardfork_to_spec_id`, `spec_id_at`, and `hardfork_schedule(chain_id)`, which falls back to `all_activated_hardforks()` for unknown chains).
+  Its engine-neutral modules (`config`, `env`, `roots`, `header`, `commitment`) build without an EVM; the `evm` feature (on by default) adds `evm/`: the block executor, its factory, block-level limit enforcement, the fork→spec mapping in `evm/spec.rs` (`hardfork_to_spec_id`, `spec_id_at`, and `hardfork_schedule(chain_id)`, which falls back to `all_activated_hardforks()` for unknown chains), and the block-level entry points in `evm/run.rs` (`build_evm_env`, `build_block`, `replay_block`, `execute_single_tx`), thin wrappers over the stepwise executor.
   The unknown-chain fallback pins a named fork (currently `Rex6`) rather than following the latest one, so introducing a spec does not move chains that run from genesis; advancing that pin is a deliberate edit made when a spec is sealed.
   Forks map 1:1 onto an ascending spec ladder (pinned at compile time by `climbs_the_spec_ladder` and `alias_set_matches_specs`), so the resolved spec is monotone; rollbacks are alias specs (`MINI_REX_1`, `MINI_REX_2`) whose `behavior()` projects to an earlier spec.
   One value, two projections that must not be confused: `is_enabled` compares behavior and gates EVM semantics (rolls back in alias windows); `reaches` compares ladder position and gates one-way chain setup such as predeploys and pre-block rules (never rolls back).
@@ -267,6 +268,7 @@ When adding an opcode or mutation site that touches a non-compute dimension, dec
 Tests are organized by spec: `equivalence/`, `mini_rex/`, `rex/`, `rex2/`, `rex3/`, `rex4/`, `rex5/`, `rex6/`, plus `compute_gas/` (cross-spec compute-gas snapshot harness) and `mutation/` (mutation-killing system tests).
 Each spec module tests specific features of that spec.
 Tests that drive the block executor or a hardfork schedule live under `crates/mega-executor/tests/`, in the same spec modules plus `block_executor/`; transaction-level tests stay in `crates/mega-evm/tests/`.
+`mega-executor`'s integration tests and benches require its `evm` feature; the engine-neutral core's tests (`crates/mega-executor/src/tests/`) also run without it, and CI runs them under `--no-default-features`.
 
 ## Version Control
 
