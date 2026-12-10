@@ -26,14 +26,14 @@
 //! body did not execute in full has no summary; that is reported as an
 //! unavailable verdict, never as a mismatch.
 
-use alloy_consensus::{proofs::ordered_trie_root_with_encoder, BlockHeader, TxReceipt};
+use alloy_consensus::{proofs::ordered_trie_root_with_encoder, BlockHeader};
 use alloy_eips::{eip7685::Requests, Encodable2718};
 use alloy_primitives::{Bloom, B256};
 use mega_executor::{
     roots::{calculate_logs_bloom, calculate_receipt_root},
     ChainConfig,
 };
-use op_alloy_consensus::{OpReceipt, OpReceiptEnvelope};
+use op_alloy_consensus::OpReceiptEnvelope;
 use serde::Serialize;
 
 use super::{
@@ -96,10 +96,9 @@ impl BlockSummary {
         blob_gas_used: u64,
         requests: Requests,
     ) -> Self {
-        let receipts: Vec<OpReceipt> = receipts.iter().cloned().map(OpReceipt::from).collect();
         Self {
-            receipts_root: calculate_receipt_root(&receipts, chain, timestamp),
-            logs_bloom: calculate_logs_bloom(receipts.iter().flat_map(|receipt| receipt.logs())),
+            receipts_root: calculate_receipt_root(receipts, chain, timestamp),
+            logs_bloom: calculate_logs_bloom(receipts),
             gas_used,
             blob_gas_used,
             requests,
@@ -220,7 +219,9 @@ pub(super) fn compare<H: BlockHeader>(header: &H, summary: &BlockSummary) -> Blo
 
 #[cfg(test)]
 mod tests {
-    use alloy_consensus::{Eip658Value, Header, Receipt, ReceiptWithBloom, EMPTY_ROOT_HASH};
+    use alloy_consensus::{
+        Eip658Value, Header, Receipt, ReceiptWithBloom, TxReceipt, EMPTY_ROOT_HASH,
+    };
     use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
     use alloy_primitives::{address, b256, bytes, Bytes, Log, LogData};
     use mega_executor::roots::calculate_raw_transactions_root;

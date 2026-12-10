@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     assemble_header, derive_block_env, derive_block_env_from_header, roots, BlockAttributes,
-    ChainConfig, PrecomputedRoots,
+    BlockCommitments, ChainConfig,
 };
 
 #[derive(Deserialize)]
@@ -160,21 +160,19 @@ fn child_attributes(child: &Header) -> BlockAttributes {
     }
 }
 
-fn commitments(capture: &CapturedBlock, chain: &ChainConfig) -> PrecomputedRoots {
+fn commitments(capture: &CapturedBlock, chain: &ChainConfig) -> BlockCommitments {
     let child = &capture.child;
-    PrecomputedRoots {
+    BlockCommitments {
         state_root: child.state_root,
         transactions_root: roots::calculate_transactions_root(&capture.transactions),
         receipts_root: roots::calculate_receipt_root(&capture.receipts, chain, child.timestamp),
-        logs_bloom: roots::calculate_logs_bloom(capture.receipts.iter().flat_map(TxReceipt::logs)),
+        logs_bloom: roots::calculate_logs_bloom(&capture.receipts),
         gas_used: capture.receipts.last().map_or(0, TxReceipt::cumulative_gas_used),
-        withdrawals_root: roots::resolve_withdrawals_root(
+        withdrawals_root: super::message_passer_root(
             chain,
             child.timestamp,
             capture.parent.withdrawals_root,
             None,
-        )
-        .unwrap(),
-        requests_hash: roots::calculate_requests_hash(chain, child.timestamp),
+        ),
     }
 }

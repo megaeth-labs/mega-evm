@@ -2,7 +2,7 @@
 
 use std::{convert::Infallible, fmt};
 
-use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy, TxReceipt};
+use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy};
 use alloy_eips::eip2718::Encodable2718;
 use alloy_evm::{block::BlockExecutor, Evm, EvmEnv, FromRecoveredTx};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
@@ -15,12 +15,12 @@ use mega_evm::{
 };
 use mega_executor::{
     assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
-    replay_block, roots, BlockLimits, ChainConfig, CommitmentEngine, CommitmentOutput,
-    DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError, MegaBlockExecutionCtx,
-    MegaBlockExecutor, MegaBlockExecutorFactory, PrecomputedRoots,
+    replay_block, roots, BlockCommitments, BlockLimits, ChainConfig, CommitmentEngine,
+    CommitmentOutput, DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError,
+    MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory,
 };
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
-use op_alloy_consensus::OpReceipt;
+use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
     bytecode::opcode::{ADD, LOG1, POP, PUSH0, SLOAD, SSTORE, TIMESTAMP},
     context::{result::ExecutionResult, BlockEnv, CfgEnv, ContextTr},
@@ -160,7 +160,7 @@ impl<CTX: ContextTr> Inspector<CTX> for CallLog {
 
 /// What a by-hand run of the stepwise executor produced.
 struct Stepwise<I> {
-    receipts: Vec<OpReceipt>,
+    receipts: Vec<OpReceiptEnvelope>,
     gas_used: u64,
     bundle: BundleState,
     transactions: Vec<Vec<u8>>,
@@ -213,7 +213,7 @@ where
     };
     state.merge_transitions(BundleRetention::Reverts);
     Stepwise {
-        receipts: receipts.into_iter().map(OpReceipt::from).collect(),
+        receipts,
         gas_used,
         bundle: state.take_bundle(),
         transactions: txs.iter().map(|tx| tx.inner().encoded_2718()).collect(),
@@ -253,16 +253,15 @@ impl CommitmentEngine for FixedCommitment {
 fn expected_header(run: &Stepwise<NoOpInspector>) -> Header {
     let chain = chain();
     let env = env();
-    let precomputed = PrecomputedRoots {
+    let commitments = BlockCommitments {
         state_root: STATE_ROOT,
         transactions_root: roots::calculate_raw_transactions_root(&run.transactions),
         receipts_root: roots::calculate_receipt_root(&run.receipts, &chain, env.timestamp),
-        logs_bloom: roots::calculate_logs_bloom(run.receipts.iter().flat_map(|r| r.logs())),
+        logs_bloom: roots::calculate_logs_bloom(&run.receipts),
         gas_used: run.gas_used,
         withdrawals_root: Some(MESSAGE_PASSER_ROOT),
-        requests_hash: roots::calculate_requests_hash(&chain, env.timestamp),
     };
-    assemble_header(&env, &precomputed, &chain).unwrap()
+    assemble_header(&env, &commitments, &chain).unwrap()
 }
 
 #[test]

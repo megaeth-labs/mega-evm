@@ -16,7 +16,7 @@ use mega_evm::{
     MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome,
     MegaTxEnvelope, SequencerRegistryError,
 };
-use op_alloy_consensus::OpReceipt;
+use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
     context::{result::EVMError, BlockEnv, CfgEnv},
     context_interface::block::BlobExcessGasAndPrice,
@@ -30,8 +30,8 @@ use super::{
     MegaBlockExecutorFactory,
 };
 use crate::{
-    assemble_header, roots, ChainConfig, CommitmentEngine, DerivedBlockEnv, HeaderAssemblyError,
-    PrecomputedRoots,
+    assemble_header, roots, BlockCommitments, ChainConfig, CommitmentEngine, DerivedBlockEnv,
+    HeaderAssemblyError,
 };
 
 /// Builds the EVM environment a block executes in, with the spec of `env.active_hardfork`.
@@ -89,8 +89,8 @@ impl ExecutionOptions {
 pub struct BlockBuildOutcome<DB> {
     /// Header over the executed transactions.
     pub header: Header,
-    /// Receipts of the executed transactions.
-    pub receipts: Vec<OpReceipt>,
+    /// Receipts of the executed transactions, with their blooms.
+    pub receipts: Vec<OpReceiptEnvelope>,
     /// Post-state, with the block's changes merged into its bundle.
     pub state: State<DB>,
 }
@@ -98,8 +98,8 @@ pub struct BlockBuildOutcome<DB> {
 /// A block replayed by [`replay_block`].
 #[derive(Debug)]
 pub struct BlockReplayOutcome<DB, I> {
-    /// Receipts of the executed transactions.
-    pub receipts: Vec<OpReceipt>,
+    /// Receipts of the executed transactions, with their blooms.
+    pub receipts: Vec<OpReceiptEnvelope>,
     /// Gas used by the executed transactions.
     pub gas_used: u64,
     /// Post-state, with the block's changes merged into its bundle.
@@ -167,18 +167,15 @@ where
 
     let output =
         commitment.compute_roots(env, &state.bundle_state).map_err(ExecutorError::Commitment)?;
-    let precomputed = PrecomputedRoots {
+    let commitments = BlockCommitments {
         state_root: output.state_root,
         transactions_root: roots::calculate_raw_transactions_root(&executed.transactions),
         receipts_root: roots::calculate_receipt_root(&executed.receipts, chain, env.timestamp),
-        logs_bloom: roots::calculate_logs_bloom(
-            executed.receipts.iter().flat_map(|receipt| receipt.logs()),
-        ),
+        logs_bloom: roots::calculate_logs_bloom(&executed.receipts),
         gas_used: executed.gas_used,
         withdrawals_root: output.withdrawals_root,
-        requests_hash: roots::calculate_requests_hash(chain, env.timestamp),
     };
-    let header = assemble_header(env, &precomputed, chain)?;
+    let header = assemble_header(env, &commitments, chain)?;
 
     Ok(BlockBuildOutcome { header, receipts: executed.receipts, state })
 }
@@ -261,7 +258,7 @@ where
 }
 
 struct Executed<I> {
-    receipts: Vec<OpReceipt>,
+    receipts: Vec<OpReceiptEnvelope>,
     gas_used: u64,
     transactions: Vec<Vec<u8>>,
     inspector: I,
@@ -319,12 +316,7 @@ where
         (evm, result.receipts, result.gas_used)
     };
 
-    Ok(Executed {
-        receipts: receipts.into_iter().map(OpReceipt::from).collect(),
-        gas_used,
-        transactions,
-        inspector: evm.into_inner().inspector,
-    })
+    Ok(Executed { receipts, gas_used, transactions, inspector: evm.into_inner().inspector })
 }
 
 fn evm_factory<Ext: ExternalEnvTypes>(

@@ -34,7 +34,7 @@ pub use env::{
     derive_block_env, derive_block_env_from_header, derive_extra_data, BlockAttributes,
     DerivedBlockEnv, EnvDerivationError,
 };
-pub use header::{assemble_header, HeaderAssemblyError, PrecomputedRoots};
+pub use header::{assemble_header, BlockCommitments, HeaderAssemblyError};
 
 #[cfg(test)]
 mod tests;

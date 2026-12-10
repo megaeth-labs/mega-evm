@@ -2,14 +2,16 @@
 
 use alloc::vec::Vec;
 
-use alloy_consensus::{constants::EMPTY_WITHDRAWALS, proofs, Eip2718EncodableReceipt, Receipt};
-use alloy_eips::{eip2718::Encodable2718, eip7685::EMPTY_REQUESTS_HASH};
-use alloy_primitives::{logs_bloom, Bloom, Log, B256};
+use core::fmt::Debug;
+
+use alloy_consensus::{proofs, Eip2718EncodableReceipt, Eip658Value, Receipt, TxReceipt};
+use alloy_eips::eip2718::Encodable2718;
+use alloy_primitives::{Bloom, Log, B256};
 use alloy_rlp::Encodable;
 use mega_hardforks::alloy_op_hardforks::OpHardforks;
-use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpTxReceipt};
+use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope, OpTxReceipt};
 
-use crate::{config::ChainConfig, header::HeaderAssemblyError};
+use crate::config::ChainConfig;
 
 /// Computes the ordered trie root of typed transactions.
 pub fn calculate_transactions_root<T: Encodable2718>(txs: &[T]) -> B256 {
@@ -21,29 +23,92 @@ pub fn calculate_raw_transactions_root<B: AsRef<[u8]>>(raw_txs: &[B]) -> B256 {
     proofs::ordered_trie_root_encoded(raw_txs)
 }
 
-/// Computes the OP receipt trie root and applies the historical Regolith nonce rule.
-pub fn calculate_receipt_root<R>(receipts: &[R], chain: &ChainConfig, timestamp: u64) -> B256
+/// A receipt in the form the receipt trie commits to.
+///
+/// Implemented for [`OpReceipt`], whose bloom is computed from its logs, and for
+/// [`OpReceiptEnvelope`], whose bloom is reused as cached.
+pub trait TrieReceipt {
+    /// Appends the receipt's EIP-2718 encoding with its bloom, without a deposit nonce if
+    /// `strip_deposit_nonce`.
+    fn encode_for_trie(&self, strip_deposit_nonce: bool, out: &mut Vec<u8>);
+}
+
+impl<T> TrieReceipt for OpReceipt<T>
 where
-    R: OpTxReceipt + Eip2718EncodableReceipt,
-    R::Log: Encodable,
+    T: Encodable + Send + Sync + Clone + Debug + Eq + AsRef<Log>,
 {
+    fn encode_for_trie(&self, strip_deposit_nonce: bool, out: &mut Vec<u8>) {
+        if strip_deposit_nonce && self.deposit_nonce().is_some() {
+            encode_stripped_deposit(
+                self.status_or_post_state(),
+                self.cumulative_gas_used(),
+                self.logs(),
+                self.deposit_receipt_version(),
+                &self.bloom(),
+                out,
+            );
+        } else {
+            self.with_bloom_ref().encode_2718(out);
+        }
+    }
+}
+
+impl TrieReceipt for OpReceiptEnvelope {
+    fn encode_for_trie(&self, strip_deposit_nonce: bool, out: &mut Vec<u8>) {
+        match self {
+            Self::Deposit(deposit)
+                if strip_deposit_nonce && deposit.receipt.deposit_nonce.is_some() =>
+            {
+                encode_stripped_deposit(
+                    deposit.receipt.inner.status,
+                    deposit.receipt.inner.cumulative_gas_used,
+                    &deposit.receipt.inner.logs,
+                    deposit.receipt.deposit_receipt_version,
+                    &deposit.logs_bloom,
+                    out,
+                );
+            }
+            _ => self.encode_2718(out),
+        }
+    }
+}
+
+fn encode_stripped_deposit<T: Encodable>(
+    status: Eip658Value,
+    cumulative_gas_used: u64,
+    logs: &[T],
+    deposit_receipt_version: Option<u64>,
+    bloom: &Bloom,
+    out: &mut Vec<u8>,
+) {
+    OpReceipt::Deposit(OpDepositReceipt {
+        inner: Receipt { status, cumulative_gas_used, logs: logs.iter().collect::<Vec<_>>() },
+        deposit_nonce: None,
+        deposit_receipt_version,
+    })
+    .eip2718_encode_with_bloom(bloom, out);
+}
+
+/// Computes the OP receipt trie root and applies the historical Regolith nonce rule.
+pub fn calculate_receipt_root<R: TrieReceipt>(
+    receipts: &[R],
+    chain: &ChainConfig,
+    timestamp: u64,
+) -> B256 {
     let strip_nonce = strips_deposit_nonce(chain, timestamp);
     proofs::ordered_trie_root_with_encoder(receipts, |receipt, out| {
-        encode_receipt(receipt, strip_nonce, out);
+        receipt.encode_for_trie(strip_nonce, out);
     })
 }
 
 /// Appends a receipt's EIP-2718 trie encoding to the output buffer.
-pub fn encode_receipt_for_trie<R>(
+pub fn encode_receipt_for_trie<R: TrieReceipt>(
     receipt: &R,
     chain: &ChainConfig,
     timestamp: u64,
     out: &mut Vec<u8>,
-) where
-    R: OpTxReceipt + Eip2718EncodableReceipt,
-    R::Log: Encodable,
-{
-    encode_receipt(receipt, strips_deposit_nonce(chain, timestamp), out);
+) {
+    receipt.encode_for_trie(strips_deposit_nonce(chain, timestamp), out);
 }
 
 fn strips_deposit_nonce(chain: &ChainConfig, timestamp: u64) -> bool {
@@ -51,54 +116,13 @@ fn strips_deposit_nonce(chain: &ChainConfig, timestamp: u64) -> bool {
         !chain.is_canyon_active_at_timestamp(timestamp)
 }
 
-fn encode_receipt<R>(receipt: &R, strip_nonce: bool, out: &mut Vec<u8>)
+/// Computes the block's logs bloom from its receipts' blooms.
+pub fn calculate_logs_bloom<'a, R>(receipts: impl IntoIterator<Item = &'a R>) -> Bloom
 where
-    R: OpTxReceipt + Eip2718EncodableReceipt,
-    R::Log: Encodable,
+    R: TxReceipt + 'a,
 {
-    if strip_nonce && receipt.deposit_nonce().is_some() {
-        let stripped = OpReceipt::Deposit(OpDepositReceipt {
-            inner: Receipt {
-                status: receipt.status_or_post_state(),
-                cumulative_gas_used: receipt.cumulative_gas_used(),
-                logs: receipt.logs().iter().collect(),
-            },
-            deposit_nonce: None,
-            deposit_receipt_version: receipt.deposit_receipt_version(),
-        });
-        stripped.eip2718_encode_with_bloom(&receipt.bloom(), out);
-    } else {
-        receipt.with_bloom_ref().encode_2718(out);
-    }
-}
-
-/// Computes the bloom of the block's logs.
-pub fn calculate_logs_bloom<'a, I, L>(logs: I) -> Bloom
-where
-    I: IntoIterator<Item = &'a L>,
-    L: AsRef<Log> + 'a,
-{
-    logs_bloom(logs.into_iter().map(AsRef::as_ref))
-}
-
-/// Returns the empty requests commitment from Isthmus onward.
-pub fn calculate_requests_hash(chain: &ChainConfig, timestamp: u64) -> Option<B256> {
-    chain.is_isthmus_active_at_timestamp(timestamp).then_some(EMPTY_REQUESTS_HASH)
-}
-
-/// Selects an updated or carried message passer root according to the OP fork.
-pub fn resolve_withdrawals_root(
-    chain: &ChainConfig,
-    timestamp: u64,
-    parent_root: Option<B256>,
-    computed_root: Option<B256>,
-) -> Result<Option<B256>, HeaderAssemblyError> {
-    if chain.is_isthmus_active_at_timestamp(timestamp) {
-        return computed_root
-            .or(parent_root)
-            .map(Some)
-            .ok_or(HeaderAssemblyError::MissingWithdrawalsRoot);
-    }
-
-    Ok(chain.is_canyon_active_at_timestamp(timestamp).then_some(EMPTY_WITHDRAWALS))
+    receipts.into_iter().fold(Bloom::ZERO, |mut bloom, receipt| {
+        bloom.accrue_bloom(&receipt.bloom());
+        bloom
+    })
 }

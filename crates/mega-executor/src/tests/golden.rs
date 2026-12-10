@@ -1,21 +1,25 @@
 use std::{
     string::{String, ToString},
+    vec,
     vec::Vec,
 };
 
-use alloy_consensus::{Header, Receipt};
+use alloy_consensus::{Header, Receipt, TxReceipt};
 use alloy_eips::eip1559::BaseFeeParams;
-use alloy_primitives::{Address, Bloom, Bytes, B256, B64};
+use alloy_primitives::{logs_bloom, Address, Bloom, Bytes, Log, B256, B64};
 use mega_hardforks::{
-    alloy_hardforks::ForkCondition, alloy_op_hardforks::OpHardfork, MegaHardforkConfig,
+    alloy_hardforks::ForkCondition,
+    alloy_op_hardforks::{OpHardfork, OpHardforks},
+    MegaHardforkConfig,
 };
-use op_alloy_consensus::{OpDepositReceipt, OpReceipt};
+use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     assemble_header, derive_block_env, derive_block_env_from_header, derive_extra_data, roots,
-    BaseFeeParamsKind, BlockAttributes, ChainConfig, EnvDerivationError, PrecomputedRoots,
+    BaseFeeParamsKind, BlockAttributes, BlockCommitments, ChainConfig, EnvDerivationError,
+    HeaderAssemblyError,
 };
 
 const ENVIRONMENT: &str = include_str!("../../tests/fixtures/golden/environment.json");
@@ -254,6 +258,48 @@ fn test_streamed_receipt_encodings_produce_the_golden_receipt_root() {
     }
 }
 
+#[test]
+fn test_receipt_envelopes_commit_like_the_receipts_they_carry() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/golden/receipt-root.json"))
+            .unwrap();
+    let chain = fixture_chain(&fixture["genesis"]);
+    let receipts: Vec<_> = fixture["receipts"].as_array().unwrap().iter().map(receipt).collect();
+    let envelopes: Vec<OpReceiptEnvelope> =
+        receipts.iter().cloned().map(|receipt| receipt.into_with_bloom().into()).collect();
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let timestamp = parse::<u64>(&case["timestamp"]);
+        for (receipt, envelope) in receipts.iter().zip(&envelopes) {
+            let (mut from_receipt, mut from_envelope) = (Vec::new(), Vec::new());
+            roots::encode_receipt_for_trie(receipt, &chain, timestamp, &mut from_receipt);
+            roots::encode_receipt_for_trie(envelope, &chain, timestamp, &mut from_envelope);
+            assert_eq!(from_envelope, from_receipt, "timestamp {timestamp}");
+        }
+        assert_eq!(
+            roots::calculate_receipt_root(&envelopes, &chain, timestamp),
+            parse::<B256>(&case["expected_receipts_root"]),
+            "timestamp {timestamp}"
+        );
+    }
+
+    let mut with_logs = receipts;
+    with_logs.push(OpReceipt::Eip1559(Receipt {
+        status: true.into(),
+        cumulative_gas_used: 1,
+        logs: vec![
+            Log::new_unchecked(Address::repeat_byte(1), vec![B256::repeat_byte(2)], Bytes::new()),
+            Log::new_unchecked(Address::repeat_byte(3), Vec::new(), Bytes::new()),
+        ],
+    }));
+    let all_logs = logs_bloom(with_logs.iter().flat_map(|receipt| receipt.logs()));
+    let envelopes: Vec<OpReceiptEnvelope> =
+        with_logs.iter().cloned().map(|receipt| receipt.into_with_bloom().into()).collect();
+    assert_ne!(all_logs, Bloom::ZERO);
+    assert_eq!(roots::calculate_logs_bloom(&with_logs), all_logs);
+    assert_eq!(roots::calculate_logs_bloom(&envelopes), all_logs);
+}
+
 fn receipt(value: &Value) -> OpReceipt {
     let inner = Receipt {
         status: parse::<bool>(&value["status"]).into(),
@@ -289,26 +335,21 @@ fn test_empty_block_header_matches_upstream_across_withdrawals_forks() {
         let env = derive_block_env(&parent, &attrs, &chain).unwrap();
         let computed_root = parse::<bool>(&case["withdrawal_storage_changed"])
             .then(|| parse::<B256>(&inputs["computed_withdrawals_root_when_storage_changes"]));
-        let roots = PrecomputedRoots {
+        let commitments = BlockCommitments {
             state_root: parse(&inputs["state_root"]),
             gas_used: parse(&inputs["gas_used"]),
             transactions_root: roots::calculate_raw_transactions_root(&transactions),
             receipts_root: roots::calculate_receipt_root(&receipts, &chain, timestamp),
-            logs_bloom: roots::calculate_logs_bloom(receipts.iter().flat_map(|receipt| {
-                use alloy_consensus::TxReceipt;
-                receipt.logs().iter()
-            })),
-            withdrawals_root: roots::resolve_withdrawals_root(
+            logs_bloom: roots::calculate_logs_bloom(&receipts),
+            withdrawals_root: super::message_passer_root(
                 &chain,
                 timestamp,
                 parent.withdrawals_root,
                 computed_root,
-            )
-            .unwrap(),
-            requests_hash: roots::calculate_requests_hash(&chain, timestamp),
+            ),
         };
 
-        let header = assemble_header(&env, &roots, &chain).unwrap();
+        let header = assemble_header(&env, &commitments, &chain).unwrap();
 
         let expected = &case["expected"];
         assert_eq!(header.hash_slow(), parse::<B256>(&expected["header_hash"]), "{name}");
@@ -399,4 +440,39 @@ fn test_regolith_nonce_strip_preserves_the_other_deposit_receipt_fields() {
     let root = roots::calculate_receipt_root(&receipts, &chain, timestamp);
 
     assert_eq!(root, parse::<B256>(&case["expected_receipts_root"]));
+}
+
+#[test]
+fn test_header_requires_the_message_passer_root_exactly_from_isthmus() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/golden/header-assembly.json"))
+            .unwrap();
+    let chain = fixture_chain(&fixture["genesis"]);
+    let supplied = B256::repeat_byte(0x11);
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let parent = Header::from(parse::<HeaderFields>(&case["parent"]));
+        let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
+        let env = derive_block_env(&parent, &attrs, &chain).unwrap();
+        let isthmus = chain.is_isthmus_active_at_timestamp(env.timestamp);
+        let commitments = BlockCommitments {
+            state_root: B256::ZERO,
+            transactions_root: B256::ZERO,
+            receipts_root: B256::ZERO,
+            logs_bloom: Bloom::ZERO,
+            gas_used: 0,
+            withdrawals_root: (!isthmus).then_some(supplied),
+        };
+
+        let result = assemble_header(&env, &commitments, &chain);
+
+        if isthmus {
+            assert!(matches!(result, Err(HeaderAssemblyError::MissingWithdrawalsRoot)));
+        } else {
+            assert!(matches!(
+                result,
+                Err(HeaderAssemblyError::UnexpectedWithdrawalsRoot { supplied: root }) if root == supplied
+            ));
+        }
+    }
 }
