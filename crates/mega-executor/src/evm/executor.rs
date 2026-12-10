@@ -331,9 +331,9 @@ where
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
             let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
-                BlockValidationError::BlockHashContractCall {
-                    message: "Rex5 active but SequencerRegistryConfig not configured".into(),
-                }
+                BlockValidationError::other(SequencerRegistryValidationError(
+                    "Rex5 active but SequencerRegistryConfig not configured".into(),
+                ))
             })?;
             let seed = SequencerRegistrySeed {
                 initial_sequencer: params.initial_sequencer(),

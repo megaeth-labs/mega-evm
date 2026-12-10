@@ -518,10 +518,17 @@ fn test_missing_sequencer_sequencer_registry_config_errors() {
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("Rex5 without SequencerRegistryConfig must fail");
-    assert!(
-        err.to_string().contains("SequencerRegistryConfig not configured"),
-        "unexpected error: {err}"
-    );
+    match err {
+        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
+            let cause = cause
+                .downcast_ref::<SequencerRegistryValidationError>()
+                .expect("the cause is the registry's validation error");
+            assert_eq!(cause.0, "Rex5 active but SequencerRegistryConfig not configured");
+        }
+        other => {
+            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
+        }
+    }
 }
 
 /// End-to-end exercise of the two-step admin handoff through the block executor: the current
