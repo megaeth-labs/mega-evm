@@ -13,10 +13,7 @@
 //! [`resolve_system_address`], which returns the legacy constant for pre-REX5 and
 //! reads the on-chain `SequencerRegistry` state for REX5+.
 
-use alloy_evm::{
-    block::{BlockExecutionError, BlockValidationError},
-    Database,
-};
+use alloy_evm::Database;
 use alloy_primitives::{address, Address, Bytes, U256};
 use alloy_sol_types::SolCall;
 use mega_system_contracts::sequencer_registry::storage_slots::{
@@ -33,12 +30,9 @@ use revm::{
 
 #[cfg(not(feature = "std"))]
 use alloc as std;
-use std::vec::Vec;
+use std::{string::String, vec::Vec};
 
-use crate::{
-    HardforkParams, HardforkParamsError, MegaHardfork, MegaHardforks, SystemContractSpec,
-    MEGA_SYSTEM_ADDRESS,
-};
+use crate::{MegaSpecId, SystemContractSpec, MEGA_SYSTEM_ADDRESS};
 
 /// The address of the `SequencerRegistry` system contract.
 pub const SEQUENCER_REGISTRY_ADDRESS: Address =
@@ -60,74 +54,29 @@ pub use mega_system_contracts::sequencer_registry::V2_0_0_CODE_HASH as SEQUENCER
 
 pub use mega_system_contracts::sequencer_registry::ISequencerRegistry;
 
-/// Bootstrap configuration for `SequencerRegistry` (attached to Rex5 via [`HardforkParams`]).
+/// Plain bootstrap data seeded into the `SequencerRegistry` on its first deploy.
 ///
-/// The initial system address is fixed to [`MEGA_SYSTEM_ADDRESS`] at genesis and is not
-/// configurable: pre-Rex5 components (payload executor, txpool, replay) all assume the
-/// system tx sender equals the legacy constant, and a configurable initial value would
-/// silently break those invariants. After Rex5 activation, the system address can be
-/// rotated via the registry's scheduling/apply flow.
-///
-/// Field names carry an explicit `rex5_` prefix because these values seed the
-/// `SequencerRegistry` only when Rex5 activates; pre-Rex5 blocks read the system address
-/// from the legacy constant and ignore this struct entirely.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SequencerRegistryConfig {
-    /// The initial sequencer (mini-block signing key) seeded at Rex5 activation.
-    pub rex5_initial_sequencer: Address,
-    /// The initial admin for the registry, seeded at Rex5 activation.
-    pub rex5_initial_admin: Address,
+/// The initial system address is not part of the seed: it is fixed to [`MEGA_SYSTEM_ADDRESS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SequencerRegistrySeed {
+    /// The initial sequencer (mini-block signing key); must be non-zero.
+    pub initial_sequencer: Address,
+    /// The initial registry admin; must be non-zero.
+    pub initial_admin: Address,
+    /// The v2.0.0 minimum rotation delay in blocks. Required when the spec reaches
+    /// [`MegaSpecId::REX6`]; must be non-zero.
+    pub min_rotation_delay: Option<u64>,
 }
 
-impl HardforkParams for SequencerRegistryConfig {
-    const FORK: MegaHardfork = MegaHardfork::Rex5;
-
-    fn validate(&self) -> Result<(), HardforkParamsError> {
-        if self.rex5_initial_sequencer.is_zero() {
-            return Err(HardforkParamsError {
-                message: "SequencerRegistryConfig.rex5_initial_sequencer must not be zero".into(),
-            });
-        }
-        if self.rex5_initial_admin.is_zero() {
-            return Err(HardforkParamsError {
-                message: "SequencerRegistryConfig.rex5_initial_admin must not be zero".into(),
-            });
-        }
-        Ok(())
-    }
-}
-
-/// Rotation-hardening configuration for `SequencerRegistry` v2.0.0 (attached to Rex6 via
-/// [`HardforkParams`]).
-///
-/// The value seeds the registry's `_minRotationDelay` storage slot when Rex6 activates:
-/// on a fresh Rex6 bootstrap it is written alongside the other seeded slots, and on the
-/// in-place v1.0.0 → v2.0.0 upgrade it is the only slot written. The contract exposes no
-/// setter, so this is the effective delay until a future bytecode upgrade.
-///
-/// Kept separate from the Rex5-pinned [`SequencerRegistryConfig`], with the same
-/// fork-prefixed field-naming convention.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SequencerRegistryRex6Config {
-    /// The minimum number of blocks between scheduling a sequencer change and its activation
-    /// block, seeded into the registry at Rex6 activation.
-    pub rex6_min_rotation_delay: u64,
-}
-
-impl HardforkParams for SequencerRegistryRex6Config {
-    const FORK: MegaHardfork = MegaHardfork::Rex6;
-
-    fn validate(&self) -> Result<(), HardforkParamsError> {
-        // A zero delay disables the reaction window the field exists to guarantee, so it is a
-        // structural invariant rather than a policy choice.
-        if self.rex6_min_rotation_delay == 0 {
-            return Err(HardforkParamsError {
-                message: "SequencerRegistryRex6Config.rex6_min_rotation_delay must not be zero"
-                    .into(),
-            });
-        }
-        Ok(())
-    }
+/// Error from a `SequencerRegistry` pre-block operation.
+#[derive(Debug, thiserror::Error)]
+pub enum SequencerRegistryError<DbErr = String> {
+    /// The database failed to serve a read.
+    #[error("database error: {0}")]
+    Database(DbErr),
+    /// The registry state, the seed, or the system call violates a pre-block invariant.
+    #[error("{0}")]
+    Validation(String),
 }
 
 /// Encodes an address into its `U256` storage representation (standard Solidity address-in-slot).
@@ -139,8 +88,9 @@ fn address_to_storage_value(address: Address) -> U256 {
 fn read_registry_storage<DB: Database>(
     db: &mut DB,
     slot: U256,
-) -> Result<U256, BlockExecutionError> {
-    RevmDatabase::storage(db, SEQUENCER_REGISTRY_ADDRESS, slot).map_err(BlockExecutionError::other)
+) -> Result<U256, SequencerRegistryError<DB::Error>> {
+    RevmDatabase::storage(db, SEQUENCER_REGISTRY_ADDRESS, slot)
+        .map_err(SequencerRegistryError::Database)
 }
 
 /// Returns whether a pending role change is due and records every storage read into the witness
@@ -151,7 +101,7 @@ fn is_role_due<DB: Database>(
     pending_slot: U256,
     activation_slot: U256,
     block_number: u64,
-) -> Result<bool, BlockExecutionError> {
+) -> Result<bool, SequencerRegistryError<DB::Error>> {
     let pending = read_registry_storage(db, pending_slot)?;
     // Read-only witness entry: record the slot access without marking it as changed.
     account.storage.insert(pending_slot, EvmStorageSlot::new(pending, TransactionId::ZERO));
@@ -169,7 +119,7 @@ fn is_role_due<DB: Database>(
 
 /// Deploys the `SequencerRegistry` contract and seeds initial storage.
 ///
-/// The installed bytecode depends on the active hardfork:
+/// The installed bytecode depends on `spec`:
 /// - Rex5 (pre-Rex6): v1.0.0.
 /// - Rex6+: v2.0.0 (rotation hardening: EIP-712 possession proof + minimum rotation delay).
 ///
@@ -187,64 +137,40 @@ fn is_role_due<DB: Database>(
 /// `applyPendingChanges()` commits a due change.
 /// If already deployed with the correct code hash, returns the account as-is.
 pub fn transact_deploy_sequencer_registry<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     current_block_number: u64,
+    seed: &SequencerRegistrySeed,
     db: &mut DB,
-    config: &SequencerRegistryConfig,
-) -> Result<Option<EvmState>, BlockExecutionError> {
-    let spec = hardforks.spec_id(block_timestamp);
-    let rex6_config = hardforks.fork_params::<SequencerRegistryRex6Config>();
-    transact_deploy_sequencer_registry_for(spec, rex6_config, current_block_number, db, config)
-}
-
-/// [`transact_deploy_sequencer_registry`] against an already-resolved spec.
-///
-/// The block executor resolves the spec once per block and calls this directly; the public
-/// wrapper above resolves it for callers that hold a hardfork config. Like the flat-registry
-/// spec builders, this deliberately does not take a hardfork config — everything a deploy
-/// depends on arrives resolved (the spec and the typed params), so a per-fork activation gate
-/// cannot be reintroduced here.
-pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
-    spec: crate::MegaSpecId,
-    rex6_config: Option<&SequencerRegistryRex6Config>,
-    current_block_number: u64,
-    db: &mut DB,
-    config: &SequencerRegistryConfig,
-) -> Result<Option<EvmState>, BlockExecutionError> {
+) -> Result<Option<EvmState>, SequencerRegistryError<DB::Error>> {
     // Gate and bytecode selection follow the scheduled spec, not per-fork registration:
     // a registry once deployed stays deployed through a spec rollback, and a config that
     // schedules only a later fork must still get the Rex5 bootstrap.
-    if !spec.reaches(crate::MegaSpecId::REX5) {
+    if !spec.reaches(MegaSpecId::REX5) {
         return Ok(None);
     }
 
-    // Belt-and-braces: `with_params` already calls `validate()` at chain-config load time.
     debug_assert!(
-        config.validate().is_ok(),
-        "SequencerRegistryConfig::validate() failed at deploy time — \
-         this should have been caught by with_params()"
+        !seed.initial_sequencer.is_zero() && !seed.initial_admin.is_zero(),
+        "SequencerRegistrySeed must carry a non-zero initial sequencer and admin"
     );
 
     // Select the bytecode version and, for v2.0.0, resolve the seeded minimum rotation delay.
-    // The Rex6 params are required as soon as Rex6 is active: failing fast here surfaces a
+    // The rotation delay is required as soon as Rex6 is active: failing fast here surfaces a
     // misconfigured chain at the activation block instead of deploying an unseeded registry.
-    let rex6 = spec.reaches(crate::MegaSpecId::REX6);
+    let rex6 = spec.reaches(MegaSpecId::REX6);
     let (target_code, target_code_hash) = if rex6 {
         (SEQUENCER_REGISTRY_CODE_REX6, SEQUENCER_REGISTRY_CODE_HASH_REX6)
     } else {
         (SEQUENCER_REGISTRY_CODE, SEQUENCER_REGISTRY_CODE_HASH)
     };
     let min_rotation_delay = if rex6 {
-        let params = rex6_config.ok_or_else(|| BlockValidationError::BlockHashContractCall {
-            message: "Rex6 active but SequencerRegistryRex6Config not configured".into(),
+        let delay = seed.min_rotation_delay.ok_or_else(|| {
+            SequencerRegistryError::Validation(
+                "Rex6 active but SequencerRegistryRex6Config not configured".into(),
+            )
         })?;
-        debug_assert!(
-            params.validate().is_ok(),
-            "SequencerRegistryRex6Config::validate() failed at deploy time — \
-             this should have been caught by with_params()"
-        );
-        Some(U256::from(params.rex6_min_rotation_delay))
+        debug_assert!(delay != 0, "SequencerRegistrySeed.min_rotation_delay must not be zero");
+        Some(U256::from(delay))
     } else {
         None
     };
@@ -253,7 +179,8 @@ pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
     // the Rex6 v1.0.0 → v2.0.0 in-place upgrade. Both are specific to the registry
     // (which carries change history); the generic deploy below otherwise
     // overwrites bytecode in place.
-    let existing_info = db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(BlockExecutionError::other)?;
+    let existing_info =
+        db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(SequencerRegistryError::Database)?;
     if let Some(account_info) = existing_info {
         if rex6 && account_info.code_hash == SEQUENCER_REGISTRY_CODE_HASH {
             // Rex6 boundary: in-place, storage-preserving v1.0.0 → v2.0.0 upgrade. The account
@@ -278,25 +205,22 @@ pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
             return Ok(Some(EvmState::from_iter([(SEQUENCER_REGISTRY_ADDRESS, revm_acc)])));
         }
         if account_info.code_hash != target_code_hash && account_info.code_hash != KECCAK_EMPTY {
-            return Err(BlockValidationError::BlockHashContractCall {
-                message: format!(
-                    "SequencerRegistry at {} has unexpected code hash {} (expected {}); \
-                     refusing to overwrite stateful contract storage without migration",
-                    SEQUENCER_REGISTRY_ADDRESS, account_info.code_hash, target_code_hash,
-                ),
-            }
-            .into());
+            return Err(SequencerRegistryError::Validation(format!(
+                "SequencerRegistry at {} has unexpected code hash {} (expected {}); \
+                 refusing to overwrite stateful contract storage without migration",
+                SEQUENCER_REGISTRY_ADDRESS, account_info.code_hash, target_code_hash,
+            )));
         }
     }
 
     // Seed initial storage (flat slots only, no dynamic arrays).
     // The initial system address is fixed to MEGA_SYSTEM_ADDRESS at genesis — see
-    // [`SequencerRegistryConfig`] for rationale.
+    // [`SequencerRegistrySeed`].
     let initial_system_address = address_to_storage_value(MEGA_SYSTEM_ADDRESS);
-    let initial_sequencer = address_to_storage_value(config.rex5_initial_sequencer);
-    let initial_admin = address_to_storage_value(config.rex5_initial_admin);
+    let initial_sequencer = address_to_storage_value(seed.initial_sequencer);
+    let initial_admin = address_to_storage_value(seed.initial_admin);
     let initial_from_block = U256::from(current_block_number);
-    let mut seed = Vec::from([
+    let mut slots = Vec::from([
         (CURRENT_SYSTEM_ADDRESS, initial_system_address),
         (CURRENT_SEQUENCER, initial_sequencer),
         (ADMIN, initial_admin),
@@ -306,7 +230,7 @@ pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
     ]);
     // v2.0.0 fresh deploys additionally seed the minimum rotation delay.
     if let Some(delay) = min_rotation_delay {
-        seed.push((MIN_ROTATION_DELAY, delay));
+        slots.push((MIN_ROTATION_DELAY, delay));
     }
 
     // The registry is always a fresh, seeded deploy (force_create), and the
@@ -314,9 +238,9 @@ pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
     // with the matching code hash. (The Rex6 storage-preserving upgrade never
     // reaches this point — it is handled above.)
     let spec = SystemContractSpec::new(SEQUENCER_REGISTRY_ADDRESS, target_code, target_code_hash)
-        .with_seed(seed)
+        .with_seed(slots)
         .with_force_create_on_upgrade(true);
-    let state = crate::transact_deploy(db, &spec).map_err(BlockExecutionError::other)?;
+    let state = crate::transact_deploy(db, &spec).map_err(SequencerRegistryError::Database)?;
     Ok(Some(state))
 }
 
@@ -328,11 +252,12 @@ pub(crate) fn transact_deploy_sequencer_registry_for<DB: Database>(
 /// stateless witness: the witness-recording state hook lives on the revm `State` database and
 /// fires from inside `DatabaseCommit::commit`, so an outcome that is never committed is never
 /// recorded.
-pub(crate) fn is_apply_pending_changes_due<DB: Database>(
+pub fn is_apply_pending_changes_due<DB: Database>(
     db: &mut DB,
     block_number: u64,
-) -> Result<(bool, EvmState), BlockExecutionError> {
-    let Some(info) = db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(BlockExecutionError::other)?
+) -> Result<(bool, EvmState), SequencerRegistryError<DB::Error>> {
+    let Some(info) =
+        db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(SequencerRegistryError::Database)?
     else {
         // Account does not exist — record a not-existing account entry for the witness.
         let account = Account::new_not_existing(TransactionId::ZERO);
@@ -368,9 +293,9 @@ pub(crate) fn is_apply_pending_changes_due<DB: Database>(
 /// instead of the upstream-fixed 30M. `applyPendingChanges()` writes role-rotation
 /// slots whose actual cost depends on REX dynamic storage gas, so the upstream default
 /// is no longer guaranteed to be enough on activation blocks.
-pub(crate) fn transact_apply_pending_changes<DB, INSP, ExtEnvs>(
+pub fn transact_apply_pending_changes<DB, INSP, ExtEnvs>(
     evm: &mut crate::MegaEvm<DB, INSP, ExtEnvs>,
-) -> Result<ResultAndState<crate::MegaHaltReason>, BlockExecutionError>
+) -> Result<ResultAndState<crate::MegaHaltReason>, SequencerRegistryError>
 where
     DB: alloy_evm::Database,
     ExtEnvs: crate::ExternalEnvTypes,
@@ -386,18 +311,16 @@ where
     ) {
         Ok(res) => res,
         Err(e) => {
-            return Err(BlockValidationError::BlockHashContractCall {
-                message: format!("SequencerRegistry applyPendingChanges() system call failed: {e}"),
-            }
-            .into());
+            return Err(SequencerRegistryError::Validation(format!(
+                "SequencerRegistry applyPendingChanges() system call failed: {e}"
+            )));
         }
     };
 
     if !result_and_state.result.is_success() {
-        return Err(BlockValidationError::BlockHashContractCall {
-            message: "SequencerRegistry applyPendingChanges() reverted or halted".into(),
-        }
-        .into());
+        return Err(SequencerRegistryError::Validation(
+            "SequencerRegistry applyPendingChanges() reverted or halted".into(),
+        ));
     }
 
     Ok(result_and_state)
@@ -421,49 +344,38 @@ where
 /// The executor MUST commit this via `db.commit()`: the commit is what fires the
 /// witness-recording state hook installed on the revm `State` database.
 pub fn resolve_system_address<DB: Database>(
-    hardforks: impl MegaHardforks,
-    spec: crate::MegaSpecId,
+    spec: MegaSpecId,
     db: &mut DB,
-) -> Result<(Address, Option<EvmState>), BlockExecutionError> {
+) -> Result<(Address, Option<EvmState>), SequencerRegistryError<DB::Error>> {
     // One spec, two projections: `is_enabled` (behavior) gates whether dynamic resolution
     // applies at all; `reaches` (position) selects the installed bytecode version below.
-    if !spec.is_enabled(crate::MegaSpecId::REX5) {
+    if !spec.is_enabled(MegaSpecId::REX5) {
         return Ok((MEGA_SYSTEM_ADDRESS, None));
     }
 
-    // Fail fast if Rex5 is active but params are not configured.
-    hardforks.fork_params::<SequencerRegistryConfig>().ok_or_else(|| {
-        BlockValidationError::BlockHashContractCall {
-            message: "Rex5 active but SequencerRegistryConfig not configured".into(),
-        }
-    })?;
-
     // Unreachable: deploy always runs and commits before resolve.
-    let Some(info) = db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(BlockExecutionError::other)?
+    let Some(info) =
+        db.basic(SEQUENCER_REGISTRY_ADDRESS).map_err(SequencerRegistryError::Database)?
     else {
-        return Err(BlockValidationError::BlockHashContractCall {
-            message: "Rex5 active but SequencerRegistry account does not exist".into(),
-        }
-        .into());
+        return Err(SequencerRegistryError::Validation(
+            "Rex5 active but SequencerRegistry account does not exist".into(),
+        ));
     };
 
     // Unreachable: deploy verifies the code hash before seeding storage. The expected version
     // follows the scheduled spec, matching what the pre-block deploy installed: the
     // bytecode was already swapped to v2.0.0 at the Rex6 activation block, so an exact match
     // holds on every block.
-    let expected_code_hash = if spec.reaches(crate::MegaSpecId::REX6) {
+    let expected_code_hash = if spec.reaches(MegaSpecId::REX6) {
         SEQUENCER_REGISTRY_CODE_HASH_REX6
     } else {
         SEQUENCER_REGISTRY_CODE_HASH
     };
     if info.code_hash != expected_code_hash {
-        return Err(BlockValidationError::BlockHashContractCall {
-            message: format!(
-                "SequencerRegistry code hash mismatch: expected {}, got {}",
-                expected_code_hash, info.code_hash
-            ),
-        }
-        .into());
+        return Err(SequencerRegistryError::Validation(format!(
+            "SequencerRegistry code hash mismatch: expected {}, got {}",
+            expected_code_hash, info.code_hash
+        )));
     }
 
     // Build read-only witness: account entry + slot read.
@@ -474,10 +386,9 @@ pub fn resolve_system_address<DB: Database>(
 
     // Unreachable: deploy seeds a non-zero initial system address.
     if value.is_zero() {
-        return Err(BlockValidationError::BlockHashContractCall {
-            message: "SequencerRegistry deployed but _currentSystemAddress is zero".into(),
-        }
-        .into());
+        return Err(SequencerRegistryError::Validation(
+            "SequencerRegistry deployed but _currentSystemAddress is zero".into(),
+        ));
     }
 
     let state = EvmState::from_iter([(SEQUENCER_REGISTRY_ADDRESS, account)]);
@@ -496,8 +407,6 @@ mod tests {
         state::{AccountInfo, Bytecode},
     };
 
-    use crate::{MegaHardforkConfig, MegaSpecId};
-
     const TEST_SEQUENCER: Address = address!("0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
     const TEST_ADMIN: Address = address!("0xCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
     /// A non-system test address, used as a stand-in for a `_currentSystemAddress` that has
@@ -507,30 +416,16 @@ mod tests {
 
     const TEST_MIN_ROTATION_DELAY: u64 = 100;
 
-    fn test_config() -> SequencerRegistryConfig {
-        SequencerRegistryConfig {
-            rex5_initial_sequencer: TEST_SEQUENCER,
-            rex5_initial_admin: TEST_ADMIN,
+    fn test_seed() -> SequencerRegistrySeed {
+        SequencerRegistrySeed {
+            initial_sequencer: TEST_SEQUENCER,
+            initial_admin: TEST_ADMIN,
+            min_rotation_delay: None,
         }
     }
 
-    fn test_rex6_config() -> SequencerRegistryRex6Config {
-        SequencerRegistryRex6Config { rex6_min_rotation_delay: TEST_MIN_ROTATION_DELAY }
-    }
-
-    /// A chain running Rex5: the pre-upgrade world where the registry runs v1.0.0.
-    fn rex5_hardforks() -> MegaHardforkConfig {
-        MegaHardforkConfig::default()
-            .with_all_activated_through(MegaSpecId::REX5)
-            .with_params(test_config())
-    }
-
-    /// All hardforks including Rex6, with both registry param sets attached.
-    fn rex6_hardforks() -> MegaHardforkConfig {
-        MegaHardforkConfig::default()
-            .with_all_activated_through(MegaSpecId::REX6)
-            .with_params(test_config())
-            .with_params(test_rex6_config())
+    fn test_rex6_seed() -> SequencerRegistrySeed {
+        SequencerRegistrySeed { min_rotation_delay: Some(TEST_MIN_ROTATION_DELAY), ..test_seed() }
     }
 
     #[test]
@@ -574,48 +469,22 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result = transact_deploy_sequencer_registry(
-            MegaHardforkConfig::default(),
-            0,
+            MegaSpecId::EQUIVALENCE,
             1000,
+            &test_seed(),
             &mut state,
-            &test_config(),
         )
         .unwrap();
         assert_eq!(result, None);
     }
 
     #[test]
-    fn test_validate_rejects_zero_rex5_initial_sequencer() {
-        let mut config = test_config();
-        config.rex5_initial_sequencer = Address::ZERO;
-        let err = config.validate().expect_err("zero rex5_initial_sequencer must be rejected");
-        assert!(
-            err.message.contains("rex5_initial_sequencer must not be zero"),
-            "unexpected message: {}",
-            err.message,
-        );
-    }
-
-    #[test]
-    fn test_validate_rejects_zero_rex5_initial_admin() {
-        let mut config = test_config();
-        config.rex5_initial_admin = Address::ZERO;
-        let err = config.validate().expect_err("zero rex5_initial_admin must be rejected");
-        assert!(
-            err.message.contains("rex5_initial_admin must not be zero"),
-            "unexpected message: {}",
-            err.message,
-        );
-    }
-
-    #[test]
     fn test_deploy_seeds_storage() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = rex5_hardforks();
 
         let result =
-            transact_deploy_sequencer_registry(&hardforks, 0, 1000, &mut state, &test_config())
+            transact_deploy_sequencer_registry(MegaSpecId::REX5, 1000, &test_seed(), &mut state)
                 .unwrap()
                 .unwrap();
 
@@ -660,10 +529,9 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = rex5_hardforks();
 
         let result =
-            transact_deploy_sequencer_registry(&hardforks, 0, 2000, &mut state, &test_config())
+            transact_deploy_sequencer_registry(MegaSpecId::REX5, 2000, &test_seed(), &mut state)
                 .unwrap()
                 .unwrap();
 
@@ -685,10 +553,9 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = rex5_hardforks();
 
         let err =
-            transact_deploy_sequencer_registry(&hardforks, 0, 2000, &mut state, &test_config())
+            transact_deploy_sequencer_registry(MegaSpecId::REX5, 2000, &test_seed(), &mut state)
                 .expect_err("wrong code hash must fail closed");
 
         let msg = err.to_string();
@@ -708,10 +575,9 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = rex5_hardforks();
 
         let result =
-            transact_deploy_sequencer_registry(&hardforks, 0, 1000, &mut state, &test_config())
+            transact_deploy_sequencer_registry(MegaSpecId::REX5, 1000, &test_seed(), &mut state)
                 .unwrap()
                 .unwrap();
 
@@ -723,27 +589,15 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_rejects_zero_min_rotation_delay() {
-        let config = SequencerRegistryRex6Config { rex6_min_rotation_delay: 0 };
-        let err = config.validate().expect_err("zero rex6_min_rotation_delay must be rejected");
-        assert!(
-            err.message.contains("rex6_min_rotation_delay must not be zero"),
-            "unexpected message: {}",
-            err.message,
-        );
-    }
-
-    #[test]
     fn test_deploy_fresh_at_rex6_seeds_v2_with_min_rotation_delay() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
 
         let result = transact_deploy_sequencer_registry(
-            &rex6_hardforks(),
-            0,
+            MegaSpecId::REX6,
             1000,
+            &test_rex6_seed(),
             &mut state,
-            &test_config(),
         )
         .unwrap()
         .unwrap();
@@ -813,11 +667,10 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result = transact_deploy_sequencer_registry(
-            &rex6_hardforks(),
-            0,
+            MegaSpecId::REX6,
             1500,
+            &test_rex6_seed(),
             &mut state,
-            &test_config(),
         )
         .unwrap()
         .unwrap();
@@ -869,11 +722,10 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result = transact_deploy_sequencer_registry(
-            &rex6_hardforks(),
-            0,
+            MegaSpecId::REX6,
             2000,
+            &test_rex6_seed(),
             &mut state,
-            &test_config(),
         )
         .unwrap()
         .unwrap();
@@ -886,16 +738,13 @@ mod tests {
 
     #[test]
     fn test_deploy_rex6_missing_config_errors() {
-        // Rex6 active but only the Rex5 params attached: deploy must fail fast instead of
+        // Rex6 active but the seed carries no rotation delay: deploy must fail fast instead of
         // installing a v2.0.0 registry with an unseeded _minRotationDelay.
-        let hardforks = MegaHardforkConfig::default()
-            .with_all_activated_through(MegaSpecId::REX6)
-            .with_params(test_config());
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
 
         let err =
-            transact_deploy_sequencer_registry(&hardforks, 0, 1000, &mut state, &test_config())
+            transact_deploy_sequencer_registry(MegaSpecId::REX6, 1000, &test_seed(), &mut state)
                 .expect_err("missing Rex6 params must fail closed");
         assert!(
             err.to_string().contains("SequencerRegistryRex6Config not configured"),
@@ -916,11 +765,10 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result = transact_deploy_sequencer_registry(
-            &rex6_hardforks(),
-            0,
+            MegaSpecId::REX6,
             1000,
+            &test_rex6_seed(),
             &mut state,
-            &test_config(),
         )
         .unwrap()
         .unwrap();
@@ -951,11 +799,10 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let err = transact_deploy_sequencer_registry(
-            &rex6_hardforks(),
-            0,
+            MegaSpecId::REX6,
             2000,
+            &test_rex6_seed(),
             &mut state,
-            &test_config(),
         )
         .expect_err("wrong code hash must fail closed");
 
@@ -984,8 +831,7 @@ mod tests {
         .unwrap();
         let mut state = State::builder().with_database(&mut db).build();
 
-        let (addr, witness) =
-            resolve_system_address(&rex6_hardforks(), MegaSpecId::REX6, &mut state).unwrap();
+        let (addr, witness) = resolve_system_address(MegaSpecId::REX6, &mut state).unwrap();
         assert_eq!(addr, TEST_SYSTEM_ADDRESS);
         assert!(witness.is_some());
     }
@@ -1011,7 +857,7 @@ mod tests {
         .unwrap();
         let mut state = State::builder().with_database(&mut db).build();
 
-        let err = resolve_system_address(&rex6_hardforks(), MegaSpecId::REX6, &mut state)
+        let err = resolve_system_address(MegaSpecId::REX6, &mut state)
             .expect_err("V1 code hash at REX6 must fail closed");
         assert!(err.to_string().contains("code hash mismatch"));
     }
@@ -1021,9 +867,7 @@ mod tests {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
 
-        let (addr, _) =
-            resolve_system_address(MegaHardforkConfig::default(), MegaSpecId::REX4, &mut state)
-                .unwrap();
+        let (addr, _) = resolve_system_address(MegaSpecId::REX4, &mut state).unwrap();
         assert_eq!(addr, MEGA_SYSTEM_ADDRESS);
     }
 
@@ -1046,8 +890,7 @@ mod tests {
         .unwrap();
         let mut state = State::builder().with_database(&mut db).build();
 
-        let (addr, witness) =
-            resolve_system_address(&rex5_hardforks(), MegaSpecId::REX5, &mut state).unwrap();
+        let (addr, witness) = resolve_system_address(MegaSpecId::REX5, &mut state).unwrap();
         assert_eq!(addr, TEST_SYSTEM_ADDRESS);
 
         // Witness must capture the registry account and the CURRENT_SYSTEM_ADDRESS slot.
@@ -1077,7 +920,7 @@ mod tests {
         );
         let mut state = State::builder().with_database(&mut db).build();
 
-        let result = resolve_system_address(&rex5_hardforks(), MegaSpecId::REX5, &mut state);
+        let result = resolve_system_address(MegaSpecId::REX5, &mut state);
         assert!(result.is_err(), "zero _currentSystemAddress should be an error");
     }
 
@@ -1085,9 +928,8 @@ mod tests {
     fn test_resolve_rex5_missing_registry_errors() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = rex5_hardforks();
 
-        let err = resolve_system_address(&hardforks, MegaSpecId::REX5, &mut state)
+        let err = resolve_system_address(MegaSpecId::REX5, &mut state)
             .expect_err("missing registry at Rex5 must fail closed");
         assert!(err.to_string().contains("does not exist"));
     }
@@ -1105,7 +947,7 @@ mod tests {
         );
         let mut state = State::builder().with_database(&mut db).build();
 
-        let err = resolve_system_address(&rex5_hardforks(), MegaSpecId::REX5, &mut state)
+        let err = resolve_system_address(MegaSpecId::REX5, &mut state)
             .expect_err("wrong code hash must fail closed");
 
         assert!(err.to_string().contains("code hash mismatch"));

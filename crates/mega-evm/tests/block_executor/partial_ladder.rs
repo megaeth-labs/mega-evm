@@ -245,8 +245,8 @@ fn test_partial_ladder_enforces_pre_block_fail_closed() {
 /// with a configuration error rather than silently skipping the registry.
 ///
 /// This drives `pre_execution_changes` directly rather than `apply_pre_execution_changes`: the
-/// latter also runs `resolve_system_address`, which gates on the executing spec and so raises the
-/// same error under either gating style. Only the pre-block setup step distinguishes them —
+/// latter also runs `resolve_system_address`, which gates on the executing spec and so fails the
+/// block under either gating style. Only the pre-block setup step distinguishes them —
 /// under per-fork gating it returns `Ok`, having quietly skipped the registry entirely.
 #[test]
 fn test_rex6_without_any_rex5_entry_fails_closed() {

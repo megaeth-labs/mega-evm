@@ -107,6 +107,7 @@ mod factory;
 mod hardfork;
 mod helpers;
 mod limit;
+mod params;
 mod result;
 
 pub use chain::*;
@@ -115,4 +116,5 @@ pub use factory::*;
 pub use hardfork::*;
 pub use helpers::*;
 pub use limit::*;
+pub use params::*;
 pub use result::*;

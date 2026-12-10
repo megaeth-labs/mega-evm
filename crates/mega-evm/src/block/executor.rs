@@ -9,7 +9,7 @@ pub use alloy_evm::block::CommitChanges;
 use alloy_evm::{
     block::{
         state_changes::post_block_balance_increments, BlockExecutionError, BlockExecutionResult,
-        BlockValidationError, ExecutableTx, GasOutput, StateDB,
+        BlockValidationError, ExecutableTx, GasOutput, InternalBlockExecutionError, StateDB,
     },
     eth::receipt_builder::ReceiptBuilderCtx,
     Database, Evm as _, FromRecoveredTx, FromTxWithEncoded, IntoTxEnv, RecoveredTx,
@@ -22,11 +22,12 @@ use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Ins
 
 use crate::{
     block::eips, flat_system_contract_specs, is_apply_pending_changes_due, resolve_system_address,
-    transact_apply_pending_changes, transact_deploy, transact_deploy_sequencer_registry_for,
+    transact_apply_pending_changes, transact_deploy, transact_deploy_sequencer_registry,
     BlockLimiter, BlockMegaTransactionOutcome, BucketId, MegaBlockExecutionCtx, MegaHardforks,
     MegaSpecId, MegaSystemCallOutcome, MegaTransaction, MegaTransactionExt, MegaTransactionOutcome,
-    SequencerRegistryConfig, SequencerRegistryRex6Config, StateChangePostBlockSource,
-    StateChangePreBlockSource, StateChangeSource,
+    SequencerRegistryConfig, SequencerRegistryError, SequencerRegistryRex6Config,
+    SequencerRegistrySeed, StateChangePostBlockSource, StateChangePreBlockSource,
+    StateChangeSource,
 };
 
 /// Block executor for the `MegaETH` chain.
@@ -283,15 +284,20 @@ where
         if is_rex_5 {
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
-            // Cloned so the helper below can take `&mut self`; a few words, once per block.
-            let params = self
-                .hardforks
-                .fork_params::<SequencerRegistryConfig>()
-                .ok_or_else(|| BlockValidationError::BlockHashContractCall {
-                    message: "Rex5 active but SequencerRegistryConfig not configured".into(),
-                })?
-                .clone();
-            let rex6_params = self.hardforks.fork_params::<SequencerRegistryRex6Config>().cloned();
+            let params =
+                self.hardforks.fork_params::<SequencerRegistryConfig>().ok_or_else(|| {
+                    BlockValidationError::BlockHashContractCall {
+                        message: "Rex5 active but SequencerRegistryConfig not configured".into(),
+                    }
+                })?;
+            let seed = SequencerRegistrySeed {
+                initial_sequencer: params.rex5_initial_sequencer,
+                initial_admin: params.rex5_initial_admin,
+                min_rotation_delay: self
+                    .hardforks
+                    .fork_params::<SequencerRegistryRex6Config>()
+                    .map(|p| p.rex6_min_rotation_delay),
+            };
 
             // The deploy and apply-pending-changes outcomes commit in push order, while the
             // apply system call always executes against the not-yet-committed state and thus
@@ -309,9 +315,8 @@ where
             if !is_rex_6 {
                 self.push_deploy_sequencer_registry_outcome(
                     setup_spec,
-                    rex6_params.as_ref(),
                     block_number,
-                    &params,
+                    &seed,
                     &mut outcomes,
                 )?;
             }
@@ -322,14 +327,16 @@ where
             // so the pre-check returns false. This is correct because deploy does not seed
             // any pending slots.
             let (due, witness_state) =
-                is_apply_pending_changes_due(self.evm.db_mut(), block_number)?;
+                is_apply_pending_changes_due(self.evm.db_mut(), block_number)
+                    .map_err(sequencer_registry_error)?;
             // Always push the witness state (read-only account + slot records).
             outcomes.push(MegaSystemCallOutcome {
                 source: StateChangeSource::Transaction(0),
                 state: witness_state,
             });
             if due {
-                let ResultAndState { state, .. } = transact_apply_pending_changes(&mut self.evm)?;
+                let ResultAndState { state, .. } = transact_apply_pending_changes(&mut self.evm)
+                    .map_err(sequencer_registry_error)?;
                 outcomes.push(MegaSystemCallOutcome {
                     source: StateChangeSource::Transaction(0),
                     state,
@@ -339,9 +346,8 @@ where
             if is_rex_6 {
                 self.push_deploy_sequencer_registry_outcome(
                     setup_spec,
-                    rex6_params.as_ref(),
                     block_number,
-                    &params,
+                    &seed,
                     &mut outcomes,
                 )?;
             }
@@ -355,18 +361,13 @@ where
     fn push_deploy_sequencer_registry_outcome(
         &mut self,
         setup_spec: MegaSpecId,
-        rex6_params: Option<&SequencerRegistryRex6Config>,
         block_number: u64,
-        params: &SequencerRegistryConfig,
+        seed: &SequencerRegistrySeed,
         outcomes: &mut Vec<MegaSystemCallOutcome>,
     ) -> Result<(), BlockExecutionError> {
-        let result_and_state = transact_deploy_sequencer_registry_for(
-            setup_spec,
-            rex6_params,
-            block_number,
-            self.evm.db_mut(),
-            params,
-        )?;
+        let result_and_state =
+            transact_deploy_sequencer_registry(setup_spec, block_number, seed, self.evm.db_mut())
+                .map_err(sequencer_registry_error)?;
         if let Some(state) = result_and_state {
             outcomes
                 .push(MegaSystemCallOutcome { source: StateChangeSource::Transaction(0), state });
@@ -804,6 +805,20 @@ where
     }
 }
 
+fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
+where
+    E: Into<Box<dyn core::error::Error + Send + Sync>>,
+{
+    match err {
+        SequencerRegistryError::Database(e) => {
+            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
+        }
+        SequencerRegistryError::Validation(message) => {
+            BlockValidationError::BlockHashContractCall { message }.into()
+        }
+    }
+}
+
 /// Block-hash accessors that require the concrete revm [`State`] database.
 ///
 /// These are kept separate from the generic executor body because
@@ -882,11 +897,11 @@ where
         // projection selects the expected registry bytecode version.
         let spec = self.evm.ctx().mega_spec();
         let (system_address, read_state) =
-            resolve_system_address(&self.hardforks, spec, self.evm.db_mut())?;
+            resolve_system_address(spec, self.evm.db_mut()).map_err(sequencer_registry_error)?;
         if let Some(state) = read_state {
             self.evm.db_mut().commit(state);
         }
-        self.evm.ctx_mut().set_system_address(system_address);
+        self.evm.set_system_address(system_address);
 
         Ok(())
     }

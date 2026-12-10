@@ -9,6 +9,7 @@ Block execution orchestration for MegaETH, including hardfork-to-spec resolution
 - `hardfork.rs`: `MegaHardfork` definitions, activation checks, spec mapping.
 - `chain.rs`: canonical chain IDs and per-chain hardfork activation schedules (mainnet, testnet, all-activated fallback for unknown chains).
 - `limit.rs`: `BlockLimits` config and `BlockLimiter` pre/post checks.
+- `params.rs`: per-fork `HardforkParams` types (`SequencerRegistryConfig`, `SequencerRegistryRex6Config`).
 - `eips.rs`: EIP system calls (blockhashes, beacon root, balance increments).
 - `helpers.rs`: utility helpers for block execution.
 - `result.rs`: block execution result types.
