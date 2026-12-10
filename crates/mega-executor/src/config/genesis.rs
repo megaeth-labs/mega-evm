@@ -39,24 +39,6 @@ pub enum GenesisError {
         /// The scheduled fork.
         fork: &'static str,
     },
-    /// A later fork precedes an earlier fork.
-    #[error("decreasing MegaETH hardfork timestamps: {later:?} ({later_time}) < {earlier:?} ({earlier_time})")]
-    DecreasingForks {
-        /// The earlier fork in ladder order.
-        earlier: MegaHardfork,
-        /// Activation time of the earlier fork.
-        earlier_time: u64,
-        /// The later fork in ladder order.
-        later: MegaHardfork,
-        /// Activation time of the later fork.
-        later_time: u64,
-    },
-    /// Rex6 depends on Rex5's bootstrap.
-    #[error("Rex6 scheduled ({rex6_time}) without Rex5")]
-    Rex6WithoutRex5 {
-        /// The scheduled Rex6 activation time.
-        rex6_time: u64,
-    },
     /// Bootstrap fields are missing or malformed.
     #[error("missing or malformed bootstrap config for {fork:?}: {message}")]
     MissingBootstrap {
@@ -74,7 +56,9 @@ pub enum GenesisError {
         #[source]
         source: ParamsError,
     },
-    /// The schedule violates the `MegaETH` fork ladder.
+    /// The schedule violates the `MegaETH` fork ladder: activation times decrease, a
+    /// behavior-introducing fork below a scheduled one is missing, or a scheduled fork lacks its
+    /// parameters.
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
 }
@@ -115,19 +99,6 @@ struct Rex5Params {
 struct Rex6Params {
     rex6_min_rotation_delay: u64,
 }
-
-const MEGA_FORK_KEYS: [(&str, MegaHardfork); 10] = [
-    ("miniRexTime", MegaHardfork::MiniRex),
-    ("miniRex1Time", MegaHardfork::MiniRex1),
-    ("miniRex2Time", MegaHardfork::MiniRex2),
-    ("rexTime", MegaHardfork::Rex),
-    ("rex1Time", MegaHardfork::Rex1),
-    ("rex2Time", MegaHardfork::Rex2),
-    ("rex3Time", MegaHardfork::Rex3),
-    ("rex4Time", MegaHardfork::Rex4),
-    ("rex5Time", MegaHardfork::Rex5),
-    ("rex6Time", MegaHardfork::Rex6),
-];
 
 const ETH_BLOCK_FORKS: [(&str, EthereumHardfork); 12] = [
     ("homesteadBlock", EthereumHardfork::Homestead),
@@ -187,37 +158,23 @@ fn load_mega_schedule(
     fields: &BTreeMap<String, Value>,
     mut hardforks: MegaHardforkConfig,
 ) -> Result<MegaHardforkConfig, GenesisError> {
-    let mut timestamps = [None; MEGA_FORK_KEYS.len()];
-    for ((key, _), timestamp) in MEGA_FORK_KEYS.into_iter().zip(&mut timestamps) {
-        *timestamp = optional::<u64>(fields, key)?;
+    let mut timestamps = [None; MegaHardfork::VARIANTS.len()];
+    for (fork, timestamp) in MegaHardfork::VARIANTS.iter().zip(&mut timestamps) {
+        *timestamp = optional::<u64>(fields, fork.genesis_key())?;
     }
 
     for key in fields.keys() {
-        if looks_like_mega_fork_time(key) && !MEGA_FORK_KEYS.iter().any(|(known, _)| key == known) {
+        if looks_like_mega_fork_time(key) &&
+            !MegaHardfork::VARIANTS.iter().any(|fork| key == fork.genesis_key())
+        {
             return Err(GenesisError::UnknownMegaHardfork { key: key.clone() });
         }
     }
 
-    let mut previous = None;
-    for ((_, fork), timestamp) in MEGA_FORK_KEYS.into_iter().zip(timestamps) {
-        let Some(time) = timestamp else { continue };
-        if let Some((earlier, earlier_time)) = previous.filter(|&(_, last)| time < last) {
-            return Err(GenesisError::DecreasingForks {
-                earlier,
-                earlier_time,
-                later: fork,
-                later_time: time,
-            });
+    for (fork, timestamp) in MegaHardfork::VARIANTS.iter().zip(timestamps) {
+        if let Some(time) = timestamp {
+            hardforks = hardforks.with_mega(*fork, ForkCondition::Timestamp(time));
         }
-        hardforks = hardforks.with_mega(fork, ForkCondition::Timestamp(time));
-        previous = Some((fork, time));
-    }
-
-    if let (ForkCondition::Timestamp(rex6_time), ForkCondition::Never) = (
-        hardforks.mega_fork_activation(MegaHardfork::Rex6),
-        hardforks.mega_fork_activation(MegaHardfork::Rex5),
-    ) {
-        return Err(GenesisError::Rex6WithoutRex5 { rex6_time });
     }
     Ok(hardforks)
 }

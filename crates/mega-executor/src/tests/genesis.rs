@@ -335,28 +335,55 @@ fn test_genesis_rejects_decreasing_forks_even_across_gaps() {
 
         let result = ChainConfig::from_genesis_json(json);
 
-        let Err(GenesisError::DecreasingForks { earlier, earlier_time, later, later_time }) =
-            result
+        let Err(GenesisError::Schedule(ScheduleError::UnorderedForks {
+            earlier,
+            earlier_timestamp,
+            later,
+            later_timestamp,
+        })) = result
         else {
             panic!("{first_key}/{second_key}: {result:?}");
         };
-        assert_eq!((earlier, Some(earlier_time)), (first, expected["config"][first_key].as_u64()));
-        assert_eq!((later, Some(later_time)), (second, expected["config"][second_key].as_u64()));
+        assert_eq!(
+            (earlier, Some(earlier_timestamp)),
+            (first, expected["config"][first_key].as_u64())
+        );
+        assert_eq!(
+            (later, Some(later_timestamp)),
+            (second, expected["config"][second_key].as_u64())
+        );
     }
 }
 
 #[test]
 fn test_genesis_requires_the_rex5_registry_for_rex6() {
-    let json = fixture!("rex6-without-rex5");
-    let expected: Value = serde_json::from_slice(json).unwrap();
-
-    let result = ChainConfig::from_genesis_json(json);
+    let result = ChainConfig::from_genesis_json(fixture!("rex6-without-rex5"));
 
     assert!(
         matches!(
             result,
-            Err(GenesisError::Rex6WithoutRex5 { rex6_time }) if Some(rex6_time) == expected["config"]["rex6Time"].as_u64()
+            Err(GenesisError::Schedule(ScheduleError::SkippedRung {
+                missing: MegaHardfork::Rex5,
+                scheduled: MegaHardfork::Rex6,
+            }))
         ),
+        "{result:?}"
+    );
+}
+
+/// The schedule is validated after the bootstrap fields are decoded, so a genesis that is out of
+/// order and also lacks a scheduled fork's bootstrap reports the bootstrap error.
+#[test]
+fn test_genesis_reports_a_missing_bootstrap_before_a_schedule_error() {
+    let json = serde_json::json!({
+        "config": { "chainId": 1, "miniRexTime": 10, "rexTime": 5, "rex5Time": 20 }
+    })
+    .to_string();
+
+    let result = ChainConfig::from_genesis_json(json.as_bytes());
+
+    assert!(
+        matches!(result, Err(GenesisError::MissingBootstrap { fork: MegaHardfork::Rex5, .. })),
         "{result:?}"
     );
 }

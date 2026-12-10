@@ -73,6 +73,22 @@ impl MegaHardfork {
         }
     }
 
+    /// The genesis `config` key carrying this fork's activation timestamp.
+    pub const fn genesis_key(self) -> &'static str {
+        match self {
+            Self::MiniRex => "miniRexTime",
+            Self::MiniRex1 => "miniRex1Time",
+            Self::MiniRex2 => "miniRex2Time",
+            Self::Rex => "rexTime",
+            Self::Rex1 => "rex1Time",
+            Self::Rex2 => "rex2Time",
+            Self::Rex3 => "rex3Time",
+            Self::Rex4 => "rex4Time",
+            Self::Rex5 => "rex5Time",
+            Self::Rex6 => "rex6Time",
+        }
+    }
+
     /// Whether this fork is an alias: a rung of its own whose behavior belongs to an earlier
     /// fork (`MiniRex1` rolls behavior back to before `MiniRex`, `MiniRex2` restores `MiniRex`).
     pub const fn is_alias(self) -> bool {
@@ -572,6 +588,27 @@ impl MegaHardforks for MegaHardforkConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The genesis keys are the ones the loader has always read, in ladder order.
+    #[test]
+    fn test_genesis_keys_follow_the_ladder() {
+        let keys: Vec<_> = MegaHardfork::VARIANTS.iter().map(|fork| fork.genesis_key()).collect();
+        assert_eq!(
+            keys,
+            [
+                "miniRexTime",
+                "miniRex1Time",
+                "miniRex2Time",
+                "rexTime",
+                "rex1Time",
+                "rex2Time",
+                "rex3Time",
+                "rex4Time",
+                "rex5Time",
+                "rex6Time",
+            ]
+        );
+    }
 
     /// `name`, `Hardfork::name`, `Display` and `FromStr` agree with the variant identifiers, and
     /// parsing ignores case.
