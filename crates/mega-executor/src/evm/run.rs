@@ -123,6 +123,11 @@ pub enum ExecutorError<DbError, CommitmentError> {
 }
 
 /// Executes a block and assembles its header over the commitment engine's roots.
+///
+/// # Panics
+///
+/// If Regolith, Canyon or Isthmus is not active at the block, or, without the `test-utils`
+/// feature, if `options.block_limits.block_gas_limit` differs from `env.gas_limit`.
 pub fn build_block<DB, Ext, C, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
@@ -170,6 +175,11 @@ where
 }
 
 /// Executes a block's transactions with `inspector` attached from `options.inspect_from`.
+///
+/// # Panics
+///
+/// If Regolith, Canyon or Isthmus is not active at the block, or, without the `test-utils`
+/// feature, if `options.block_limits.block_gas_limit` differs from `env.gas_limit`.
 pub fn replay_block<DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
