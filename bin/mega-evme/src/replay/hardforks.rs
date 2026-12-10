@@ -1,13 +1,11 @@
 use mega_evm::MegaSpecId;
-use mega_executor::{spec_id_at, BlockLimits};
+use mega_executor::{spec_id_at, BlockLimits, ChainConfig};
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::{EthereumHardforks, OpHardfork, OpHardforks},
     MegaHardfork, MegaHardforkConfig, MegaHardforks, SequencerRegistryConfig,
     SequencerRegistryRex6Config,
 };
-
-use crate::common::FixedHardfork;
 
 /// Returns the hardfork configuration for a given chain ID.
 ///
@@ -26,23 +24,24 @@ pub fn get_hardfork_config(chain_id: u64) -> MegaHardforkConfig {
 /// gating, the block-level resource limits and the EVM semantics all come from the same spec,
 /// instead of mixing the historical setup with forced semantics into a world that never existed.
 ///
-/// The synthesized schedule takes activation from the forced spec but keeps the chain's per-fork
-/// parameters, which are chain data rather than spec data (the Rex5+ `SequencerRegistry` seeds).
-#[derive(Debug, Clone, Copy)]
+/// The synthesized schedule is [`ChainConfig::with_fixed_spec`]: activation follows the forced
+/// spec, and the chain's per-fork parameters, which are chain data rather than spec data (the
+/// Rex5+ `SequencerRegistry` seeds), are kept.
+#[derive(Debug, Clone)]
 pub enum ReplayHardforks<'a> {
     /// The chain's published activation schedule.
     Chain(&'a MegaHardforkConfig),
     /// A schedule synthesized from a forced spec, with parameters from the chain.
-    Forced(FixedHardfork<'a>),
+    Forced(MegaHardforkConfig),
 }
 
 impl<'a> ReplayHardforks<'a> {
     /// Selects the schedule for a replay: the chain's own, or one synthesized from
     /// `spec_override`.
-    pub fn resolve(chain: &'a MegaHardforkConfig, spec_override: Option<MegaSpecId>) -> Self {
+    pub fn resolve(chain: &'a ChainConfig, spec_override: Option<MegaSpecId>) -> Self {
         match spec_override {
-            Some(spec) => Self::Forced(FixedHardfork::new(spec).with_params_from(chain)),
-            None => Self::Chain(chain),
+            Some(spec) => Self::Forced(chain.clone().with_fixed_spec(spec).hardforks),
+            None => Self::Chain(&chain.hardforks),
         }
     }
 
@@ -119,7 +118,7 @@ mod tests {
     /// Without an override the replay world is the chain's schedule, unchanged.
     #[test]
     fn test_without_override_the_chain_schedule_is_used() {
-        let chain = get_hardfork_config(MAINNET_CHAIN_ID);
+        let chain = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
         let world = ReplayHardforks::resolve(&chain, None);
 
         for timestamp in [0, MINI_REX_TIMESTAMP, REX4_TIMESTAMP, u64::MAX] {
@@ -165,7 +164,7 @@ mod tests {
         }
 
         for chain_id in [MAINNET_CHAIN_ID, TESTNET_CHAIN_ID, 0xdead_beef] {
-            let chain = get_hardfork_config(chain_id);
+            let chain = ChainConfig::from_chain_id(chain_id);
             let chain_params = params(&ReplayHardforks::resolve(&chain, None));
             for spec in MegaSpecId::ALL.iter().copied() {
                 let world = ReplayHardforks::resolve(&chain, Some(spec));
@@ -215,8 +214,11 @@ mod tests {
     /// checked on a config whose first fork activates later.
     #[test]
     fn test_without_override_a_block_before_any_fork_has_no_hardfork() {
-        let chain =
-            MegaHardforkConfig::new().with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+        let chain = ChainConfig {
+            hardforks: MegaHardforkConfig::new()
+                .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100)),
+            ..ChainConfig::from_chain_id(1)
+        };
         let world = ReplayHardforks::resolve(&chain, None);
 
         assert_eq!(world.hardfork(99), None);
@@ -228,7 +230,7 @@ mod tests {
     /// predeploys, block limits, EVM semantics — sees the same world.
     #[test]
     fn test_override_makes_the_schedule_follow_the_forced_spec() {
-        let chain = get_hardfork_config(MAINNET_CHAIN_ID);
+        let chain = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
         let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
 
         assert_eq!(spec_id_at(&world, MINI_REX_TIMESTAMP), MegaSpecId::REX5);
@@ -243,7 +245,7 @@ mod tests {
     #[test]
     fn test_override_keeps_the_chain_fork_params() {
         for chain_id in [MAINNET_CHAIN_ID, TESTNET_CHAIN_ID] {
-            let chain = get_hardfork_config(chain_id);
+            let chain = ChainConfig::from_chain_id(chain_id);
             let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
 
             assert_eq!(
@@ -263,7 +265,7 @@ mod tests {
     #[test]
     fn test_override_delegates_every_params_type() {
         // The unknown-chain fallback carries both registry parameter types.
-        let chain = get_hardfork_config(0xdead_beef);
+        let chain = ChainConfig::from_chain_id(0xdead_beef);
         let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX6));
 
         assert_eq!(world.sequencer_registry_rex6_config(), chain.sequencer_registry_rex6_config(),);
@@ -275,7 +277,7 @@ mod tests {
     /// recent block withholds contracts that did.
     #[test]
     fn test_override_switches_the_predeploy_set() {
-        let chain = get_hardfork_config(MAINNET_CHAIN_ID);
+        let chain = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
 
         let historical = ReplayHardforks::resolve(&chain, None);
         let upgraded = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
@@ -312,7 +314,7 @@ mod tests {
     /// the hardfork resolved out of the schedule.
     #[test]
     fn test_override_switches_block_level_limits() {
-        let chain = get_hardfork_config(MAINNET_CHAIN_ID);
+        let chain = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
         let gas_limit = 10_000_000_000;
 
         let historical = ReplayHardforks::resolve(&chain, None);
@@ -346,7 +348,7 @@ mod tests {
     /// the `EQUIVALENCE` limits, and not under whatever fork the chain had active at the block.
     #[test]
     fn test_forced_world_without_an_active_fork_gets_equivalence_limits() {
-        let chain = get_hardfork_config(MAINNET_CHAIN_ID);
+        let chain = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
         let gas_limit = 10_000_000_000;
         let forced = ReplayHardforks::resolve(&chain, Some(MegaSpecId::EQUIVALENCE));
 
@@ -375,8 +377,11 @@ mod tests {
     /// under, and the replay reports that rather than inventing a world.
     #[test]
     fn test_chain_world_without_an_active_fork_has_no_limits() {
-        let chain =
-            MegaHardforkConfig::new().with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+        let chain = ChainConfig {
+            hardforks: MegaHardforkConfig::new()
+                .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100)),
+            ..ChainConfig::from_chain_id(1)
+        };
         let world = ReplayHardforks::resolve(&chain, None);
 
         assert_eq!(
