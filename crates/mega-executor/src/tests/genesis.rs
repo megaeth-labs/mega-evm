@@ -138,13 +138,94 @@ fn fee_params(optimism: &Value, denominator: &str) -> BaseFeeParams {
 }
 
 #[test]
-fn test_genesis_defaults_to_op_canyon_fee_parameters() {
-    let chain = ChainConfig::from_genesis_json(fixture!("empty-schedule")).unwrap();
+fn test_genesis_uses_ethereum_fees_without_complete_optimism_params() {
+    for (name, json) in [
+        ("omitted", fixture!("empty-schedule").as_slice()),
+        ("empty", br#"{"config":{"chainId":1337,"optimism":{}}}"#),
+        ("only elasticity", br#"{"config":{"chainId":1337,"optimism":{"eip1559Elasticity":6}}}"#),
+        (
+            "only denominator",
+            br#"{"config":{"chainId":1337,"optimism":{"eip1559Denominator":50}}}"#,
+        ),
+    ] {
+        let chain = ChainConfig::from_genesis_json(json).unwrap();
 
-    assert_eq!(
-        chain.base_fee_params,
-        BaseFeeParamsKind::Constant(BaseFeeParams::optimism_canyon())
-    );
+        assert_eq!(
+            chain.base_fee_params,
+            BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
+            "{name}"
+        );
+    }
+}
+
+#[cfg(feature = "evm")]
+#[test]
+fn test_unknown_chains_use_ethereum_fees() {
+    let chain = ChainConfig::from_chain_id(1337);
+
+    assert_eq!(chain.base_fee_params, BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()));
+}
+
+#[test]
+fn test_explicit_ethereum_timestamps_do_not_activate_op_derived_forks() {
+    for json in [
+        br#"{"config":{"chainId":1,"shanghaiTime":0,"cancunTime":0,"pragueTime":0}}"#.as_slice(),
+        br#"{"config":{"chainId":1,"shanghaiTime":"0x0","cancunTime":[],"pragueTime":{}}}"#,
+    ] {
+        let chain = ChainConfig::from_genesis_json(json).unwrap();
+
+        for fork in [EthereumHardfork::Shanghai, EthereumHardfork::Cancun, EthereumHardfork::Prague]
+        {
+            assert_eq!(chain.ethereum_fork_activation(fork), ForkCondition::Never, "{fork}");
+        }
+    }
+}
+
+#[test]
+fn test_op_genesis_uses_eip155_for_spurious_dragon_and_zero_ttd_for_paris() {
+    use alloy_primitives::U256;
+
+    for (json, merge_block) in [
+        (
+            br#"{"config":{"chainId":1,"terminalTotalDifficulty":7,"eip155Block":0,"eip158Block":5,"daoForkBlock":9}}"#.as_slice(),
+            None,
+        ),
+        (
+            br#"{"config":{"chainId":1,"terminalTotalDifficulty":58750000000000000000000,"mergeNetsplitBlock":12,"eip155Block":0,"eip158Block":[],"daoForkBlock":{}}}"#,
+            Some(12),
+        ),
+    ] {
+        let chain = ChainConfig::from_genesis_json(json).unwrap();
+
+        assert_eq!(
+            chain.ethereum_fork_activation(EthereumHardfork::Paris),
+            ForkCondition::TTD {
+                activation_block_number: 0,
+                total_difficulty: U256::ZERO,
+                fork_block: merge_block,
+            }
+        );
+        assert_eq!(
+            chain.ethereum_fork_activation(EthereumHardfork::SpuriousDragon),
+            ForkCondition::Block(0)
+        );
+        assert_eq!(chain.ethereum_fork_activation(EthereumHardfork::Dao), ForkCondition::Never);
+    }
+}
+
+#[test]
+fn test_malformed_op_fork_settings_reject_the_genesis() {
+    for (name, json) in [
+        (
+            "bedrockBlock",
+            br#"{"config":{"chainId":1,"bedrockBlock":"0x0","canyonTime":0}}"#.as_slice(),
+        ),
+        ("regolithTime", br#"{"config":{"chainId":1,"regolithTime":"abc"}}"#),
+    ] {
+        let result = ChainConfig::from_genesis_json(json);
+
+        assert!(matches!(result, Err(GenesisError::Json(_))), "{name}: {result:?}");
+    }
 }
 
 #[test]

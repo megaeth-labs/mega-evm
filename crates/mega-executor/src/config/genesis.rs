@@ -97,9 +97,9 @@ struct GenesisConfig {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FeeParams {
-    eip1559_elasticity: u128,
-    eip1559_denominator: u128,
-    eip1559_denominator_canyon: Option<u128>,
+    eip1559_elasticity: Option<u64>,
+    eip1559_denominator: Option<u64>,
+    eip1559_denominator_canyon: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -128,12 +128,10 @@ const MEGA_FORK_KEYS: [(&str, MegaHardfork); 10] = [
     ("rex6Time", MegaHardfork::Rex6),
 ];
 
-const ETH_BLOCK_FORKS: [(&str, EthereumHardfork); 14] = [
+const ETH_BLOCK_FORKS: [(&str, EthereumHardfork); 12] = [
     ("homesteadBlock", EthereumHardfork::Homestead),
-    ("daoForkBlock", EthereumHardfork::Dao),
     ("eip150Block", EthereumHardfork::Tangerine),
     ("eip155Block", EthereumHardfork::SpuriousDragon),
-    ("eip158Block", EthereumHardfork::SpuriousDragon),
     ("byzantiumBlock", EthereumHardfork::Byzantium),
     ("constantinopleBlock", EthereumHardfork::Constantinople),
     ("petersburgBlock", EthereumHardfork::Petersburg),
@@ -166,16 +164,22 @@ pub(super) fn parse(json: &[u8]) -> Result<ChainConfig, GenesisError> {
     hardforks.validate_schedule()?;
     load_eth_and_op_schedule(&fields, &mut hardforks)?;
 
-    let base_fee_params =
-        optimism.map_or(BaseFeeParamsKind::Constant(BaseFeeParams::optimism_canyon()), |params| {
-            let before = BaseFeeParams::new(params.eip1559_denominator, params.eip1559_elasticity);
-            params.eip1559_denominator_canyon.map_or(BaseFeeParamsKind::Constant(before), |denom| {
+    let base_fee_params = match optimism {
+        Some(FeeParams {
+            eip1559_elasticity: Some(elasticity),
+            eip1559_denominator: Some(denominator),
+            eip1559_denominator_canyon,
+        }) => {
+            let before = BaseFeeParams::new(denominator.into(), elasticity.into());
+            eip1559_denominator_canyon.map_or(BaseFeeParamsKind::Constant(before), |denominator| {
                 BaseFeeParamsKind::Canyon {
                     before,
-                    after: BaseFeeParams::new(denom, params.eip1559_elasticity),
+                    after: BaseFeeParams::new(denominator.into(), elasticity.into()),
                 }
             })
-        });
+        }
+        _ => BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
+    };
 
     Ok(ChainConfig { chain_id, hardforks, base_fee_params, min_base_fee: MIN_BASE_FEE })
 }
@@ -283,20 +287,10 @@ fn load_eth_and_op_schedule(
         ForkCondition::TTD {
             activation_block_number: 0,
             fork_block: block_number(fields, "mergeNetsplitBlock")?,
-            total_difficulty: optional::<U256>(fields, "terminalTotalDifficulty")?
-                .unwrap_or_default(),
+            total_difficulty: U256::ZERO,
         },
     );
-    for (key, fork) in [
-        ("shanghaiTime", EthereumHardfork::Shanghai),
-        ("cancunTime", EthereumHardfork::Cancun),
-        ("pragueTime", EthereumHardfork::Prague),
-    ] {
-        if let Some(timestamp) = optional::<u64>(fields, key)? {
-            hardforks.insert(fork, ForkCondition::Timestamp(timestamp));
-        }
-    }
-    if let Some(block) = block_number(fields, "bedrockBlock")? {
+    if let Some(block) = optional::<u64>(fields, "bedrockBlock")? {
         hardforks.insert(OpHardfork::Bedrock, ForkCondition::Block(block));
     }
     for (key, fork) in OP_TIME_FORKS {

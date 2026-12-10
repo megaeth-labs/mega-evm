@@ -34,13 +34,26 @@ Rex5/Rex6-only decreases and bootstrap failures already fail in SV.
 The original mega-reth gap test skips only the two aliases and still passes under decision 11.7 B.
 The standalone `skipped-behavior-fork` and `alias-without-base` files isolate the stricter acceptance policy.
 
+The executor requires `config.chainId` and rejects skipped behavior-introducing rungs.
+It also rejects malformed values for recognized OP schedule and fee keys.
+In particular, `regolithTime: "abc"` and a nonnumeric `bedrockBlock` such as `"0x0"` return `Json`, whereas upstream drops the OP fork settings after a decode error.
+Malformed `optimism` fields also return `Json` here, while upstream falls back to Ethereum fee parameters when fee decoding fails.
+The upstream decoding paths are `rust/op-alloy/crates/rpc-types/src/genesis.rs:24–31,39–42,98–106`.
+
+Paris uses zero terminal total difficulty and retains any `mergeNetsplitBlock`.
+Only `eip155Block` schedules Spurious Dragon.
+Shanghai, Cancun, and Prague are derived from Canyon, Ecotone, and Isthmus.
+The parser ignores `terminalTotalDifficulty`, `eip158Block`, `daoForkBlock`, `shanghaiTime`, `cancunTime`, and `pragueTime` regardless of their types.
+The mapping follows pinned OP `rust/op-reth/crates/chainspec/src/lib.rs:346–414`.
+
 | Accepted fixture or output | Expected result and provenance |
 | --- | --- |
 | `empty-schedule`, `unrelated-config-key` | No MegaETH forks or bootstrap params, following `genesis.rs:252–258,397–398,559–562`. |
 | `complete-mega-schedule` | Every input activation and both sets of params. `genesis.rs:224–248,460–478,521–530,566–575`; composed through `spec.rs:214–220,268–274`. |
 | `mixed-op-and-mega-forks` | Cancun at 1, Granite at 2, Holocene and MiniRex at 3, and Isthmus and Prague at 6, following `spec.rs:451–472`. The constant fee params use denominator 50 and elasticity 6, from the explicit `optimism` fields and pinned OP `rust/op-reth/crates/chainspec/src/lib.rs:470–478`. |
 | `optimism-canyon-fee-params` | Elasticity 6, London denominator 50, Canyon denominator 250, with Canyon active from timestamp 10. Pinned OP `rust/op-reth/crates/chainspec/src/lib.rs:470–495`. |
-| `empty-schedule` fee defaults | MX8 §5.2 selects `BaseFeeParams::optimism_canyon()` (denominator 250, elasticity 6, Alloy EIPs 2.0.5 `src/eip1559/basefee.rs:51–57` and `constants.rs:50–55`). mega-reth falls back to Ethereum params (8, 2) through pinned OP `rust/op-reth/crates/chainspec/src/lib.rs:455–495` and reth v2.3.0 `crates/chainspec/src/spec.rs:377–380`. SV exposes neither fee params nor the fee floor (`chain_spec.rs:24–36,170–175)). |
+| Omitted or incomplete `optimism` fee config | Ethereum parameters (denominator 8 and elasticity 2), following pinned OP `rust/op-reth/crates/chainspec/src/lib.rs:455–496` and reth v2.3.0 `crates/chainspec/src/spec.rs:377–380`. |
+| Unknown-chain fee default | `ChainConfig::from_chain_id` uses Ethereum parameters, as the mega-reth dev chain does in `crates/megaeth/chainspec/src/lib.rs:44`. |
 | Minimum base fee | 1,000,000, from mega-reth `spec.rs:25,279–285`. |
 | `mainnet-schedule-before-rex6`, `testnet-v2-schedule-before-rex6` | Historical ladders asserted at `genesis.rs:416–446`. Synthetic nonzero Rex5 seeds make the older ladder-only inputs valid full genesis configs. |
 | `rex6-bootstrap-valid` | Rex5 addresses round-trip from `genesis.rs:460–478`; Rex6 delay 3,600 from `genesis.rs:566–575`. |

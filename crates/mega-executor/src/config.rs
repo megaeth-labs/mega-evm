@@ -75,7 +75,7 @@ impl ChainConfig {
             _ => Self::with_schedule(
                 chain_id,
                 crate::evm::hardfork_schedule(chain_id),
-                MAINNET_FEE_PARAMS,
+                BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
             ),
         }
     }
