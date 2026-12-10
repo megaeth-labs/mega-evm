@@ -995,6 +995,60 @@ mod tests {
         assert_eq!(seen, 2, "MiniRex1 and MiniRex2 are the alias forks under reconciliation");
     }
 
+    /// The block limits of every rung, against the spec constants: the per-transaction limits
+    /// follow the rung's behavior, `MiniRex` adds the block data and KV-update limits, `Rex` adds
+    /// the block state-growth limit, and the header's gas limit is the block gas limit. `None` is
+    /// a block with no active fork, the `EQUIVALENCE` rung.
+    #[test]
+    fn test_block_limits_of_every_rung() {
+        use mega_evm::{
+            constants::{mini_rex, rex},
+            MegaSpecId,
+        };
+        use MegaHardfork::*;
+
+        const MAX: u64 = u64::MAX;
+        const DATA: u64 = mini_rex::BLOCK_DATA_LIMIT;
+        const KV: u64 = mini_rex::BLOCK_KV_UPDATE_LIMIT;
+        const GROWTH: u64 = rex::BLOCK_STATE_GROWTH_LIMIT;
+        let rows = [
+            (None, MegaSpecId::EQUIVALENCE, MAX, MAX, MAX),
+            (Some(MiniRex), MegaSpecId::MINI_REX, DATA, KV, MAX),
+            (Some(MiniRex1), MegaSpecId::EQUIVALENCE, MAX, MAX, MAX),
+            (Some(MiniRex2), MegaSpecId::MINI_REX, DATA, KV, MAX),
+            (Some(Rex), MegaSpecId::REX, DATA, KV, GROWTH),
+            (Some(Rex1), MegaSpecId::REX1, DATA, KV, GROWTH),
+            (Some(Rex2), MegaSpecId::REX2, DATA, KV, GROWTH),
+            (Some(Rex3), MegaSpecId::REX3, DATA, KV, GROWTH),
+            (Some(Rex4), MegaSpecId::REX4, DATA, KV, GROWTH),
+            (Some(Rex5), MegaSpecId::REX5, DATA, KV, GROWTH),
+            (Some(Rex6), MegaSpecId::REX6, DATA, KV, GROWTH),
+        ];
+        assert_eq!(rows.len(), MegaHardfork::VARIANTS.len() + 1, "every rung has a row");
+
+        for gas in [30_000_000, 10_000_000_000] {
+            for (fork, behavior, data, kv, growth) in rows {
+                let expected = BlockLimits {
+                    block_gas_limit: gas,
+                    block_txs_data_limit: data,
+                    block_kv_update_limit: kv,
+                    block_state_growth_limit: growth,
+                    ..BlockLimits::no_limits()
+                        .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(behavior))
+                };
+                assert_eq!(limits_of_rung(fork, gas), expected, "{fork:?} at gas limit {gas}");
+            }
+        }
+    }
+
+    /// The block limits of the rung `fork` schedules (`None`: no fork active).
+    fn limits_of_rung(fork: Option<MegaHardfork>, block_gas_limit: u64) -> BlockLimits {
+        match fork {
+            Some(fork) => BlockLimits::from_hardfork_and_block_gas_limit(fork, block_gas_limit),
+            None => BlockLimits::no_limits().with_block_gas_limit(block_gas_limit),
+        }
+    }
+
     fn limits_with_block_gas(block_gas_limit: u64) -> BlockLimits {
         let mut limits = BlockLimits::no_limits();
         limits.block_gas_limit = block_gas_limit;

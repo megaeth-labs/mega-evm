@@ -446,3 +446,136 @@ fn test_genesis_rejects_zero_registry_bootstrap_values() {
         );
     }
 }
+
+/// The loader's accept set, per fixture: every file under `tests/fixtures/genesis` is listed with
+/// whether it loads, so a refactor of the loader cannot move a fixture across the line.
+#[test]
+fn test_genesis_fixture_accept_set_is_pinned() {
+    use std::{collections::BTreeSet, path::Path, string::ToString};
+
+    const ACCEPTED: &[&str] = &[
+        "alias-only-gap",
+        "complete-mega-schedule",
+        "empty-schedule",
+        "equal-timestamps",
+        "mainnet",
+        "mainnet-schedule-before-rex6",
+        "mixed-op-and-mega-forks",
+        "optimism-canyon-fee-params",
+        "rex5-rex6-equal-timestamps",
+        "rex5-time-null",
+        "rex6-bootstrap-valid",
+        "rex6-unscheduled-bootstrap-ignored",
+        "testnet",
+        "testnet-v2-schedule-before-rex6",
+        "unrelated-config-key",
+        "unscheduled-bootstrap-ignored",
+    ];
+    const REJECTED: &[&str] = &[
+        "alias-without-base",
+        "decreasing-across-gap",
+        "decreasing-adjacent",
+        "jovian-time",
+        "karst-time",
+        "lagoon-time",
+        "miscased-mini-rex-time",
+        "miscased-rex6-prefix",
+        "miscased-rex6-suffix",
+        "missing-chain-id",
+        "rex5-bootstrap-absent",
+        "rex5-bootstrap-admin-only",
+        "rex5-bootstrap-malformed-admin",
+        "rex5-bootstrap-malformed-sequencer",
+        "rex5-bootstrap-sequencer-only",
+        "rex5-bootstrap-zero-admin",
+        "rex5-bootstrap-zero-sequencer",
+        "rex5-time-malformed",
+        "rex6-before-rex5",
+        "rex6-bootstrap-absent",
+        "rex6-bootstrap-malformed",
+        "rex6-bootstrap-zero",
+        "rex6-time-malformed",
+        "rex6-without-rex5",
+        "skipped-behavior-fork",
+        "unknown-mini-rex-time",
+        "unknown-rex-time",
+    ];
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/genesis");
+    let on_disk: BTreeSet<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_string())
+        .collect();
+    let listed: BTreeSet<_> =
+        ACCEPTED.iter().chain(REJECTED).map(|name| name.to_string()).collect();
+    assert_eq!(on_disk, listed, "every fixture must be listed exactly once");
+
+    for (names, accepted) in [(ACCEPTED, true), (REJECTED, false)] {
+        for name in names {
+            let json = std::fs::read(dir.join(format!("{name}.json"))).unwrap();
+            let result = ChainConfig::from_genesis_json(&json);
+            assert_eq!(result.is_ok(), accepted, "{name}: {result:?}");
+        }
+    }
+}
+
+/// The loader accepts exactly the `MegaETH` schedules that climb the ladder: activation times never
+/// decrease in declaration order, and no behavior-introducing fork below the highest scheduled one
+/// is missing (the alias forks `MiniRex1`/`MiniRex2` may be). Every subset of the `MegaETH` forks
+/// is loaded with increasing times, with all times equal, and with each adjacent pair of scheduled
+/// forks swapped; the bootstrap fields are always present and valid.
+#[test]
+fn test_genesis_accepts_exactly_the_ladder_climbing_schedules() {
+    use std::vec::Vec;
+
+    const KEYS: [&str; 10] = [
+        "miniRexTime",
+        "miniRex1Time",
+        "miniRex2Time",
+        "rexTime",
+        "rex1Time",
+        "rex2Time",
+        "rex3Time",
+        "rex4Time",
+        "rex5Time",
+        "rex6Time",
+    ];
+    // `MiniRex1` and `MiniRex2` roll behavior back and forth; every other fork introduces it.
+    const ALIASES: [usize; 2] = [1, 2];
+
+    let check = |scheduled: &[usize], times: &[u64]| {
+        let mut config = serde_json::json!({
+            "chainId": 1,
+            "rex5InitialSequencer": "0x2222222222222222222222222222222222222222",
+            "rex5InitialAdmin": "0x3333333333333333333333333333333333333333",
+            "rex6MinRotationDelay": 3600,
+        });
+        for (fork, time) in scheduled.iter().zip(times) {
+            config[KEYS[*fork]] = (*time).into();
+        }
+        let ordered = times.windows(2).all(|pair| pair[0] <= pair[1]);
+        let top = scheduled.last().copied();
+        let climbs = (0..KEYS.len())
+            .filter(|fork| !ALIASES.contains(fork))
+            .all(|fork| top.is_none_or(|top| fork > top) || scheduled.contains(&fork));
+        let json = serde_json::json!({ "config": config }).to_string();
+
+        let result = ChainConfig::from_genesis_json(json.as_bytes());
+
+        assert_eq!(result.is_ok(), ordered && climbs, "{json}: {result:?}");
+    };
+
+    for mask in 0u32..1 << KEYS.len() {
+        let scheduled: Vec<usize> = (0..KEYS.len()).filter(|fork| mask & 1 << fork != 0).collect();
+        let increasing: Vec<u64> = (1..=scheduled.len() as u64).map(|i| 10 * i).collect();
+        check(&scheduled, &increasing);
+        check(&scheduled, &std::vec![0; scheduled.len()]);
+        for swap in 1..scheduled.len() {
+            let mut times = increasing.clone();
+            times.swap(swap - 1, swap);
+            check(&scheduled, &times);
+        }
+    }
+}

@@ -148,6 +148,79 @@ mod tests {
         );
     }
 
+    /// A forced world answers every query the block executor reads at a timestamp from the forced
+    /// spec alone, whatever the chain: each `MegaHardfork` is active from timestamp 0 exactly when
+    /// its spec is at or below the forced one, the timestamp-scheduled Ethereum forks (Shanghai
+    /// through Prague) and OP forks (Regolith through Isthmus) are active from timestamp 0, every
+    /// later upstream fork never activates, and the chain's per-fork parameters are kept.
+    #[test]
+    fn test_forced_world_answers_follow_the_forced_spec() {
+        use mega_executor::{hardfork_to_spec_id, spec_id_to_hardfork};
+
+        let params = |world: &ReplayHardforks<'_>| {
+            let rex5 = world
+                .fork_params::<SequencerRegistryConfig>()
+                .map(|params| (params.rex5_initial_sequencer, params.rex5_initial_admin));
+            let rex6 = world
+                .fork_params::<SequencerRegistryRex6Config>()
+                .map(|params| params.rex6_min_rotation_delay);
+            (rex5, rex6)
+        };
+        let mut stamps = vec![0, u64::MAX];
+        for fork in MegaHardfork::VARIANTS {
+            if let ForkCondition::Timestamp(t) =
+                get_hardfork_config(MAINNET_CHAIN_ID).mega_fork_activation(*fork)
+            {
+                stamps.extend([t.saturating_sub(1), t, t + 1]);
+            }
+        }
+
+        for chain_id in [MAINNET_CHAIN_ID, TESTNET_CHAIN_ID, 0xdead_beef] {
+            let chain = get_hardfork_config(chain_id);
+            let chain_params = params(&ReplayHardforks::resolve(&chain, None));
+            for spec in MegaSpecId::ALL.iter().copied() {
+                let world = ReplayHardforks::resolve(&chain, Some(spec));
+                let at = |active: bool| {
+                    if active {
+                        ForkCondition::Timestamp(0)
+                    } else {
+                        ForkCondition::Never
+                    }
+                };
+                let case = format!("chain {chain_id}, {spec}");
+
+                for fork in MegaHardfork::VARIANTS {
+                    assert_eq!(
+                        world.mega_fork_activation(*fork),
+                        at(hardfork_to_spec_id(*fork) <= spec),
+                        "{case}: {fork:?}"
+                    );
+                }
+                for fork in
+                    EthereumHardfork::VARIANTS.iter().filter(|f| **f >= EthereumHardfork::Shanghai)
+                {
+                    assert_eq!(
+                        world.ethereum_fork_activation(*fork),
+                        at(*fork <= EthereumHardfork::Prague),
+                        "{case}: {fork:?}"
+                    );
+                }
+                for fork in OpHardfork::VARIANTS.iter().filter(|f| **f >= OpHardfork::Regolith) {
+                    assert_eq!(
+                        world.op_fork_activation(*fork),
+                        at(*fork <= OpHardfork::Isthmus),
+                        "{case}: {fork:?}"
+                    );
+                }
+                for timestamp in &stamps {
+                    assert_eq!(world.hardfork(*timestamp), spec_id_to_hardfork(spec), "{case}");
+                    assert_eq!(spec_id_at(&world, *timestamp), spec, "{case}");
+                }
+                assert_eq!(params(&world), chain_params, "{case}");
+            }
+        }
+    }
+
     /// A block before the first `MegaHardfork` has no active fork, and the replay must report that
     /// rather than silently pick one. Testnet's `MiniRex` activates at timestamp 0, so this is
     /// checked on a config whose first fork activates later.

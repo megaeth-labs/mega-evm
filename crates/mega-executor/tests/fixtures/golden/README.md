@@ -4,6 +4,7 @@
 `receipt-root.json` holds a mixed deposit and EIP-1559 receipt set evaluated across the Regolith and Canyon boundaries.
 `header-assembly.json` holds synthetic empty blocks covering withdrawals, requests, blob fields, and complete header RLP.
 `fork-boundaries.json` covers above-floor fee transitions, pre-Holocene attributes, and a versioned Regolith deposit with logs.
+`schedule-answers.txt` records every fork query, the resolved fork at each activation boundary, the bootstrap parameters and the schedule verdict of each hardfork configuration the workspace builds, including every genesis fixture; `MEGA_EXECUTOR_BLESS=1` rewrites it.
 `mainnet.json` includes 6 of the 63 blocks in the mega-evme corpus, covering blocks 853802, 1708174, 2052680, 2053779, 6780842, and 29604510.
 
 Genesis objects use Geth field names.

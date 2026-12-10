@@ -2,6 +2,8 @@
 mod genesis;
 mod golden;
 mod mainnet;
+#[cfg(all(feature = "genesis", feature = "evm"))]
+mod schedule;
 
 #[cfg(feature = "evm")]
 #[test]
