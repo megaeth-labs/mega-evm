@@ -38,7 +38,7 @@ use mega_evm::{
     MegaSpecId, MegaTransaction, MegaTransactionOutcome, SequencerRegistryError,
     SequencerRegistrySeed,
 };
-use mega_hardforks::{MegaHardforks, SequencerRegistryConfig, SequencerRegistryRex6Config};
+use mega_hardforks::MegaHardforks;
 
 /// Block executor for the `MegaETH` chain.
 ///
@@ -330,19 +330,18 @@ where
         if is_rex_5 {
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
-            let params =
-                self.hardforks.fork_params::<SequencerRegistryConfig>().ok_or_else(|| {
-                    BlockValidationError::BlockHashContractCall {
-                        message: "Rex5 active but SequencerRegistryConfig not configured".into(),
-                    }
-                })?;
+            let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
+                BlockValidationError::BlockHashContractCall {
+                    message: "Rex5 active but SequencerRegistryConfig not configured".into(),
+                }
+            })?;
             let seed = SequencerRegistrySeed {
-                initial_sequencer: params.rex5_initial_sequencer,
-                initial_admin: params.rex5_initial_admin,
+                initial_sequencer: params.initial_sequencer(),
+                initial_admin: params.initial_admin(),
                 min_rotation_delay: self
                     .hardforks
-                    .fork_params::<SequencerRegistryRex6Config>()
-                    .map(|p| p.rex6_min_rotation_delay),
+                    .sequencer_registry_rex6_config()
+                    .map(|p| p.min_rotation_delay().get()),
             };
 
             // The deploy and apply-pending-changes outcomes commit in push order, while the

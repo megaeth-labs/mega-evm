@@ -59,24 +59,20 @@ const BOOTSTRAP_ADMIN: Address = address!("0x50000000000000000000000000000000000
 const ALWAYS_REVERT_CODE: Bytes = bytes!("0x5f5ffd");
 
 fn sequencer_registry_config() -> SequencerRegistryConfig {
-    SequencerRegistryConfig {
-        rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-        rex5_initial_admin: BOOTSTRAP_ADMIN,
-    }
+    SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap()
 }
 
-/// A partial ladder: Rex6 activates while Rex5 is registered but never activates, and no earlier
-/// fork is registered at all. `Rex5` must be present as an entry to carry
-/// [`SequencerRegistryConfig`] — parameter lookup is activation-independent, but `with_params`
-/// requires the entry to exist.
+/// A partial ladder: Rex6 activates while Rex5 never does, and no earlier fork is registered at
+/// all. The Rex5 [`SequencerRegistryConfig`] is still configured: parameter lookup is
+/// activation-independent.
 fn rex6_only_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Never)
-        .with_params(sequencer_registry_config())
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-        .with_params(SequencerRegistryRex6Config {
-            rex6_min_rotation_delay: MIN_ROTATION_DELAY_BLOCKS,
-        })
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Never)
+        .with_sequencer_registry(sequencer_registry_config())
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+            std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
+        ))
 }
 
 fn create_evm_env(spec: MegaSpecId, timestamp: u64) -> EvmEnv<MegaSpecId> {
@@ -256,10 +252,10 @@ fn test_partial_ladder_enforces_pre_block_fail_closed() {
 #[test]
 fn test_rex6_without_any_rex5_entry_fails_closed() {
     let chain_spec = MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-        .with_params(SequencerRegistryRex6Config {
-            rex6_min_rotation_delay: MIN_ROTATION_DELAY_BLOCKS,
-        });
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+            std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
+        ));
 
     let mut db = MemoryDatabase::default();
     install_eip_contracts(&mut db);
@@ -300,7 +296,7 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
                     hardfork_to_spec_id(*fork) as u8 <= hardfork_to_spec_id(top) as u8
             })
             .fold(MegaHardforkConfig::default(), |config, fork| {
-                config.with(fork, ForkCondition::Timestamp(0))
+                config.with_mega(fork, ForkCondition::Timestamp(0))
             })
     };
     let run_pre_block = |chain_spec: MegaHardforkConfig, spec: MegaSpecId| {
@@ -340,7 +336,7 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
 
     // Rex6 scheduled with the Rex5 params attached but without `SequencerRegistryRex6Config`.
     let rex6_without_params =
-        ladder_through(MegaHardfork::Rex6).with_params(sequencer_registry_config());
+        ladder_through(MegaHardfork::Rex6).with_sequencer_registry(sequencer_registry_config());
     assert_eq!(
         rex6_without_params.validate_schedule(),
         Err(ScheduleError::MissingParams {

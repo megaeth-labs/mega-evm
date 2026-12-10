@@ -84,7 +84,7 @@ fn test_try_new_rejects_an_inactive_op_fork() {
     ];
 
     for (fork, expected) in cases {
-        let hardforks = schedule().with(fork, ForkCondition::Never);
+        let hardforks = schedule().with_op(fork, ForkCondition::Never);
         assert_eq!(try_new(&hardforks, MegaSpecId::REX5, limits()), Some(expected), "{fork:?}");
     }
 }

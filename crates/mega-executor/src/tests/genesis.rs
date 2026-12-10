@@ -1,3 +1,4 @@
+use core::num::NonZeroU64;
 use std::format;
 
 use alloy_eips::eip1559::BaseFeeParams;
@@ -9,7 +10,7 @@ use mega_hardforks::{
 use serde_json::Value;
 
 use mega_hardforks::{
-    MegaHardfork, MegaHardforks, ScheduleError, SequencerRegistryConfig,
+    MegaHardfork, MegaHardforks, ParamsError, ScheduleError, SequencerRegistryConfig,
     SequencerRegistryRex6Config,
 };
 
@@ -55,15 +56,20 @@ fn assert_mega_config(chain: &ChainConfig, expected: &Value, case: &str) {
         assert_eq!(chain.mega_fork_activation(fork), activation, "{case}/{key}");
     }
 
-    let rex5 = expected["rex5Time"].as_u64().map(|_| SequencerRegistryConfig {
-        rex5_initial_sequencer: parse_address(&expected["rex5InitialSequencer"]),
-        rex5_initial_admin: parse_address(&expected["rex5InitialAdmin"]),
+    let rex5 = expected["rex5Time"].as_u64().map(|_| {
+        SequencerRegistryConfig::new(
+            parse_address(&expected["rex5InitialSequencer"]),
+            parse_address(&expected["rex5InitialAdmin"]),
+        )
+        .unwrap()
     });
-    let rex6 = expected["rex6Time"].as_u64().map(|_| SequencerRegistryRex6Config {
-        rex6_min_rotation_delay: expected["rex6MinRotationDelay"].as_u64().unwrap(),
+    let rex6 = expected["rex6Time"].as_u64().map(|_| {
+        SequencerRegistryRex6Config::new(
+            NonZeroU64::new(expected["rex6MinRotationDelay"].as_u64().unwrap()).unwrap(),
+        )
     });
-    assert_eq!(chain.fork_params::<SequencerRegistryConfig>(), rex5.as_ref(), "{case}");
-    assert_eq!(chain.fork_params::<SequencerRegistryRex6Config>(), rex6.as_ref(), "{case}");
+    assert_eq!(chain.sequencer_registry_config(), rex5.as_ref(), "{case}");
+    assert_eq!(chain.sequencer_registry_rex6_config(), rex6.as_ref(), "{case}");
 }
 
 fn parse_address(value: &Value) -> Address {
@@ -329,28 +335,55 @@ fn test_genesis_rejects_decreasing_forks_even_across_gaps() {
 
         let result = ChainConfig::from_genesis_json(json);
 
-        let Err(GenesisError::DecreasingForks { earlier, earlier_time, later, later_time }) =
-            result
+        let Err(GenesisError::Schedule(ScheduleError::UnorderedForks {
+            earlier,
+            earlier_timestamp,
+            later,
+            later_timestamp,
+        })) = result
         else {
             panic!("{first_key}/{second_key}: {result:?}");
         };
-        assert_eq!((earlier, Some(earlier_time)), (first, expected["config"][first_key].as_u64()));
-        assert_eq!((later, Some(later_time)), (second, expected["config"][second_key].as_u64()));
+        assert_eq!(
+            (earlier, Some(earlier_timestamp)),
+            (first, expected["config"][first_key].as_u64())
+        );
+        assert_eq!(
+            (later, Some(later_timestamp)),
+            (second, expected["config"][second_key].as_u64())
+        );
     }
 }
 
 #[test]
 fn test_genesis_requires_the_rex5_registry_for_rex6() {
-    let json = fixture!("rex6-without-rex5");
-    let expected: Value = serde_json::from_slice(json).unwrap();
-
-    let result = ChainConfig::from_genesis_json(json);
+    let result = ChainConfig::from_genesis_json(fixture!("rex6-without-rex5"));
 
     assert!(
         matches!(
             result,
-            Err(GenesisError::Rex6WithoutRex5 { rex6_time }) if Some(rex6_time) == expected["config"]["rex6Time"].as_u64()
+            Err(GenesisError::Schedule(ScheduleError::SkippedRung {
+                missing: MegaHardfork::Rex5,
+                scheduled: MegaHardfork::Rex6,
+            }))
         ),
+        "{result:?}"
+    );
+}
+
+/// The schedule is validated after the bootstrap fields are decoded, so a genesis that is out of
+/// order and also lacks a scheduled fork's bootstrap reports the bootstrap error.
+#[test]
+fn test_genesis_reports_a_missing_bootstrap_before_a_schedule_error() {
+    let json = serde_json::json!({
+        "config": { "chainId": 1, "miniRexTime": 10, "rexTime": 5, "rex5Time": 20 }
+    })
+    .to_string();
+
+    let result = ChainConfig::from_genesis_json(json.as_bytes());
+
+    assert!(
+        matches!(result, Err(GenesisError::MissingBootstrap { fork: MegaHardfork::Rex5, .. })),
         "{result:?}"
     );
 }
@@ -426,23 +459,193 @@ fn test_genesis_rejects_missing_or_malformed_registry_bootstrap_fields() {
 
 #[test]
 fn test_genesis_rejects_zero_registry_bootstrap_values() {
-    for (json, fork, field) in [
+    for (json, fork, error) in [
         (
             fixture!("rex5-bootstrap-zero-sequencer").as_slice(),
             MegaHardfork::Rex5,
-            "initial_sequencer",
+            ParamsError::ZeroInitialSequencer,
         ),
-        (fixture!("rex5-bootstrap-zero-admin"), MegaHardfork::Rex5, "initial_admin"),
-        (fixture!("rex6-bootstrap-zero"), MegaHardfork::Rex6, "min_rotation_delay"),
+        (fixture!("rex5-bootstrap-zero-admin"), MegaHardfork::Rex5, ParamsError::ZeroInitialAdmin),
+        (fixture!("rex6-bootstrap-zero"), MegaHardfork::Rex6, ParamsError::ZeroMinRotationDelay),
     ] {
         let result = ChainConfig::from_genesis_json(json);
 
         assert!(
             matches!(
-                result, Err(GenesisError::InvalidParams { fork: actual, ref source })
-                    if actual == fork && source.message.contains(field)
+                result, Err(GenesisError::InvalidParams { fork: actual, source })
+                    if actual == fork && source == error
             ),
-            "{field}: {result:?}"
+            "{error:?}: {result:?}"
         );
+    }
+}
+
+/// The loader's accept set, per fixture: every file under `tests/fixtures/genesis` is listed with
+/// whether it loads, so a refactor of the loader cannot move a fixture across the line.
+#[test]
+fn test_genesis_fixture_accept_set_is_pinned() {
+    use std::{collections::BTreeSet, path::Path, string::ToString};
+
+    const ACCEPTED: &[&str] = &[
+        "alias-only-gap",
+        "complete-mega-schedule",
+        "empty-schedule",
+        "equal-timestamps",
+        "mainnet",
+        "mainnet-schedule-before-rex6",
+        "mixed-op-and-mega-forks",
+        "optimism-canyon-fee-params",
+        "rex5-rex6-equal-timestamps",
+        "rex5-time-null",
+        "rex6-bootstrap-valid",
+        "rex6-unscheduled-bootstrap-ignored",
+        "testnet",
+        "testnet-v2-schedule-before-rex6",
+        "unrelated-config-key",
+        "unscheduled-bootstrap-ignored",
+    ];
+    const REJECTED: &[&str] = &[
+        "alias-without-base",
+        "decreasing-across-gap",
+        "decreasing-adjacent",
+        "jovian-time",
+        "karst-time",
+        "lagoon-time",
+        "miscased-mini-rex-time",
+        "miscased-rex6-prefix",
+        "miscased-rex6-suffix",
+        "missing-chain-id",
+        "rex5-bootstrap-absent",
+        "rex5-bootstrap-admin-only",
+        "rex5-bootstrap-malformed-admin",
+        "rex5-bootstrap-malformed-sequencer",
+        "rex5-bootstrap-sequencer-only",
+        "rex5-bootstrap-zero-admin",
+        "rex5-bootstrap-zero-sequencer",
+        "rex5-time-malformed",
+        "rex6-before-rex5",
+        "rex6-bootstrap-absent",
+        "rex6-bootstrap-malformed",
+        "rex6-bootstrap-zero",
+        "rex6-time-malformed",
+        "rex6-without-rex5",
+        "skipped-behavior-fork",
+        "unknown-mini-rex-time",
+        "unknown-rex-time",
+    ];
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/genesis");
+    let on_disk: BTreeSet<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_string())
+        .collect();
+    let listed: BTreeSet<_> =
+        ACCEPTED.iter().chain(REJECTED).map(|name| name.to_string()).collect();
+    assert_eq!(on_disk, listed, "every fixture must be listed exactly once");
+
+    for (names, accepted) in [(ACCEPTED, true), (REJECTED, false)] {
+        for name in names {
+            let json = std::fs::read(dir.join(format!("{name}.json"))).unwrap();
+            let result = ChainConfig::from_genesis_json(&json);
+            assert_eq!(result.is_ok(), accepted, "{name}: {result:?}");
+        }
+    }
+}
+
+/// The loader accepts exactly the `MegaETH` schedules that climb the ladder: activation times never
+/// decrease in declaration order, and no behavior-introducing fork below the highest scheduled one
+/// is missing (the alias forks `MiniRex1`/`MiniRex2` may be). Every subset of the `MegaETH` forks
+/// is loaded with increasing times, with all times equal, and with each adjacent pair of scheduled
+/// forks swapped; the bootstrap fields are always present and valid.
+#[test]
+fn test_genesis_accepts_exactly_the_ladder_climbing_schedules() {
+    use std::vec::Vec;
+
+    const KEYS: [&str; 10] = [
+        "miniRexTime",
+        "miniRex1Time",
+        "miniRex2Time",
+        "rexTime",
+        "rex1Time",
+        "rex2Time",
+        "rex3Time",
+        "rex4Time",
+        "rex5Time",
+        "rex6Time",
+    ];
+    // `MiniRex1` and `MiniRex2` roll behavior back and forth; every other fork introduces it.
+    const ALIASES: [usize; 2] = [1, 2];
+
+    let check = |scheduled: &[usize], times: &[u64]| {
+        let mut config = serde_json::json!({
+            "chainId": 1,
+            "rex5InitialSequencer": "0x2222222222222222222222222222222222222222",
+            "rex5InitialAdmin": "0x3333333333333333333333333333333333333333",
+            "rex6MinRotationDelay": 3600,
+        });
+        for (fork, time) in scheduled.iter().zip(times) {
+            config[KEYS[*fork]] = (*time).into();
+        }
+        let ordered = times.windows(2).all(|pair| pair[0] <= pair[1]);
+        let top = scheduled.last().copied();
+        let climbs = (0..KEYS.len())
+            .filter(|fork| !ALIASES.contains(fork))
+            .all(|fork| top.is_none_or(|top| fork > top) || scheduled.contains(&fork));
+        let json = serde_json::json!({ "config": config }).to_string();
+
+        let result = ChainConfig::from_genesis_json(json.as_bytes());
+
+        assert_eq!(result.is_ok(), ordered && climbs, "{json}: {result:?}");
+    };
+
+    for mask in 0u32..1 << KEYS.len() {
+        let scheduled: Vec<usize> = (0..KEYS.len()).filter(|fork| mask & 1 << fork != 0).collect();
+        let increasing: Vec<u64> = (1..=scheduled.len() as u64).map(|i| 10 * i).collect();
+        check(&scheduled, &increasing);
+        check(&scheduled, &std::vec![0; scheduled.len()]);
+        for swap in 1..scheduled.len() {
+            let mut times = increasing.clone();
+            times.swap(swap - 1, swap);
+            check(&scheduled, &times);
+        }
+    }
+}
+
+/// The canonical mainnet and testnet configurations equal the ones loaded from their genesis
+/// fixtures in everything but the pre-merge Ethereum forks. Those are block-numbered, every
+/// `MegaETH` block is post-merge, and the block executor reads none of them but the ones both
+/// sides activate at block 0: the genesis files follow the node's chainspec (no DAO fork, the
+/// difficulty-bomb delays at block 0, a merge netsplit block) while the canonical schedules start
+/// from [`MegaHardforkConfig::new`](mega_hardforks::MegaHardforkConfig::new).
+#[test]
+fn test_canonical_chains_equal_their_genesis_except_pre_merge_forks() {
+    use EthereumHardfork::{ArrowGlacier, Dao, GrayGlacier, MuirGlacier, Paris};
+
+    for (canonical, json) in [
+        (ChainConfig::mainnet(), fixture!("mainnet").as_slice()),
+        (ChainConfig::testnet(), fixture!("testnet")),
+    ] {
+        let mut loaded = ChainConfig::from_genesis_json(json).unwrap();
+        let ttd = |fork_block| ForkCondition::TTD {
+            activation_block_number: 0,
+            fork_block,
+            total_difficulty: alloy_primitives::U256::ZERO,
+        };
+        assert_eq!(loaded.hardforks.ethereum_fork_activation(Dao), ForkCondition::Never);
+        assert_eq!(loaded.hardforks.ethereum_fork_activation(Paris), ttd(Some(0)));
+        for fork in [MuirGlacier, ArrowGlacier, GrayGlacier] {
+            assert_eq!(loaded.hardforks.ethereum_fork_activation(fork), ForkCondition::Block(0));
+        }
+
+        loaded.hardforks = loaded
+            .hardforks
+            .with_ethereum(Dao, ForkCondition::Block(0))
+            .with_ethereum(Paris, ttd(None))
+            .with_ethereum(MuirGlacier, ForkCondition::Never)
+            .with_ethereum(ArrowGlacier, ForkCondition::Never)
+            .with_ethereum(GrayGlacier, ForkCondition::Never);
+        assert_eq!(loaded, canonical, "chain {}", canonical.chain_id);
     }
 }

@@ -1,6 +1,7 @@
 //! Genesis configuration decoding and validation.
 
 use alloc::{collections::BTreeMap, string::String};
+use core::num::NonZeroU64;
 
 use alloy_eips::eip1559::BaseFeeParams;
 use alloy_primitives::{Address, U256};
@@ -13,8 +14,8 @@ use serde_json::Value;
 
 use super::{BaseFeeParamsKind, ChainConfig, MIN_BASE_FEE};
 use mega_hardforks::{
-    HardforkParams, HardforkParamsError, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    ScheduleError, SequencerRegistryConfig, SequencerRegistryRex6Config,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks, ParamsError, ScheduleError,
+    SequencerRegistryConfig, SequencerRegistryRex6Config,
 };
 
 /// A genesis configuration could not be loaded.
@@ -38,24 +39,6 @@ pub enum GenesisError {
         /// The scheduled fork.
         fork: &'static str,
     },
-    /// A later fork precedes an earlier fork.
-    #[error("decreasing MegaETH hardfork timestamps: {later:?} ({later_time}) < {earlier:?} ({earlier_time})")]
-    DecreasingForks {
-        /// The earlier fork in ladder order.
-        earlier: MegaHardfork,
-        /// Activation time of the earlier fork.
-        earlier_time: u64,
-        /// The later fork in ladder order.
-        later: MegaHardfork,
-        /// Activation time of the later fork.
-        later_time: u64,
-    },
-    /// Rex6 depends on Rex5's bootstrap.
-    #[error("Rex6 scheduled ({rex6_time}) without Rex5")]
-    Rex6WithoutRex5 {
-        /// The scheduled Rex6 activation time.
-        rex6_time: u64,
-    },
     /// Bootstrap fields are missing or malformed.
     #[error("missing or malformed bootstrap config for {fork:?}: {message}")]
     MissingBootstrap {
@@ -71,9 +54,11 @@ pub enum GenesisError {
         fork: MegaHardfork,
         /// The violated invariant.
         #[source]
-        source: HardforkParamsError,
+        source: ParamsError,
     },
-    /// The schedule violates the `MegaETH` fork ladder.
+    /// The schedule violates the `MegaETH` fork ladder: activation times decrease, a
+    /// behavior-introducing fork below a scheduled one is missing, or a scheduled fork lacks its
+    /// parameters.
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
 }
@@ -115,19 +100,6 @@ struct Rex6Params {
     rex6_min_rotation_delay: u64,
 }
 
-const MEGA_FORK_KEYS: [(&str, MegaHardfork); 10] = [
-    ("miniRexTime", MegaHardfork::MiniRex),
-    ("miniRex1Time", MegaHardfork::MiniRex1),
-    ("miniRex2Time", MegaHardfork::MiniRex2),
-    ("rexTime", MegaHardfork::Rex),
-    ("rex1Time", MegaHardfork::Rex1),
-    ("rex2Time", MegaHardfork::Rex2),
-    ("rex3Time", MegaHardfork::Rex3),
-    ("rex4Time", MegaHardfork::Rex4),
-    ("rex5Time", MegaHardfork::Rex5),
-    ("rex6Time", MegaHardfork::Rex6),
-];
-
 const ETH_BLOCK_FORKS: [(&str, EthereumHardfork); 12] = [
     ("homesteadBlock", EthereumHardfork::Homestead),
     ("eip150Block", EthereumHardfork::Tangerine),
@@ -157,12 +129,10 @@ pub(super) fn parse(json: &[u8]) -> Result<ChainConfig, GenesisError> {
     let GenesisDocument { config: GenesisConfig { chain_id, optimism, fields } } =
         serde_json::from_slice(json)?;
     let chain_id = chain_id.ok_or(GenesisError::MissingChainId)?;
-    let mut hardforks =
-        MegaHardforkConfig::from(core::iter::empty::<(MegaHardfork, ForkCondition)>());
-    load_mega_schedule(&fields, &mut hardforks)?;
-    hardforks = load_bootstrap(&fields, hardforks)?;
+    let hardforks = load_mega_schedule(&fields, MegaHardforkConfig::empty())?;
+    let hardforks = load_bootstrap(&fields, hardforks)?;
     hardforks.validate_schedule()?;
-    load_eth_and_op_schedule(&fields, &mut hardforks)?;
+    let hardforks = load_eth_and_op_schedule(&fields, hardforks)?;
 
     let base_fee_params = match optimism {
         Some(FeeParams {
@@ -186,41 +156,27 @@ pub(super) fn parse(json: &[u8]) -> Result<ChainConfig, GenesisError> {
 
 fn load_mega_schedule(
     fields: &BTreeMap<String, Value>,
-    hardforks: &mut MegaHardforkConfig,
-) -> Result<(), GenesisError> {
-    let mut timestamps = [None; MEGA_FORK_KEYS.len()];
-    for ((key, _), timestamp) in MEGA_FORK_KEYS.into_iter().zip(&mut timestamps) {
-        *timestamp = optional::<u64>(fields, key)?;
+    mut hardforks: MegaHardforkConfig,
+) -> Result<MegaHardforkConfig, GenesisError> {
+    let mut timestamps = [None; MegaHardfork::VARIANTS.len()];
+    for (fork, timestamp) in MegaHardfork::VARIANTS.iter().zip(&mut timestamps) {
+        *timestamp = optional::<u64>(fields, fork.genesis_key())?;
     }
 
     for key in fields.keys() {
-        if looks_like_mega_fork_time(key) && !MEGA_FORK_KEYS.iter().any(|(known, _)| key == known) {
+        if looks_like_mega_fork_time(key) &&
+            !MegaHardfork::VARIANTS.iter().any(|fork| key == fork.genesis_key())
+        {
             return Err(GenesisError::UnknownMegaHardfork { key: key.clone() });
         }
     }
 
-    let mut previous = None;
-    for ((_, fork), timestamp) in MEGA_FORK_KEYS.into_iter().zip(timestamps) {
-        let Some(time) = timestamp else { continue };
-        if let Some((earlier, earlier_time)) = previous.filter(|&(_, last)| time < last) {
-            return Err(GenesisError::DecreasingForks {
-                earlier,
-                earlier_time,
-                later: fork,
-                later_time: time,
-            });
+    for (fork, timestamp) in MegaHardfork::VARIANTS.iter().zip(timestamps) {
+        if let Some(time) = timestamp {
+            hardforks = hardforks.with_mega(*fork, ForkCondition::Timestamp(time));
         }
-        hardforks.insert(fork, ForkCondition::Timestamp(time));
-        previous = Some((fork, time));
     }
-
-    if let (ForkCondition::Timestamp(rex6_time), ForkCondition::Never) = (
-        hardforks.mega_fork_activation(MegaHardfork::Rex6),
-        hardforks.mega_fork_activation(MegaHardfork::Rex5),
-    ) {
-        return Err(GenesisError::Rex6WithoutRex5 { rex6_time });
-    }
-    Ok(())
+    Ok(hardforks)
 }
 
 fn looks_like_mega_fork_time(key: &str) -> bool {
@@ -238,15 +194,19 @@ fn load_bootstrap(
     if hardforks.mega_fork_activation(MegaHardfork::Rex5) != ForkCondition::Never {
         let Rex5Params { rex5_initial_sequencer, rex5_initial_admin } =
             deserialize_bootstrap(fields, MegaHardfork::Rex5)?;
-        hardforks = add_params(
-            hardforks,
-            SequencerRegistryConfig { rex5_initial_sequencer, rex5_initial_admin },
-        )?;
+        let params = SequencerRegistryConfig::new(rex5_initial_sequencer, rex5_initial_admin)
+            .map_err(|source| GenesisError::InvalidParams { fork: MegaHardfork::Rex5, source })?;
+        hardforks = hardforks.with_sequencer_registry(params);
     }
     if hardforks.mega_fork_activation(MegaHardfork::Rex6) != ForkCondition::Never {
         let Rex6Params { rex6_min_rotation_delay } =
             deserialize_bootstrap(fields, MegaHardfork::Rex6)?;
-        hardforks = add_params(hardforks, SequencerRegistryRex6Config { rex6_min_rotation_delay })?;
+        let delay =
+            NonZeroU64::new(rex6_min_rotation_delay).ok_or(GenesisError::InvalidParams {
+                fork: MegaHardfork::Rex6,
+                source: ParamsError::ZeroMinRotationDelay,
+            })?;
+        hardforks = hardforks.with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(delay));
     }
     Ok(hardforks)
 }
@@ -264,25 +224,17 @@ fn deserialize_bootstrap<'a, T: Deserialize<'a>>(
     })
 }
 
-fn add_params<P: HardforkParams>(
-    hardforks: MegaHardforkConfig,
-    params: P,
-) -> Result<MegaHardforkConfig, GenesisError> {
-    params.validate().map_err(|source| GenesisError::InvalidParams { fork: P::FORK, source })?;
-    Ok(hardforks.with_params(params))
-}
-
 fn load_eth_and_op_schedule(
     fields: &BTreeMap<String, Value>,
-    hardforks: &mut MegaHardforkConfig,
-) -> Result<(), GenesisError> {
-    hardforks.insert(EthereumHardfork::Frontier, ForkCondition::Block(0));
+    mut hardforks: MegaHardforkConfig,
+) -> Result<MegaHardforkConfig, GenesisError> {
+    hardforks = hardforks.with_ethereum(EthereumHardfork::Frontier, ForkCondition::Block(0));
     for (key, fork) in ETH_BLOCK_FORKS {
         if let Some(block) = block_number(fields, key)? {
-            hardforks.insert(fork, ForkCondition::Block(block));
+            hardforks = hardforks.with_ethereum(fork, ForkCondition::Block(block));
         }
     }
-    hardforks.insert(
+    hardforks = hardforks.with_ethereum(
         EthereumHardfork::Paris,
         ForkCondition::TTD {
             activation_block_number: 0,
@@ -291,13 +243,13 @@ fn load_eth_and_op_schedule(
         },
     );
     if let Some(block) = optional::<u64>(fields, "bedrockBlock")? {
-        hardforks.insert(OpHardfork::Bedrock, ForkCondition::Block(block));
+        hardforks = hardforks.with_op(OpHardfork::Bedrock, ForkCondition::Block(block));
     }
     for (key, fork) in OP_TIME_FORKS {
         if let Some(timestamp) = optional::<u64>(fields, key)? {
-            hardforks.insert(fork, ForkCondition::Timestamp(timestamp));
+            hardforks = hardforks.with_op(fork, ForkCondition::Timestamp(timestamp));
             if let Some(eth_fork) = fork.activates_l1_fork() {
-                hardforks.insert(eth_fork, ForkCondition::Timestamp(timestamp));
+                hardforks = hardforks.with_ethereum(eth_fork, ForkCondition::Timestamp(timestamp));
             }
         }
     }
@@ -307,7 +259,7 @@ fn load_eth_and_op_schedule(
             return Err(GenesisError::UnsupportedOpHardfork { fork });
         }
     }
-    Ok(())
+    Ok(hardforks)
 }
 
 fn optional<'a, T: Deserialize<'a>>(

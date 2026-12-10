@@ -23,11 +23,11 @@ use mega_evm::{
 };
 use mega_executor::{
     assemble_header, build_block, build_block_on_state, build_evm_env,
-    derive_block_env_from_header, execute_single_tx, replay_block, replay_block_on_state, roots,
-    BlockCommitments, BlockLimits, BuildBlockError, BuildOptions, ChainConfig, CommitmentEngine,
-    CommitmentOutput, DerivedBlockEnv, ExecutorConfigError, HeaderAssemblyError,
-    MegaBlockExecutionCtx, MegaBlockExecutorFactory, ReplayBlockError, ReplayOptions,
-    SingleTxError,
+    derive_block_env_from_header, execute_single_tx, hardfork_to_spec_id, replay_block,
+    replay_block_on_state, roots, BlockCommitments, BlockLimits, BuildBlockError, BuildOptions,
+    ChainConfig, CommitmentEngine, CommitmentOutput, DerivedBlockEnv, ExecutorConfigError,
+    HeaderAssemblyError, MegaBlockExecutionCtx, MegaBlockExecutorFactory, ReplayBlockError,
+    ReplayOptions, SingleTxError,
 };
 use mega_hardforks::alloy_op_hardforks::OpHardfork;
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
@@ -72,7 +72,7 @@ fn env() -> DerivedBlockEnv {
 
 fn block_limits() -> BlockLimits {
     let env = env();
-    BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit)
+    BlockLimits::from_spec(hardfork_to_spec_id(env.active_hardfork.unwrap()), env.gas_limit)
 }
 
 fn options(stop_at: Option<usize>) -> ReplayOptions {
@@ -367,8 +367,7 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
     let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
     let env = derive_block_env_from_header(&header, &chain);
     assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
-    let block_limits =
-        BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit);
+    let block_limits = BlockLimits::from_spec(MegaSpecId::REX, env.gas_limit);
 
     let reads_timestamp = address!("1000000000000000000000000000000000000003");
     let burns_compute = address!("1000000000000000000000000000000000000004");
@@ -736,7 +735,7 @@ fn test_entry_points_reject_limits_for_another_gas_limit() {
 #[test]
 fn test_build_block_rejects_a_chain_without_isthmus_instead_of_panicking() {
     let mut chain = chain();
-    chain.hardforks = chain.hardforks.with(OpHardfork::Isthmus, ForkCondition::Never);
+    chain.hardforks = chain.hardforks.with_op(OpHardfork::Isthmus, ForkCondition::Never);
     let env = derive_block_env_from_header(&header(), &chain);
 
     let err = build_block(

@@ -69,22 +69,22 @@ impl BucketHasher for SingleBucketHasher {
 fn rex6_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
         .with_all_activated_through(Some(MegaHardfork::Rex6))
-        .with_params(SequencerRegistryConfig {
-            rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-            rex5_initial_admin: BOOTSTRAP_ADMIN,
-        })
-        .with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 100 })
+        .with_sequencer_registry(
+            SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap(),
+        )
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+            std::num::NonZeroU64::new(100).unwrap(),
+        ))
 }
 
 /// REX5-only chain spec (REX6 stays at `ForkCondition::Never`). Used by the negative parity test
 /// to confirm the heavy-SALT pre-block-call scenario is rejected pre-REX6.
 fn rex5_chain_spec() -> MegaHardforkConfig {
-    MegaHardforkConfig::default().with(MegaHardfork::Rex5, ForkCondition::Timestamp(0)).with_params(
-        SequencerRegistryConfig {
-            rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-            rex5_initial_admin: BOOTSTRAP_ADMIN,
-        },
-    )
+    MegaHardforkConfig::default()
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_sequencer_registry(
+            SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap(),
+        )
 }
 
 fn evm_env(spec: MegaSpecId, gas_limit: u64) -> EvmEnv<MegaSpecId> {

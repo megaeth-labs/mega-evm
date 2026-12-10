@@ -995,7 +995,7 @@ impl Cmd {
         if let Some(spec_override) = spec_override {
             info!(spec_override = %spec_override, "Overriding EVM spec");
         }
-        let hardforks = ReplayHardforks::resolve(&chain.hardforks, spec_override);
+        let hardforks = ReplayHardforks::resolve(&chain, spec_override);
         let spec = spec_id_at(&hardforks, ctx.block.header.timestamp());
         debug!(chain_id = ctx.chain_id, spec = %spec, "Chain configuration");
 

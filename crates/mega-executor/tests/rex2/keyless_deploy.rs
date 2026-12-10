@@ -1183,7 +1183,7 @@ fn test_keyless_deploy_contract_deployed_on_rex2_activation() {
 
     // Configure hardforks with Rex2 activated at timestamp 0
     let chain_spec =
-        MegaHardforkConfig::default().with(MegaHardfork::Rex2, ForkCondition::Timestamp(0));
+        MegaHardforkConfig::default().with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(0));
 
     // Create receipt builder
     let receipt_builder = OpAlloyReceiptBuilder::default();

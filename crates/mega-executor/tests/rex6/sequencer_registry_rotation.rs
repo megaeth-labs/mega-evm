@@ -47,31 +47,28 @@ const BOOTSTRAP_ADMIN: Address = address!("0x50000000000000000000000000000000000
 const MIN_ROTATION_DELAY_BLOCKS: u64 = 100;
 
 fn sequencer_registry_config() -> SequencerRegistryConfig {
-    SequencerRegistryConfig {
-        rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-        rex5_initial_admin: BOOTSTRAP_ADMIN,
-    }
+    SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap()
 }
 
 fn rex6_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config())
-        .with_params(SequencerRegistryRex6Config {
-            rex6_min_rotation_delay: MIN_ROTATION_DELAY_BLOCKS,
-        })
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_sequencer_registry(sequencer_registry_config())
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+            std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
+        ))
 }
 
 /// Like [`rex6_chain_spec`] but omits the Rex5 [`SequencerRegistryConfig`], so the pre-block
 /// pipeline reaches the sequencer-registry deploy with the config unset and must fail closed.
 fn rex6_chain_spec_missing_registry_config() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-        .with_params(SequencerRegistryRex6Config {
-            rex6_min_rotation_delay: MIN_ROTATION_DELAY_BLOCKS,
-        })
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+            std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
+        ))
 }
 
 fn evm_env_at_block(block_number: u64) -> EvmEnv<MegaSpecId> {

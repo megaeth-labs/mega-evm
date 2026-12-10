@@ -114,8 +114,8 @@ macro_rules! build_executor {
 
         let block_ctx =
             MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits());
-        let chain_spec =
-            MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
+        let chain_spec = MegaHardforkConfig::default()
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
         MegaBlockExecutor::new_unchecked(
             evm,
             block_ctx,

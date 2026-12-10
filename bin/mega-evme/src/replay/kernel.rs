@@ -888,13 +888,14 @@ mod tests {
         let spec = spec_id_at(&hardforks, block.header.timestamp());
         let evm_env =
             world::retrieve_block_env(block, &chain, spec).expect("the header builds a block env");
+        let block_ctx =
+            world::block_ctx(&hardforks, block, parent.hash()).expect("a fork is active");
         let run = execute_until_targets(
             provider,
             MinedBlockRun {
                 hardforks,
                 external_envs: EvmeExternalEnvs::new(),
-                block_ctx: world::block_ctx(&hardforks, block, parent.hash())
-                    .expect("a fork is active"),
+                block_ctx,
                 evm_env,
                 inspector: NoOpInspector,
                 fork_block: BLOCK - 1,

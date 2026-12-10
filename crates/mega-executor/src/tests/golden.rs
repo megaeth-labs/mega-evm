@@ -84,19 +84,18 @@ impl From<HeaderFields> for Header {
 
 fn fixture_chain(genesis: &Value) -> ChainConfig {
     let config = &genesis["config"];
-    let hardforks = MegaHardforkConfig::from(
-        [
-            ("regolithTime", OpHardfork::Regolith),
-            ("canyonTime", OpHardfork::Canyon),
-            ("ecotoneTime", OpHardfork::Ecotone),
-            ("holoceneTime", OpHardfork::Holocene),
-            ("isthmusTime", OpHardfork::Isthmus),
-        ]
-        .into_iter()
-        .filter_map(|(key, fork)| {
-            parse::<Option<u64>>(&config[key]).map(|time| (fork, ForkCondition::Timestamp(time)))
-        }),
-    );
+    let hardforks = [
+        ("regolithTime", OpHardfork::Regolith),
+        ("canyonTime", OpHardfork::Canyon),
+        ("ecotoneTime", OpHardfork::Ecotone),
+        ("holoceneTime", OpHardfork::Holocene),
+        ("isthmusTime", OpHardfork::Isthmus),
+    ]
+    .into_iter()
+    .filter_map(|(key, fork)| parse::<Option<u64>>(&config[key]).map(|time| (fork, time)))
+    .fold(MegaHardforkConfig::empty(), |hardforks, (fork, time)| {
+        hardforks.with_op(fork, ForkCondition::Timestamp(time))
+    });
 
     let optimism = &config["optimism"];
     let base_fee_params = if optimism.is_null() {
@@ -178,9 +177,9 @@ fn test_extra_data_encodes_explicit_and_default_holocene_and_jovian_params() {
     for case in fee_fixture["cases"].as_array().unwrap() {
         let case: FeeCase = parse(case);
         let mut chain = chain.clone();
-        chain
+        chain.hardforks = chain
             .hardforks
-            .insert(case.fork.parse::<OpHardfork>().unwrap(), ForkCondition::Timestamp(0));
+            .with_op(case.fork.parse::<OpHardfork>().unwrap(), ForkCondition::Timestamp(0));
         let mut attrs =
             BlockAttributes::from(parse::<Attributes>(&fixture["base_fee_floor"]["attributes"]));
         attrs.eip1559_params = Some(case.eip1559_params);
@@ -382,7 +381,7 @@ const FORK_BOUNDARIES: &str = include_str!("../../tests/fixtures/golden/fork-bou
 fn test_parent_format_and_child_fork_select_the_next_base_fee() {
     let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
     let mut chain = fixture_chain(&fixture["genesis"]);
-    chain.hardforks.insert(
+    chain.hardforks = chain.hardforks.with_op(
         OpHardfork::Jovian,
         ForkCondition::Timestamp(parse(&fixture["synthetic_jovian_time"])),
     );

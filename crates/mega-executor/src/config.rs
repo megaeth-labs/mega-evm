@@ -1,7 +1,5 @@
 //! Chain identity, fork activations, and base-fee policy.
 
-use core::any::Any;
-
 use alloy_eips::eip1559::BaseFeeParams;
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, EthereumHardforks, ForkCondition},
@@ -10,7 +8,7 @@ use mega_hardforks::{
 
 use mega_hardforks::{
     mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+    SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
 };
 
 #[cfg(feature = "genesis")]
@@ -33,7 +31,7 @@ pub enum BaseFeeParamsKind {
 }
 
 /// Fork schedule and fee policy for a `MegaETH` chain.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainConfig {
     /// EIP-155 chain identifier.
     pub chain_id: u64,
@@ -67,14 +65,13 @@ impl ChainConfig {
     }
 
     /// Returns the chain configuration, using the pinned local schedule for unknown chains.
-    #[cfg(feature = "evm")]
     pub fn from_chain_id(chain_id: u64) -> Self {
         match chain_id {
             MAINNET_CHAIN_ID => Self::mainnet(),
             TESTNET_CHAIN_ID => Self::testnet(),
             _ => Self::with_schedule(
                 chain_id,
-                crate::evm::hardfork_schedule(chain_id),
+                mega_hardforks::hardfork_schedule(chain_id),
                 BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
             ),
         }
@@ -84,6 +81,26 @@ impl ChainConfig {
     #[cfg(feature = "evm")]
     pub fn spec_id(&self, timestamp: alloy_primitives::BlockTimestamp) -> mega_evm::MegaSpecId {
         crate::evm::spec_id_at(self, timestamp)
+    }
+
+    /// Returns this chain with its fork schedule replaced by one that executes `spec` at every
+    /// timestamp, keeping the chain ID, the fee policy and the per-fork parameters.
+    ///
+    /// Every `MegaHardfork` up to the one that schedules `spec` activates at genesis and later
+    /// ones never do; the Ethereum and OP forks are those of [`MegaHardforkConfig::new`]. The
+    /// parameters are chain data rather than spec data, so a forced Rex5+ chain still seeds the
+    /// chain's own `SequencerRegistry` roles.
+    #[cfg(feature = "evm")]
+    pub fn with_fixed_spec(self, spec: mega_evm::MegaSpecId) -> Self {
+        let mut hardforks = MegaHardforkConfig::new()
+            .with_all_activated_through(crate::evm::spec_id_to_hardfork(spec));
+        if let Some(params) = self.hardforks.sequencer_registry_config() {
+            hardforks = hardforks.with_sequencer_registry(*params);
+        }
+        if let Some(params) = self.hardforks.sequencer_registry_rex6_config() {
+            hardforks = hardforks.with_sequencer_registry_rex6(*params);
+        }
+        Self { hardforks, ..self }
     }
 
     /// Reads and validates a Geth-style genesis chain configuration.
@@ -132,7 +149,11 @@ impl MegaHardforks for ChainConfig {
         self.hardforks.mega_fork_activation(fork)
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        self.hardforks.fork_params_any(fork)
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+        self.hardforks.sequencer_registry_config()
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        self.hardforks.sequencer_registry_rex6_config()
     }
 }

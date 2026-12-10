@@ -7,8 +7,8 @@ use alloy_hardforks::{
 use alloy_op_hardforks::{OpHardfork, OpHardforks};
 use alloy_primitives::{BlockTimestamp, U256};
 use auto_impl::auto_impl;
-use core::{any::Any, str::FromStr};
-use std::{boxed::Box, sync::Arc, vec::Vec};
+use core::str::FromStr;
+use std::collections::BTreeMap;
 
 use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
@@ -73,6 +73,22 @@ impl MegaHardfork {
         }
     }
 
+    /// The genesis `config` key carrying this fork's activation timestamp.
+    pub const fn genesis_key(self) -> &'static str {
+        match self {
+            Self::MiniRex => "miniRexTime",
+            Self::MiniRex1 => "miniRex1Time",
+            Self::MiniRex2 => "miniRex2Time",
+            Self::Rex => "rexTime",
+            Self::Rex1 => "rex1Time",
+            Self::Rex2 => "rex2Time",
+            Self::Rex3 => "rex3Time",
+            Self::Rex4 => "rex4Time",
+            Self::Rex5 => "rex5Time",
+            Self::Rex6 => "rex6Time",
+        }
+    }
+
     /// Whether this fork is an alias: a rung of its own whose behavior belongs to an earlier
     /// fork (`MiniRex1` rolls behavior back to before `MiniRex`, `MiniRex2` restores `MiniRex`).
     pub const fn is_alias(self) -> bool {
@@ -132,33 +148,6 @@ const _: () = assert!(
     "MegaHardfork::VARIANTS must list the forks in declaration order"
 );
 
-/// Validation error returned by [`HardforkParams::validate`].
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::Error)]
-#[display("{message}")]
-pub struct HardforkParamsError {
-    /// Human-readable description of the invalid field or invariant.
-    pub message: std::string::String,
-}
-
-/// Marker trait for per-fork parameters.
-///
-/// Each params type is pinned to exactly one [`MegaHardfork`] variant via `FORK`.
-/// This lets [`MegaHardforks::fork_params`] return a typed reference without
-/// requiring the caller to specify the fork separately.
-pub trait HardforkParams: Any + core::fmt::Debug + Send + Sync {
-    /// The hardfork this params type belongs to.
-    const FORK: MegaHardfork;
-
-    /// Validates construction-time invariants (no cross-fork context required).
-    ///
-    /// Called by [`MegaHardforkConfig::with_params`] so misconfiguration is caught
-    /// at chain-config load time rather than at the first block where the fork activates.
-    /// The default implementation accepts any value.
-    fn validate(&self) -> Result<(), HardforkParamsError> {
-        Ok(())
-    }
-}
-
 /// Extends [`OpHardforks`] with `MegaETH` helper methods.
 ///
 /// Declaration order is the ladder: [`hardfork`](Self::hardfork) — the latest activated fork —
@@ -178,19 +167,13 @@ pub trait MegaHardforks: OpHardforks {
     /// [`ForkCondition::Never`].
     fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition;
 
-    /// Returns a type-erased reference to per-fork parameters, if configured.
-    ///
-    /// Most forks carry no parameters and the default implementation returns `None`.
-    fn fork_params_any(&self, _fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        None
-    }
+    /// The `SequencerRegistry` bootstrap seeded when [`MegaHardfork::Rex5`] activates, if
+    /// configured.
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig>;
 
-    /// Returns a typed reference to per-fork parameters.
-    ///
-    /// `P::FORK` identifies the fork. Returns `None` if the fork has no params configured.
-    fn fork_params<P: HardforkParams>(&self) -> Option<&P> {
-        self.fork_params_any(P::FORK)?.downcast_ref::<P>()
-    }
+    /// The `SequencerRegistry` rotation-hardening parameters seeded when [`MegaHardfork::Rex6`]
+    /// activates, if configured.
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config>;
 
     /// Returns the current `MegaHardfork` active at the given timestamp.
     ///
@@ -319,8 +302,8 @@ pub trait MegaHardforks: OpHardforks {
     /// - Per-fork parameters required by a scheduled fork are present (`Rex5` requires
     ///   [`SequencerRegistryConfig`](crate::SequencerRegistryConfig), `Rex6` requires
     ///   [`SequencerRegistryRex6Config`](crate::SequencerRegistryRex6Config)). This surfaces a
-    ///   missing config at load time rather than at the first block of the fork. A new
-    ///   [`HardforkParams`] type must be registered here.
+    ///   missing config at load time rather than at the first block of the fork. A new params type
+    ///   must be registered here.
     fn validate_schedule(&self) -> Result<(), ScheduleError> {
         let scheduled =
             |fork: MegaHardfork| self.mega_fork_activation(fork) != ForkCondition::Never;
@@ -357,16 +340,13 @@ pub trait MegaHardforks: OpHardforks {
             }
         }
 
-        if scheduled(MegaHardfork::Rex5) && self.fork_params::<SequencerRegistryConfig>().is_none()
-        {
+        if scheduled(MegaHardfork::Rex5) && self.sequencer_registry_config().is_none() {
             return Err(ScheduleError::MissingParams {
                 fork: MegaHardfork::Rex5,
                 params: "SequencerRegistryConfig",
             });
         }
-        if scheduled(MegaHardfork::Rex6) &&
-            self.fork_params::<SequencerRegistryRex6Config>().is_none()
-        {
+        if scheduled(MegaHardfork::Rex6) && self.sequencer_registry_rex6_config().is_none() {
             return Err(ScheduleError::MissingParams {
                 fork: MegaHardfork::Rex6,
                 params: "SequencerRegistryRex6Config",
@@ -420,29 +400,24 @@ pub enum ScheduleError {
     },
 }
 
-/// A single fork entry: identity, activation condition, and optional per-fork parameters.
-#[derive(Debug)]
-struct ForkEntry {
-    fork: Box<dyn Hardfork>,
-    condition: ForkCondition,
-    params: Option<Arc<dyn Any + Send + Sync>>,
-}
-
-impl Clone for ForkEntry {
-    fn clone(&self) -> Self {
-        Self { fork: self.fork.clone(), condition: self.condition, params: self.params.clone() }
-    }
-}
-
 /// Configuration of the hardforks for `MegaETH`. It by default includes no `MegaHardfork` but
 /// includes all hardforks before and including Optimism Isthmus. Optimism Isthmus is the hardfork
 /// where `MegaETH` is established.
 ///
-/// Per-fork parameters (e.g., [`SequencerRegistryConfig`](crate::SequencerRegistryConfig)) are
-/// embedded in the corresponding fork entry via [`with_params`](Self::with_params).
-#[derive(Debug, Clone)]
+/// A fork with no entry never activates, and setting a fork to [`ForkCondition::Never`] removes
+/// its entry, so two configurations that answer every query alike compare equal.
+///
+/// Per-fork parameters ([`SequencerRegistryConfig`], [`SequencerRegistryRex6Config`]) are held
+/// next to the activations and attached with
+/// [`with_sequencer_registry`](Self::with_sequencer_registry) and
+/// [`with_sequencer_registry_rex6`](Self::with_sequencer_registry_rex6).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MegaHardforkConfig {
-    entries: Vec<ForkEntry>,
+    ethereum: BTreeMap<EthereumHardfork, ForkCondition>,
+    op: BTreeMap<OpHardfork, ForkCondition>,
+    mega: BTreeMap<MegaHardfork, ForkCondition>,
+    sequencer_registry: Option<SequencerRegistryConfig>,
+    sequencer_registry_rex6: Option<SequencerRegistryRex6Config>,
 }
 
 impl Default for MegaHardforkConfig {
@@ -451,67 +426,73 @@ impl Default for MegaHardforkConfig {
     }
 }
 
-impl<I, H> From<I> for MegaHardforkConfig
-where
-    I: Iterator<Item = (H, ForkCondition)>,
-    H: Hardfork + 'static,
-{
-    fn from(iter: I) -> Self {
-        Self {
-            entries: iter
-                .map(|(h, c)| ForkEntry {
-                    fork: Box::new(h) as Box<dyn Hardfork>,
-                    condition: c,
-                    params: None,
-                })
-                .collect(),
-        }
-    }
-}
-
 impl MegaHardforkConfig {
     /// Creates a new hardfork configuration with the default hardforks, i.e., all hardforks before
     /// and including Optimism Isthmus are enabled. Optimism Isthmus is the hardfork where
     /// `MegaETH` is established.
     pub fn new() -> Self {
-        let forks: Vec<(Box<dyn Hardfork>, ForkCondition)> = vec![
-            (EthereumHardfork::Frontier.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Homestead.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Dao.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Tangerine.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::SpuriousDragon.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Byzantium.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Constantinople.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Petersburg.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Istanbul.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::Berlin.boxed(), ForkCondition::Block(0)),
-            (EthereumHardfork::London.boxed(), ForkCondition::Block(0)),
-            (
-                EthereumHardfork::Paris.boxed(),
-                ForkCondition::TTD {
-                    activation_block_number: 0,
-                    fork_block: None,
-                    total_difficulty: U256::ZERO,
-                },
-            ),
-            (OpHardfork::Bedrock.boxed(), ForkCondition::Block(0)),
-            (OpHardfork::Regolith.boxed(), ForkCondition::Timestamp(0)),
-            (EthereumHardfork::Shanghai.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Canyon.boxed(), ForkCondition::Timestamp(0)),
-            (EthereumHardfork::Cancun.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Ecotone.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Fjord.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Granite.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Holocene.boxed(), ForkCondition::Timestamp(0)),
-            (EthereumHardfork::Prague.boxed(), ForkCondition::Timestamp(0)),
-            (OpHardfork::Isthmus.boxed(), ForkCondition::Timestamp(0)),
-        ];
+        let ttd = ForkCondition::TTD {
+            activation_block_number: 0,
+            fork_block: None,
+            total_difficulty: U256::ZERO,
+        };
+        Self::empty()
+            .with_ethereum(EthereumHardfork::Frontier, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Homestead, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Dao, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Tangerine, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::SpuriousDragon, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Byzantium, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Constantinople, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Petersburg, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Istanbul, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Berlin, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::London, ForkCondition::Block(0))
+            .with_ethereum(EthereumHardfork::Paris, ttd)
+            .with_op(OpHardfork::Bedrock, ForkCondition::Block(0))
+            .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(0))
+            .with_ethereum(EthereumHardfork::Shanghai, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Canyon, ForkCondition::Timestamp(0))
+            .with_ethereum(EthereumHardfork::Cancun, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Ecotone, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Fjord, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Granite, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Holocene, ForkCondition::Timestamp(0))
+            .with_ethereum(EthereumHardfork::Prague, ForkCondition::Timestamp(0))
+            .with_op(OpHardfork::Isthmus, ForkCondition::Timestamp(0))
+    }
+
+    /// Creates a configuration in which no fork ever activates and no parameters are set.
+    pub const fn empty() -> Self {
         Self {
-            entries: forks
-                .into_iter()
-                .map(|(fork, condition)| ForkEntry { fork, condition, params: None })
-                .collect(),
+            ethereum: BTreeMap::new(),
+            op: BTreeMap::new(),
+            mega: BTreeMap::new(),
+            sequencer_registry: None,
+            sequencer_registry_rex6: None,
         }
+    }
+
+    /// Sets the activation of an Ethereum hardfork.
+    pub fn with_ethereum(mut self, fork: EthereumHardfork, condition: ForkCondition) -> Self {
+        set(&mut self.ethereum, fork, condition);
+        self
+    }
+
+    /// Sets the activation of an Optimism hardfork.
+    pub fn with_op(mut self, fork: OpHardfork, condition: ForkCondition) -> Self {
+        set(&mut self.op, fork, condition);
+        self
+    }
+
+    /// Sets the activation of a `MegaETH` hardfork.
+    ///
+    /// Prefer [`with_all_activated_through`](Self::with_all_activated_through) to express "a chain
+    /// running fork N": setting only the fork above N to [`ForkCondition::Never`] leaves the forks
+    /// past it in place, so the config resolves above N and climbs again with the next fork.
+    pub fn with_mega(mut self, fork: MegaHardfork, condition: ForkCondition) -> Self {
+        set(&mut self.mega, fork, condition);
+        self
     }
 
     /// Sets all `MegaHardfork` to be activated at timestamp 0.
@@ -529,126 +510,105 @@ impl MegaHardforkConfig {
     /// resolved fork, the leftover later forks also keep the schedule high, so every pre-block
     /// setup gate below them stays open.
     ///
-    /// The *activations* in the result are a function of `fork` alone, not of what the config
-    /// held before: a later fork already registered is removed rather than left in place, so the
-    /// resolved fork does not depend on builder call order. Per-fork params are the exception:
-    /// params on a kept fork are preserved, while params on a removed fork are dropped with its
-    /// entry and are not restored by a later climb back up — re-attach them with
-    /// [`with_params`](Self::with_params).
+    /// The activations in the result are a function of `fork` alone, not of what the config held
+    /// before: a later fork already registered is removed rather than left in place, so the
+    /// resolved fork does not depend on builder call order. Per-fork params are chain data, not
+    /// activations, and are kept as they are: params of a fork the result leaves unscheduled are
+    /// never read, since block execution reads them only once their fork is reached and
+    /// [`validate_schedule`](MegaHardforks::validate_schedule) requires them only for scheduled
+    /// forks.
     ///
     /// Alias forks sit on their own rungs above their base (`MiniRex1`/`MiniRex2` above
     /// `MiniRex`), so climbing through a rung includes everything below it — aliases and
     /// bases alike — with no special casing.
     pub fn with_all_activated_through(mut self, fork: Option<MegaHardfork>) -> Self {
         for variant in MegaHardfork::VARIANTS {
-            if fork.is_some_and(|target| *variant <= target) {
-                self.insert(*variant, ForkCondition::Timestamp(0));
+            let condition = if fork.is_some_and(|target| *variant <= target) {
+                ForkCondition::Timestamp(0)
             } else {
-                self = self.without(*variant);
-            }
+                ForkCondition::Never
+            };
+            self = self.with_mega(*variant, condition);
         }
         self
     }
 
-    /// Attaches per-fork parameters to the entry identified by `P::FORK`.
-    ///
-    /// The fork must already exist in the config (via [`with`](Self::with) or default).
-    /// Panics if the fork is not found or if `params.validate()` returns an error.
-    pub fn with_params<P: HardforkParams>(mut self, params: P) -> Self {
-        if let Err(e) = params.validate() {
-            panic!("Invalid params for fork {:?}: {}", P::FORK, e.message,);
-        }
-        let entry =
-            self.entries.iter_mut().find(|e| e.fork.name() == P::FORK.name()).unwrap_or_else(
-                || {
-                    panic!(
-                        "Cannot attach params to fork {:?}: fork not registered in config. \
-                     Call .with({:?}, condition) first.",
-                        P::FORK,
-                        P::FORK,
-                    )
-                },
-            );
-        entry.params = Some(Arc::new(params));
+    /// Sets the `SequencerRegistry` bootstrap seeded when [`MegaHardfork::Rex5`] activates.
+    pub const fn with_sequencer_registry(mut self, params: SequencerRegistryConfig) -> Self {
+        self.sequencer_registry = Some(params);
         self
     }
 
-    /// Removes a `MegaHardfork` from the configuration, i.e., equivalent to setting the fork
-    /// condition to [`ForkCondition::Never`].
-    ///
-    /// Deliberately private: `with_all_activated().without(fork)` reads as "a chain running the
-    /// fork below `fork`" but does not express it — the forks above `fork` stay registered, so
-    /// the config resolves above the intended rung and silently climbs again with the next fork.
-    /// Say it with [`with_all_activated_through`](Self::with_all_activated_through) instead.
-    ///
-    /// This narrows an idiom, not a capability: [`with`](Self::with) with
-    /// [`ForkCondition::Never`] produces the same unregistered fork, and must stay public because
-    /// the canonical schedules use it for exactly that (testnet's `MiniRex1` / `MiniRex2` never
-    /// activate). Writing a gap that way is at least visibly deliberate, and it keeps the entry
-    /// so [`with_params`](Self::with_params) can still attach to it.
-    fn without(mut self, hardfork: MegaHardfork) -> Self {
-        self.entries.retain(|e| e.fork.name() != hardfork.name());
+    /// Sets the `SequencerRegistry` rotation-hardening parameters seeded when
+    /// [`MegaHardfork::Rex6`] activates.
+    pub const fn with_sequencer_registry_rex6(
+        mut self,
+        params: SequencerRegistryRex6Config,
+    ) -> Self {
+        self.sequencer_registry_rex6 = Some(params);
         self
     }
+}
 
-    /// Creates a new hardfork configuration with the given hardfork and condition.
-    pub fn with(mut self, hardfork: impl Hardfork, condition: ForkCondition) -> Self {
-        self.insert(hardfork, condition);
-        self
-    }
-
-    /// Inserts a new hardfork into the configuration. If the hardfork is already present, it will
-    /// be overwritten (condition updated, params preserved).
-    pub fn insert(&mut self, hardfork: impl Hardfork, condition: ForkCondition) {
-        let index = self.entries.iter().position(|e| e.fork.name() == hardfork.name());
-        if let Some(index) = index {
-            self.entries[index].condition = condition;
-        } else {
-            self.entries.push(ForkEntry { fork: Box::new(hardfork), condition, params: None });
-        }
-    }
-
-    /// Gets `ForkCondition` by a [`Hardfork`]. If the hardfork is not present, returns `None`.
-    pub fn get(&self, hardfork: impl Hardfork) -> Option<&ForkCondition> {
-        self.entries.iter().find(|e| e.fork.name() == hardfork.name()).map(|e| &e.condition)
+/// Records `condition` for `fork`; [`ForkCondition::Never`] is stored as no entry.
+fn set<F: Ord>(forks: &mut BTreeMap<F, ForkCondition>, fork: F, condition: ForkCondition) {
+    if condition == ForkCondition::Never {
+        forks.remove(&fork);
+    } else {
+        forks.insert(fork, condition);
     }
 }
 
 impl EthereumHardforks for MegaHardforkConfig {
     fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
-        match self.get(fork) {
-            Some(condition) => *condition,
-            None => ForkCondition::Never,
-        }
+        self.ethereum.get(&fork).copied().unwrap_or(ForkCondition::Never)
     }
 }
 
 impl OpHardforks for MegaHardforkConfig {
     fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
-        match self.get(fork) {
-            Some(condition) => *condition,
-            None => ForkCondition::Never,
-        }
+        self.op.get(&fork).copied().unwrap_or(ForkCondition::Never)
     }
 }
 
 impl MegaHardforks for MegaHardforkConfig {
     fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition {
-        match self.get(fork) {
-            Some(condition) => *condition,
-            None => ForkCondition::Never,
-        }
+        self.mega.get(&fork).copied().unwrap_or(ForkCondition::Never)
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        self.entries.iter().find(|e| e.fork.name() == fork.name()).and_then(|e| e.params.as_deref())
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+        self.sequencer_registry.as_ref()
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        self.sequencer_registry_rex6.as_ref()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SequencerRegistryConfig;
+
+    /// The genesis keys are the ones the loader has always read, in ladder order.
+    #[test]
+    fn test_genesis_keys_follow_the_ladder() {
+        let keys: Vec<_> = MegaHardfork::VARIANTS.iter().map(|fork| fork.genesis_key()).collect();
+        assert_eq!(
+            keys,
+            [
+                "miniRexTime",
+                "miniRex1Time",
+                "miniRex2Time",
+                "rexTime",
+                "rex1Time",
+                "rex2Time",
+                "rex3Time",
+                "rex4Time",
+                "rex5Time",
+                "rex6Time",
+            ]
+        );
+    }
 
     /// `name`, `Hardfork::name`, `Display` and `FromStr` agree with the variant identifiers, and
     /// parsing ignores case.
@@ -695,8 +655,8 @@ mod tests {
 
     #[test]
     fn test_has_reached_follows_fork_order() {
-        let config =
-            MegaHardforkConfig::default().with(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+        let config = MegaHardforkConfig::default()
+            .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100));
         assert!(!config.has_reached(MegaHardfork::MiniRex, 99), "no fork active yet");
         assert!(config.has_reached(MegaHardfork::MiniRex, 100), "an earlier fork is reached");
         assert!(config.has_reached(MegaHardfork::Rex, 100), "the active fork is reached");
@@ -717,33 +677,74 @@ mod tests {
         );
         assert_eq!(config.op_fork_activation(OpHardfork::Isthmus), ForkCondition::Timestamp(0));
         assert_eq!(config.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
-        assert!(config.fork_params::<SequencerRegistryConfig>().is_none());
+        assert!(config.sequencer_registry_config().is_none());
+        assert!(config.sequencer_registry_rex6_config().is_none());
     }
 
     #[test]
     fn test_config_builder_helpers_override_and_remove_hardforks() {
-        let mut config = MegaHardforkConfig::new()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(10))
-            .with(MegaHardfork::Rex4, ForkCondition::Timestamp(80));
-
-        assert_eq!(config.get(MegaHardfork::MiniRex), Some(&ForkCondition::Timestamp(10)));
-        assert_eq!(config.get(MegaHardfork::Rex4), Some(&ForkCondition::Timestamp(80)));
-
-        config.insert(MegaHardfork::MiniRex, ForkCondition::Timestamp(20));
-        assert_eq!(config.get(MegaHardfork::MiniRex), Some(&ForkCondition::Timestamp(20)));
-
-        let config = config.without(MegaHardfork::MiniRex);
-        assert_eq!(config.get(MegaHardfork::MiniRex), None);
-
-        let from_iter = MegaHardforkConfig::from(
-            [
-                (MegaHardfork::MiniRex, ForkCondition::Timestamp(1)),
-                (MegaHardfork::Rex2, ForkCondition::Timestamp(2)),
-            ]
-            .into_iter(),
+        let config = MegaHardforkConfig::new()
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(10))
+            .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(80));
+        assert_eq!(
+            config.mega_fork_activation(MegaHardfork::MiniRex),
+            ForkCondition::Timestamp(10)
         );
-        assert_eq!(from_iter.get(MegaHardfork::MiniRex), Some(&ForkCondition::Timestamp(1)));
-        assert_eq!(from_iter.get(MegaHardfork::Rex2), Some(&ForkCondition::Timestamp(2)));
+        assert_eq!(config.mega_fork_activation(MegaHardfork::Rex4), ForkCondition::Timestamp(80));
+
+        let config = config.with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(20));
+        assert_eq!(
+            config.mega_fork_activation(MegaHardfork::MiniRex),
+            ForkCondition::Timestamp(20)
+        );
+
+        let config = config
+            .with_ethereum(EthereumHardfork::Osaka, ForkCondition::Timestamp(7))
+            .with_op(OpHardfork::Jovian, ForkCondition::Timestamp(5));
+        assert_eq!(
+            config.ethereum_fork_activation(EthereumHardfork::Osaka),
+            ForkCondition::Timestamp(7)
+        );
+        assert_eq!(config.op_fork_activation(OpHardfork::Jovian), ForkCondition::Timestamp(5));
+    }
+
+    /// Setting a fork to `Never` removes it, so equality follows the answers: a config that never
+    /// mentioned a fork equals one that set it and then cleared it.
+    #[test]
+    fn test_never_is_stored_as_no_entry() {
+        let cleared = MegaHardforkConfig::new()
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(10))
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Never)
+            .with_ethereum(EthereumHardfork::Osaka, ForkCondition::Timestamp(7))
+            .with_ethereum(EthereumHardfork::Osaka, ForkCondition::Never)
+            .with_op(OpHardfork::Isthmus, ForkCondition::Never);
+        let untouched = MegaHardforkConfig::new();
+
+        assert_eq!(cleared.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
+        assert_eq!(cleared.op_fork_activation(OpHardfork::Isthmus), ForkCondition::Never);
+        assert_ne!(cleared, untouched, "Isthmus was cleared");
+        assert_eq!(cleared, untouched.with_op(OpHardfork::Isthmus, ForkCondition::Never));
+        assert_eq!(
+            MegaHardforkConfig::empty().with_all_activated().with_all_activated_through(None),
+            MegaHardforkConfig::empty()
+        );
+    }
+
+    #[test]
+    fn test_empty_config_activates_nothing() {
+        let config = MegaHardforkConfig::empty();
+
+        for fork in EthereumHardfork::VARIANTS {
+            assert_eq!(config.ethereum_fork_activation(*fork), ForkCondition::Never, "{fork:?}");
+        }
+        for fork in OpHardfork::VARIANTS {
+            assert_eq!(config.op_fork_activation(*fork), ForkCondition::Never, "{fork:?}");
+        }
+        for fork in MegaHardfork::VARIANTS {
+            assert_eq!(config.mega_fork_activation(*fork), ForkCondition::Never, "{fork:?}");
+        }
+        assert!(config.sequencer_registry_config().is_none());
+        assert!(config.sequencer_registry_rex6_config().is_none());
     }
 
     #[test]
@@ -764,67 +765,54 @@ mod tests {
     }
 
     #[test]
-    fn test_fork_params_typed_access() {
-        let params = SequencerRegistryConfig {
-            rex5_initial_sequencer: alloy_primitives::address!(
-                "0x2222222222222222222222222222222222222222"
-            ),
-            rex5_initial_admin: alloy_primitives::address!(
-                "0x3333333333333333333333333333333333333333"
-            ),
-        };
+    fn test_params_are_returned_as_attached() {
+        let rex5 = SequencerRegistryConfig::new(
+            alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
+            alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
+        )
+        .unwrap();
+        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(7).unwrap());
 
         let config = MegaHardforkConfig::default()
-            .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-            .with_params(params.clone());
+            .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+            .with_sequencer_registry(rex5)
+            .with_sequencer_registry_rex6(rex6);
 
-        let retrieved = config
-            .fork_params::<SequencerRegistryConfig>()
-            .expect("should have SequencerRegistryConfig");
-        assert_eq!(retrieved, &params);
+        assert_eq!(config.sequencer_registry_config(), Some(&rex5));
+        assert_eq!(config.sequencer_registry_rex6_config(), Some(&rex6));
     }
 
     #[test]
-    fn test_fork_params_none_when_not_configured() {
-        let config =
-            MegaHardforkConfig::default().with(MegaHardfork::Rex5, ForkCondition::Timestamp(0));
+    fn test_params_are_absent_until_attached() {
+        let config = MegaHardforkConfig::default()
+            .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0));
 
-        assert!(config.fork_params::<SequencerRegistryConfig>().is_none());
+        assert!(config.sequencer_registry_config().is_none());
+        assert!(config.sequencer_registry_rex6_config().is_none());
     }
 
+    /// Params are chain data, not activations: lowering the ladder below their forks keeps them,
+    /// and climbing back up needs no re-attachment.
     #[test]
-    fn test_default_validate_accepts_any_value() {
-        #[derive(Debug)]
-        struct NullParams;
+    fn test_with_all_activated_through_keeps_params() {
+        let rex5 = SequencerRegistryConfig::new(
+            alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
+            alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
+        )
+        .unwrap();
+        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(7).unwrap());
+        let full = MegaHardforkConfig::default()
+            .with_all_activated()
+            .with_sequencer_registry(rex5)
+            .with_sequencer_registry_rex6(rex6);
 
-        impl HardforkParams for NullParams {
-            const FORK: MegaHardfork = MegaHardfork::Rex4;
-        }
+        let lowered = full.with_all_activated_through(Some(MegaHardfork::Rex4));
+        assert_eq!(lowered.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
+        assert_eq!(lowered.sequencer_registry_config(), Some(&rex5));
+        assert_eq!(lowered.sequencer_registry_rex6_config(), Some(&rex6));
 
-        assert!(NullParams.validate().is_ok());
-    }
-
-    #[test]
-    fn test_hardfork_params_error_display() {
-        let e = HardforkParamsError { message: "something went wrong".into() };
-        assert_eq!(e.to_string(), "something went wrong");
-    }
-
-    #[test]
-    #[should_panic(expected = "Invalid params for fork")]
-    fn test_with_params_panics_on_validation_error() {
-        #[derive(Debug)]
-        struct AlwaysErrParams;
-
-        impl HardforkParams for AlwaysErrParams {
-            const FORK: MegaHardfork = MegaHardfork::Rex4;
-
-            fn validate(&self) -> Result<(), HardforkParamsError> {
-                Err(HardforkParamsError { message: "intentional test error".into() })
-            }
-        }
-
-        MegaHardforkConfig::default().with_all_activated().with_params(AlwaysErrParams);
+        let climbed = lowered.with_all_activated();
+        assert_eq!(climbed.validate_schedule(), Ok(()));
     }
 
     /// A partial ladder is executable (position-gated setup stays additive) but not a valid
@@ -832,8 +820,10 @@ mod tests {
     #[test]
     fn test_validate_schedule_rejects_skipped_rungs() {
         let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-            .with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 1 });
+            .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+            .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+                core::num::NonZeroU64::new(1).unwrap(),
+            ));
 
         assert_eq!(
             hf.validate_schedule(),
@@ -851,8 +841,8 @@ mod tests {
     #[test]
     fn test_validate_schedule_rejects_skipped_middle_rung() {
         let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
-            .with(MegaHardfork::Rex2, ForkCondition::Timestamp(0));
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
+            .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(0));
 
         assert_eq!(
             hf.validate_schedule(),
@@ -866,8 +856,8 @@ mod tests {
     #[test]
     fn test_validate_schedule_rejects_unordered_forks() {
         let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
-            .with(MegaHardfork::Rex, ForkCondition::Timestamp(50));
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
+            .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(50));
 
         assert_eq!(
             hf.validate_schedule(),

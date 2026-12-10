@@ -10,8 +10,8 @@
 //! * `helpers.rs` — `MegaTransactionExt::{tx_size, tx_hash, estimated_da_size}` for
 //!   `MegaTxEnvelope`, `Recovered<MegaTxEnvelope>`, `Recovered<&MegaTxEnvelope>` and
 //!   `EnrichedMegaTx<T>` (constant-return / `Default::default()` mutants).
-//! * `limit.rs` — `BlockLimits::from_hardfork_and_block_gas_limit` per-field initializers (deleting
-//!   a field initializer makes it fall back to `..limits`, i.e. a different value).
+//! * `limit.rs` — `BlockLimits::from_spec` per-field block limits (a dropped assignment or a
+//!   flipped gate leaves the field at its `no_limits()` value).
 //! * `hardfork.rs` — `MegaHardforks::is_*_active_at_timestamp` (`-> false` mutants).
 //! * `chain.rs` — `known_hardfork_schedule` mainnet / testnet match arms, reached through
 //!   `hardfork_schedule` (deleting an arm falls through to the all-activated fallback, which has
@@ -20,11 +20,11 @@
 use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
 use alloy_hardforks::ForkCondition;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, U256};
-use mega_evm::{constants, MegaTxEnvelope};
-use mega_executor::{hardfork_schedule, BlockLimits, EnrichedMegaTx, MegaTransactionExt};
+use mega_evm::{constants, MegaSpecId, MegaTxEnvelope};
+use mega_executor::{BlockLimits, EnrichedMegaTx, MegaTransactionExt};
 use mega_hardforks::{
-    mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+    hardfork_schedule, mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig,
+    MegaHardforks, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
 };
 
 const CALLER: Address = address!("2000000000000000000000000000000000000001");
@@ -142,16 +142,14 @@ fn test_enriched_mega_tx_ext_returns_stored_fields_not_recomputed() {
 }
 
 // ============================================================================
-// crates/mega-executor/src/evm/limit.rs — BlockLimits::from_hardfork_and_block_gas_limit
+// crates/mega-executor/src/evm/limit.rs — BlockLimits::from_spec
 // ============================================================================
 
-/// For a Rex hardfork, all three block-level field initializers must be set to their constants.
-/// Deleting any initializer drops back to `..limits` (== `no_limits()` => `u64::MAX` for
-/// state-growth, and the same `MiniRex` constants for data/kv), so asserting the exact value kills
-/// the field-deletion mutants on lines 396/397/398.
+/// For a Rex spec, all three block-level fields must be set to their constants. A dropped
+/// assignment leaves the `no_limits()` value (`u64::MAX`), so asserting the exact value kills it.
 #[test]
 fn test_block_limits_from_rex_sets_all_three_block_fields() {
-    let limits = BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::Rex4, 50_000_000);
+    let limits = BlockLimits::from_spec(MegaSpecId::REX4, 50_000_000);
 
     assert_eq!(
         limits.block_txs_data_limit,
@@ -171,13 +169,13 @@ fn test_block_limits_from_rex_sets_all_three_block_fields() {
     assert_eq!(limits.block_gas_limit, 50_000_000, "block gas limit not applied");
 }
 
-/// For the `MiniRex` arm, `block_txs_data_limit` and `block_kv_update_limit` are set to the
-/// `MiniRex` constants while `block_state_growth_limit` stays at the `no_limits()` default
-/// (`u64::MAX`). Asserting the exact data/kv values kills the field-deletion mutants on lines
-/// 402/403; the state-growth assertion pins the arm's distinct shape.
+/// For `MINI_REX`, `block_txs_data_limit` and `block_kv_update_limit` are set to the `MiniRex`
+/// constants while `block_state_growth_limit` stays at the `no_limits()` default (`u64::MAX`).
+/// Asserting the exact data/kv values kills a dropped assignment; the state-growth assertion pins
+/// the spec's distinct shape.
 #[test]
 fn test_block_limits_from_mini_rex_sets_data_and_kv_fields() {
-    let limits = BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::MiniRex, 30_000_000);
+    let limits = BlockLimits::from_spec(MegaSpecId::MINI_REX, 30_000_000);
 
     assert_eq!(
         limits.block_txs_data_limit,
@@ -205,16 +203,16 @@ fn test_block_limits_from_mini_rex_sets_data_and_kv_fields() {
 /// `is_*_active_at_timestamp` can be probed both before and at activation.
 fn staged_config() -> MegaHardforkConfig {
     MegaHardforkConfig::new()
-        .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
-        .with(MegaHardfork::MiniRex1, ForkCondition::Timestamp(200))
-        .with(MegaHardfork::MiniRex2, ForkCondition::Timestamp(300))
-        .with(MegaHardfork::Rex, ForkCondition::Timestamp(400))
-        .with(MegaHardfork::Rex1, ForkCondition::Timestamp(500))
-        .with(MegaHardfork::Rex2, ForkCondition::Timestamp(600))
-        .with(MegaHardfork::Rex3, ForkCondition::Timestamp(700))
-        .with(MegaHardfork::Rex4, ForkCondition::Timestamp(800))
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(900))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(1000))
+        .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
+        .with_mega(MegaHardfork::MiniRex1, ForkCondition::Timestamp(200))
+        .with_mega(MegaHardfork::MiniRex2, ForkCondition::Timestamp(300))
+        .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(400))
+        .with_mega(MegaHardfork::Rex1, ForkCondition::Timestamp(500))
+        .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(600))
+        .with_mega(MegaHardfork::Rex3, ForkCondition::Timestamp(700))
+        .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(800))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(900))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(1000))
 }
 
 /// Each `is_*_active_at_timestamp` returns `true` at/after activation and `false` before, on a
@@ -290,18 +288,18 @@ fn test_hardfork_schedule_mainnet_arm_returns_mainnet_schedule() {
     // MiniRex1 activation timestamp is mainnet-specific (1764845637), differs from the genesis
     // activation of the all-activated fallback.
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        expected.get(MegaHardfork::MiniRex1),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        expected.mega_fork_activation(MegaHardfork::MiniRex1),
         "mainnet arm did not return the mainnet schedule"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        Some(&ForkCondition::Timestamp(1764845637)),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        ForkCondition::Timestamp(1764845637),
         "mainnet MiniRex1 activation timestamp changed"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::Rex5),
-        Some(&ForkCondition::Timestamp(1780632000)),
+        from_dispatch.mega_fork_activation(MegaHardfork::Rex5),
+        ForkCondition::Timestamp(1780632000),
         "mainnet Rex5 activation timestamp changed"
     );
 }
@@ -315,19 +313,19 @@ fn test_hardfork_schedule_testnet_arm_returns_testnet_schedule() {
     let expected = testnet_hardforks();
 
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        expected.get(MegaHardfork::MiniRex1),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        expected.mega_fork_activation(MegaHardfork::MiniRex1),
         "testnet arm did not return the testnet schedule"
     );
     // Testnet disables MiniRex1 (Never) — the all-activated fallback would activate it at genesis.
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        Some(&ForkCondition::Never),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        ForkCondition::Never,
         "testnet MiniRex1 should be Never"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::Rex5),
-        Some(&ForkCondition::Timestamp(1780459200)),
+        from_dispatch.mega_fork_activation(MegaHardfork::Rex5),
+        ForkCondition::Timestamp(1780459200),
         "testnet Rex5 activation timestamp changed"
     );
 }
