@@ -17,7 +17,7 @@ use mega_evm::{
     sandbox::trace::{SandboxTracer, SharedTracingInspector},
     MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
-use mega_executor::{spec_id_at, MegaBlockExecutionCtx};
+use mega_executor::{spec_id_at, ChainConfig, MegaBlockExecutionCtx};
 use state_test::types::MegaEnv;
 use tracing::{debug, error, info, trace};
 
@@ -26,13 +26,13 @@ use op_alloy_rpc_types::Transaction;
 use crate::{
     cache::warn_user,
     common::{
-        cfg_env, external_envs_from, log_execution_result, parse_spec, print_run_artifacts,
+        external_envs_from, log_execution_result, parse_spec, print_run_artifacts,
         print_transaction_report, BuildProviderOutput, EvmeExternalEnvs, EvmeOutcome,
         ExecutionSummary, ExtEnvArgs, ExternalEnvSnapshot, OpTxReceipt, OutputArgs, OverriddenTx,
         RpcArgs, RpcCacheStore, StateDumpArgs, TraceArgs, TxOverrideArgs, TxOverrides,
         VerificationCounts,
     },
-    replay::{get_hardfork_config, ReplayHardforks},
+    replay::ReplayHardforks,
 };
 
 use super::{
@@ -990,18 +990,17 @@ impl Cmd {
         // synthesized schedule drives the pre-block predeploys and the block-level limits too, so
         // the replay is a coherent what-if rather than a mix of the historical setup with forced
         // semantics.
-        let chain_hardforks = get_hardfork_config(ctx.chain_id);
+        let chain = ChainConfig::from_chain_id(ctx.chain_id);
         let spec_override = self.resolve_spec_override()?;
         if let Some(spec_override) = spec_override {
             info!(spec_override = %spec_override, "Overriding EVM spec");
         }
-        let hardforks = ReplayHardforks::resolve(&chain_hardforks, spec_override);
+        let hardforks = ReplayHardforks::resolve(&chain.hardforks, spec_override);
         let spec = spec_id_at(&hardforks, ctx.block.header.timestamp());
         debug!(chain_id = ctx.chain_id, spec = %spec, "Chain configuration");
 
-        let block_env = world::retrieve_block_env(&ctx.block)?;
-        trace!(?block_env, "Block environment built");
-        let evm_env = EvmEnv::new(cfg_env(ctx.chain_id, spec), block_env);
+        let evm_env = world::retrieve_block_env(&ctx.block, &chain, spec)?;
+        trace!(block_env = ?evm_env.block_env, "Block environment built");
 
         // A pending transaction has no receipt yet, so the fidelity gate cannot
         // run; fail clearly here, ahead of the receipt lookup, where the missing

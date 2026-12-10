@@ -42,11 +42,10 @@ use alloy_primitives::{Bytes, B256};
 use alloy_provider::Provider;
 use alloy_rpc_types_eth::{Block, BlockId};
 use mega_evm::{
-    alloy_evm::EvmEnv,
     revm::{context::result::ExecutionResult, inspector::NoOpInspector, DatabaseRef},
     MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
-use mega_executor::spec_id_at;
+use mega_executor::{spec_id_at, ChainConfig};
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::{OpTransactionReceipt, Transaction};
 use serde::Serialize;
@@ -56,10 +55,10 @@ use tracing::{debug, info, warn};
 
 use crate::{
     common::{
-        cfg_env, print_transaction_report, BatchExitFloor, BatchFailureCounts, EvmeExternalEnvs,
+        print_transaction_report, BatchExitFloor, BatchFailureCounts, EvmeExternalEnvs,
         ExecutionSummary, ExitCode, OpTxReceipt, VerificationCounts,
     },
-    replay::{get_hardfork_config, ReplayHardforks},
+    replay::ReplayHardforks,
 };
 
 use super::{
@@ -1200,13 +1199,13 @@ where
         mega_env: fixture::mega_env_snapshot(&external_envs),
     });
 
-    let hardforks = get_hardfork_config(chain_id);
+    let chain = ChainConfig::from_chain_id(chain_id);
+    let hardforks = &chain.hardforks;
     let timestamp = block.header.timestamp();
-    let spec = spec_id_at(&hardforks, timestamp);
+    let spec = spec_id_at(hardforks, timestamp);
     debug!(block = number, chain_id, spec = %spec, "Block configuration");
 
-    let cfg = cfg_env(chain_id, spec);
-    let block_env = match world::retrieve_block_env(&block) {
+    let evm_env = match world::retrieve_block_env(&block, &chain, spec) {
         Ok(env) => env,
         Err(e) => {
             return BlockReplayOutcome::ordered(
@@ -1217,13 +1216,12 @@ where
             );
         }
     };
-    let executed_spec = cfg.spec;
-    let evm_env = EvmEnv::new(cfg, block_env);
+    let executed_spec = evm_env.cfg_env.spec;
 
     // A batch replays the chain's own schedule, so a block older than its first hardfork fails
     // here for want of limits to execute under.
     let block_ctx =
-        match world::block_ctx(&ReplayHardforks::Chain(&hardforks), &block, parent_block.hash()) {
+        match world::block_ctx(&ReplayHardforks::Chain(hardforks), &block, parent_block.hash()) {
             Ok(block_ctx) => block_ctx,
             Err(message) => {
                 return BlockReplayOutcome::ordered(
@@ -1258,7 +1256,7 @@ where
     let run = kernel::execute_until_targets(
         provider,
         kernel::MinedBlockRun {
-            hardforks: &hardforks,
+            hardforks,
             external_envs,
             block_ctx,
             evm_env,
@@ -1296,7 +1294,7 @@ where
     // Judged before the harvest consumes the run: the verdict reads the whole
     // block the kernel handed back, or why it could not.
     let (block_report, block_floor) = if verify_block {
-        let (report, floor) = verify_executed_block(&block, &loop_outcome, &finish);
+        let (report, floor) = verify_executed_block(&block, &chain, &loop_outcome, &finish);
         (Some(report), floor)
     } else {
         (None, None)
@@ -1521,6 +1519,7 @@ fn attribute_unreported(
 /// class floors the run's exit so it cannot pass as a clean run.
 fn verify_executed_block<D>(
     block: &Block<Transaction>,
+    chain: &ChainConfig,
     loop_outcome: &kernel::LoopOutcome,
     finish: &kernel::FinishOutcome<D>,
 ) -> (BlockReport, Option<BatchErrorKind>) {
@@ -1528,7 +1527,8 @@ fn verify_executed_block<D>(
         |message: String| BlockReport::answered(block, BlockVerification::unavailable(message));
     match (loop_outcome, finish) {
         (_, kernel::FinishOutcome::Harvested { whole_block: Some(whole), .. }) => {
-            (judge_block(block, &whole.transactions, &BlockSummary::of(whole)), None)
+            let summary = BlockSummary::of(whole, chain, block.header.timestamp());
+            (judge_block(block, &whole.transactions, &summary), None)
         }
         (kernel::LoopOutcome::Aborted { error, .. }, _) => {
             (unavailable(format!("the block body did not execute in full: {error}")), None)

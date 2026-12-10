@@ -768,12 +768,12 @@ mod tests {
     use alloy_rpc_types_eth::Block;
     use clap::Parser;
     use mega_evm::revm::inspector::NoOpInspector;
-    use mega_executor::spec_id_at;
+    use mega_executor::{spec_id_at, ChainConfig};
 
     use super::*;
     use crate::{
-        common::{cfg_env, OpProvider, RpcArgs},
-        replay::{get_hardfork_config, world, ReplayHardforks},
+        common::{OpProvider, RpcArgs},
+        replay::{world, ReplayHardforks},
     };
 
     /// The transaction the committed offline capture can replay.
@@ -880,11 +880,11 @@ mod tests {
         body.push(target);
         let targets = HashSet::from([body.len() - 1]);
 
-        let chain_id = 4326;
-        let chain = get_hardfork_config(chain_id);
-        let hardforks = ReplayHardforks::Chain(&chain);
+        let chain = ChainConfig::from_chain_id(4326);
+        let hardforks = ReplayHardforks::Chain(&chain.hardforks);
         let spec = spec_id_at(&hardforks, block.header.timestamp());
-        let block_env = world::retrieve_block_env(block).expect("the header builds a block env");
+        let evm_env =
+            world::retrieve_block_env(block, &chain, spec).expect("the header builds a block env");
         let run = execute_until_targets(
             provider,
             MinedBlockRun {
@@ -892,7 +892,7 @@ mod tests {
                 external_envs: EvmeExternalEnvs::new(),
                 block_ctx: world::block_ctx(&hardforks, block, parent.hash())
                     .expect("a fork is active"),
-                evm_env: EvmEnv::new(cfg_env(chain_id, spec), block_env),
+                evm_env,
                 inspector: NoOpInspector,
                 fork_block: BLOCK - 1,
                 identity: BlockIdentity {
