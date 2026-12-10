@@ -1,23 +1,22 @@
-//! Value/behavioral tests that close surviving mutants in `crates/mega-evm/src/block/executor.rs`
-//! and `crates/mega-evm/src/external/`.
+//! Value/behavioral tests that close surviving mutants in
+//! `crates/mega-executor/src/evm/executor.rs` and `crates/mega-evm/src/external/`.
 //!
 //! The `src/**` modules carry inline `#[cfg(test)] mod tests`, but those unit tests are not
 //! exercised by the mutation run (which builds the integration test targets). These integration
 //! tests re-assert the same invariants through the crate's public / `test-utils`-gated API.
 //!
 //! Covered survivors:
-//! * `block/executor.rs:70` — `Debug::fmt` replaced with `Ok(Default::default())`. The real impl
-//!   writes the struct name; the mutant writes nothing. We pin the formatted output.
-//! * `block/executor.rs:297` — `post_execution_changes -> Ok(vec![])`. The real body *always*
-//!   pushes exactly one `PostBlock(BalanceIncrements)` outcome (because
+//! * `executor.rs:85` — `Debug::fmt` replaced with `Ok(Default::default())`. The real impl writes
+//!   the struct name; the mutant writes nothing. We pin the formatted output.
+//! * `executor.rs:388` — `post_execution_changes -> Ok(vec![])`. The real body *always* pushes
+//!   exactly one `PostBlock(BalanceIncrements)` outcome (because
 //!   `eips::transact_balance_increments` unconditionally returns `Some(state)`), so a fresh
 //!   executor's `post_execution_changes()` returns a length-1 vec. The mutant returns length 0.
-//! * `block/executor.rs:496` — `get_accessed_bucket_ids -> vec![]` and `->
-//!   vec![Default::default()]` (i.e. `vec![0]`). After a transaction that performs an `SSTORE`
-//!   (zero→non-zero), the dynamic storage gas tracker records the slot's bucket id. With
-//!   `TestExternalEnvs`'s default `SimpleBucketHasher`, that id lies in `[NUM_META_BUCKETS,
-//!   NUM_BUCKETS)` (≥ `65_536`), so the returned set is non-empty and never `{0}` — killing both
-//!   variants.
+//! * `executor.rs:761` — `get_accessed_bucket_ids -> vec![]` and `-> vec![Default::default()]`
+//!   (i.e. `vec![0]`). After a transaction that performs an `SSTORE` (zero→non-zero), the dynamic
+//!   storage gas tracker records the slot's bucket id. With `TestExternalEnvs`'s default
+//!   `SimpleBucketHasher`, that id lies in `[NUM_META_BUCKETS, NUM_BUCKETS)` (≥ `65_536`), so the
+//!   returned set is non-empty and never `{0}` — killing both variants.
 //! * `external/hasher/fallback.rs:{109,112,120}` — value-changing mutations in
 //!   `DeterministicHasher::write`. `AHashBucketHasher` is the public, production-compatible hasher
 //!   whose contract is to reproduce SPECIFIC bucket ids matching the `salt` crate. We pin known
@@ -122,7 +121,7 @@ macro_rules! build_executor {
 }
 
 // ============================================================================
-// block/executor.rs:70 — Debug::fmt
+// executor.rs:85 — Debug::fmt
 // ============================================================================
 
 /// `Debug` for `MegaBlockExecutor` must write the struct name. The mutant returns `Ok(())`
@@ -142,7 +141,7 @@ fn test_block_executor_debug_writes_struct_name() {
 }
 
 // ============================================================================
-// block/executor.rs:297 — post_execution_changes
+// executor.rs:388 — post_execution_changes
 // ============================================================================
 
 /// `post_execution_changes` always produces exactly one `PostBlock(BalanceIncrements)` outcome,
@@ -173,7 +172,7 @@ fn test_post_execution_changes_yields_balance_increment_outcome() {
 }
 
 // ============================================================================
-// block/executor.rs:496 — get_accessed_bucket_ids
+// executor.rs:761 — get_accessed_bucket_ids
 // ============================================================================
 
 /// A contract that writes a non-zero value to a previously-zero storage slot, then stops.

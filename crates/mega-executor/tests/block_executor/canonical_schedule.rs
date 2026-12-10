@@ -1,5 +1,5 @@
-//! Pins the canonical per-chain schedules (`block/chain.rs`) to the activation timestamps
-//! published in `docs/spec/upgrades/overview.md`.
+//! Pins the canonical per-chain schedules (`crates/mega-hardforks/src/chain.rs`) to the activation
+//! timestamps published in `docs/spec/upgrades/overview.md`.
 //!
 //! The two are separate copies of the same numbers: the overview is what operators and
 //! integrators read, the schedule is what `mega-evme replay` executes. A digit mistyped in
@@ -138,12 +138,12 @@ fn test_canonical_schedules_match_published_activation_timestamps() {
         assert_eq!(
             testnet.mega_fork_activation(*fork),
             expected(doc.testnet),
-            "{label}: testnet schedule in block/chain.rs disagrees with overview.md"
+            "{label}: testnet schedule in mega-hardforks chain.rs disagrees with overview.md"
         );
         assert_eq!(
             mainnet.mega_fork_activation(*fork),
             expected(doc.mainnet),
-            "{label}: mainnet schedule in block/chain.rs disagrees with overview.md"
+            "{label}: mainnet schedule in mega-hardforks chain.rs disagrees with overview.md"
         );
     }
 }

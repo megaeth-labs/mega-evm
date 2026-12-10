@@ -1,6 +1,7 @@
-//! Value/behavioral tests that close surviving mutants in `crates/mega-evm/src/block/`.
+//! Value/behavioral tests that close surviving mutants in the block-execution sources of
+//! `crates/mega-executor/src/evm/` and `crates/mega-hardforks/src/`.
 //!
-//! The `src/block/*` modules carry inline `#[cfg(test)] mod tests`, but those unit tests are not
+//! Those modules carry inline `#[cfg(test)] mod tests`, but those unit tests are not
 //! exercised by the mutation run (which builds the integration test targets). These integration
 //! tests re-assert the same invariants through the crate's public API, using exact-value
 //! assertions (never `> 0`, so the `-> 1` constant-return mutants die too).
@@ -12,8 +13,9 @@
 //! * `limit.rs` — `BlockLimits::from_hardfork_and_block_gas_limit` per-field initializers (deleting
 //!   a field initializer makes it fall back to `..limits`, i.e. a different value).
 //! * `hardfork.rs` — `MegaHardforks::is_*_active_at_timestamp` (`-> false` mutants).
-//! * `chain.rs` — `hardfork_schedule` mainnet / testnet match arms (deleting an arm falls through
-//!   to the all-activated fallback, which has different activation conditions).
+//! * `chain.rs` — `known_hardfork_schedule` mainnet / testnet match arms, reached through
+//!   `hardfork_schedule` (deleting an arm falls through to the all-activated fallback, which has
+//!   different activation conditions).
 
 use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
 use alloy_hardforks::ForkCondition;
@@ -51,7 +53,7 @@ fn legacy_envelope() -> MegaTxEnvelope {
 }
 
 // ============================================================================
-// block/helpers.rs — MegaTransactionExt accessors
+// crates/mega-executor/src/evm/helpers.rs — MegaTransactionExt accessors
 // ============================================================================
 
 /// `MegaTxEnvelope::tx_size`/`estimated_da_size` must return the real encoded sizes (well above 1),
@@ -140,13 +142,13 @@ fn test_enriched_mega_tx_ext_returns_stored_fields_not_recomputed() {
 }
 
 // ============================================================================
-// block/limit.rs — BlockLimits::from_hardfork_and_block_gas_limit
+// crates/mega-executor/src/evm/limit.rs — BlockLimits::from_hardfork_and_block_gas_limit
 // ============================================================================
 
 /// For a Rex hardfork, all three block-level field initializers must be set to their constants.
 /// Deleting any initializer drops back to `..limits` (== `no_limits()` => `u64::MAX` for
 /// state-growth, and the same `MiniRex` constants for data/kv), so asserting the exact value kills
-/// the field-deletion mutants on lines 399/400/401.
+/// the field-deletion mutants on lines 396/397/398.
 #[test]
 fn test_block_limits_from_rex_sets_all_three_block_fields() {
     let limits = BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::Rex4, 50_000_000);
@@ -172,7 +174,7 @@ fn test_block_limits_from_rex_sets_all_three_block_fields() {
 /// For the `MiniRex` arm, `block_txs_data_limit` and `block_kv_update_limit` are set to the
 /// `MiniRex` constants while `block_state_growth_limit` stays at the `no_limits()` default
 /// (`u64::MAX`). Asserting the exact data/kv values kills the field-deletion mutants on lines
-/// 405/406; the state-growth assertion pins the arm's distinct shape.
+/// 402/403; the state-growth assertion pins the arm's distinct shape.
 #[test]
 fn test_block_limits_from_mini_rex_sets_data_and_kv_fields() {
     let limits = BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::MiniRex, 30_000_000);
@@ -196,7 +198,7 @@ fn test_block_limits_from_mini_rex_sets_data_and_kv_fields() {
 }
 
 // ============================================================================
-// block/hardfork.rs — is_*_active_at_timestamp
+// crates/mega-hardforks/src/hardfork.rs — is_*_active_at_timestamp
 // ============================================================================
 
 /// Build a config where every named fork activates at a distinct, increasing timestamp so each
@@ -218,11 +220,11 @@ fn staged_config() -> MegaHardforkConfig {
 /// Each `is_*_active_at_timestamp` returns `true` at/after activation and `false` before, on a
 /// complete ordered ladder (where the position-projected predicates coincide with the activation
 /// events). This kills the `-> false` mutants on the predicate bodies in
-/// `crates/mega-evm/src/block/hardfork.rs` at the lines referenced below.
+/// `crates/mega-hardforks/src/hardfork.rs` at the lines referenced below.
 ///
 /// Every predicate is probed on **both** sides of its own activation, which is what pins the
-/// spec each one projects. A behavior-introducing predicate's body is
-/// `spec_id(t).reaches(MegaSpecId::X)`, so shifting `X` one rung either way is a
+/// fork each one projects. A behavior-introducing predicate's body is
+/// `self.has_reached(MegaHardfork::X, t)`, so shifting `X` one fork either way is a
 /// live mutation: shifting down makes the predicate fire at the rung below (caught by the
 /// `false` assertion one second early), shifting up makes it stop firing at its own rung (caught
 /// by the `true` assertion). A one-sided probe kills neither direction.
@@ -230,50 +232,50 @@ fn staged_config() -> MegaHardforkConfig {
 fn test_hardfork_activation_predicates_are_true_at_activation() {
     let cfg = staged_config();
 
-    // MiniRex (hardfork.rs:189) — spec-introducing (MINI_REX). Shifting down lands on
-    // EQUIVALENCE, which is enabled at every timestamp, so only the `false` side catches it.
+    // MiniRex (hardfork.rs:226) — the first fork, so it can only shift up, which the `true`
+    // side catches.
     assert!(!cfg.is_mini_rex_active_at_timestamp(99));
     assert!(cfg.is_mini_rex_active_at_timestamp(100));
 
-    // MiniRex1 (hardfork.rs:200) — alias fork, raw event query.
+    // MiniRex1 (hardfork.rs:237) — alias fork, raw event query.
     assert!(!cfg.is_mini_rex_1_active_at_timestamp(199));
     assert!(cfg.is_mini_rex_1_active_at_timestamp(200));
 
-    // MiniRex2 (hardfork.rs:210) — alias fork, raw event query.
+    // MiniRex2 (hardfork.rs:247) — alias fork, raw event query.
     assert!(!cfg.is_mini_rex_2_active_at_timestamp(299));
     assert!(cfg.is_mini_rex_2_active_at_timestamp(300));
 
-    // Rex (hardfork.rs:217).
+    // Rex (hardfork.rs:254).
     assert!(!cfg.is_rex_active_at_timestamp(399));
     assert!(cfg.is_rex_active_at_timestamp(400));
 
-    // Rex1 (hardfork.rs:224).
+    // Rex1 (hardfork.rs:261).
     assert!(!cfg.is_rex_1_active_at_timestamp(499));
     assert!(cfg.is_rex_1_active_at_timestamp(500));
 
-    // Rex2 (hardfork.rs:231).
+    // Rex2 (hardfork.rs:268).
     assert!(!cfg.is_rex_2_active_at_timestamp(599));
     assert!(cfg.is_rex_2_active_at_timestamp(600));
 
-    // Rex3 (hardfork.rs:238).
+    // Rex3 (hardfork.rs:275).
     assert!(!cfg.is_rex_3_active_at_timestamp(699));
     assert!(cfg.is_rex_3_active_at_timestamp(700));
 
-    // Rex4 (hardfork.rs:245).
+    // Rex4 (hardfork.rs:282).
     assert!(!cfg.is_rex_4_active_at_timestamp(799));
     assert!(cfg.is_rex_4_active_at_timestamp(800));
 
-    // Rex5 (hardfork.rs:252).
+    // Rex5 (hardfork.rs:289).
     assert!(!cfg.is_rex_5_active_at_timestamp(899));
     assert!(cfg.is_rex_5_active_at_timestamp(900));
 
-    // Rex6 (hardfork.rs:259).
+    // Rex6 (hardfork.rs:296).
     assert!(!cfg.is_rex_6_active_at_timestamp(999));
     assert!(cfg.is_rex_6_active_at_timestamp(1000));
 }
 
 // ============================================================================
-// block/chain.rs — hardfork_schedule match arms
+// crates/mega-hardforks/src/chain.rs — known_hardfork_schedule match arms
 // ============================================================================
 
 /// Deleting the `MAINNET_CHAIN_ID` arm makes `hardfork_schedule(4326)` fall through to the
@@ -331,26 +333,25 @@ fn test_hardfork_schedule_testnet_arm_returns_testnet_schedule() {
 }
 
 // ============================================================================
-// block/limit.rs — BlockLimiter
+// crates/mega-executor/src/evm/limit.rs — BlockLimiter
 // ============================================================================
 //
-// `BlockLimiter` (`pub`, re-exported via `block::*`) is constructed directly with
+// `BlockLimiter` (`pub`, re-exported at the crate root) is constructed directly with
 // `BlockLimiter::new(BlockLimits)` and its `pub` usage counters are written directly,
-// mirroring the inline `#[cfg(test)]` pattern at `limit.rs:1027+`. We start from
+// mirroring the inline `#[cfg(test)]` pattern at `limit.rs:960+`. We start from
 // `BlockLimits::no_limits()` (every limit == `u64::MAX`) and tighten exactly the one
 // dimension under test, so the other clauses/checks cannot interfere.
 //
 // Covered survivors:
-// * `pre_execution_check` boundary `>` checks (778/789/802/839): an at-limit value must return `Ok`
+// * `pre_execution_check` boundary `>` checks (775/786/799/836): an at-limit value must return `Ok`
 //   (kills both `>`→`==` and `>`→`>=`, which error at equality); a strictly over-limit value must
 //   return the expected `Err`.
 // * `post_execution_update_raw` deposit branch (`if !is_deposit`): a non-deposit call must advance
 //   `block_da_size_used`; a deposit call must not. A `!`-dropping mutant inverts both.
-// * `is_block_limit_reached` (1011-1019): one per-dimension test with only that dimension at `used
-//   == limit` (others strictly below) asserting `true` kills that clause's `>=`→`<` and the
-//   adjacent `||`→`&&` (only one true clause ⇒ `&&` collapses to false); an all-below test
-//   asserting `false` kills the whole-fn `->true`, and the per-dimension trues kill the whole-fn
-//   `->false`.
+// * `is_block_limit_reached` (949-954): one per-dimension test with only that dimension at `used ==
+//   limit` (others strictly below) asserting `true` kills that clause's `>=`→`<` and the adjacent
+//   `||`→`&&` (only one true clause ⇒ `&&` collapses to false); an all-below test asserting `false`
+//   kills the whole-fn `->true`, and the per-dimension trues kill the whole-fn `->false`.
 
 use alloy_primitives::B256;
 use mega_executor::BlockLimiter;
@@ -359,7 +360,7 @@ use mega_executor::BlockLimiter;
 // pre_execution_check boundaries
 // ---------------------------------------------------------------------------
 
-/// 778:22 (`gas_limit > self.limits.tx_gas_limit`). A gas limit *equal* to the per-tx cap must
+/// 775:22 (`gas_limit > self.limits.tx_gas_limit`). A gas limit *equal* to the per-tx cap must
 /// pass (kills `>`→`==` and `>`→`>=`, which both error at equality); one over must error.
 #[test]
 fn test_pre_execution_check_tx_gas_limit_boundary() {
@@ -379,7 +380,7 @@ fn test_pre_execution_check_tx_gas_limit_boundary() {
     );
 }
 
-/// 789:58 (`block_gas_used + gas_limit > block_gas_limit`). With `block_gas_used == 0`, a
+/// 786:58 (`block_gas_used + gas_limit > block_gas_limit`). With `block_gas_used == 0`, a
 /// `gas_limit` exactly equal to `block_gas_limit` must pass (kills `>`→`>=`); one over errors.
 #[test]
 fn test_pre_execution_check_block_gas_boundary() {
@@ -399,7 +400,7 @@ fn test_pre_execution_check_block_gas_boundary() {
     );
 }
 
-/// 802:20 (`tx_size > self.limits.tx_encode_size_limit`). A `tx_size` equal to the cap must pass
+/// 799:20 (`tx_size > self.limits.tx_encode_size_limit`). A `tx_size` equal to the cap must pass
 /// (kills `>`→`==` and `>`→`>=`); one over errors.
 #[test]
 fn test_pre_execution_check_tx_size_boundary() {
@@ -419,9 +420,9 @@ fn test_pre_execution_check_tx_size_boundary() {
     );
 }
 
-/// 839:64 (`da_size + block_da_size_used > block_da_size_limit`). With `block_da_size_used == 0`,
+/// 836:64 (`da_size + block_da_size_used > block_da_size_limit`). With `block_da_size_used == 0`,
 /// a non-deposit `da_size` equal to `block_da_size_limit` must pass (kills `>`→`>=`); one over
-/// errors. (`tx_da_size_limit` stays `u64::MAX`, so the per-tx da check at 828 never triggers.)
+/// errors. (`tx_da_size_limit` stays `u64::MAX`, so the per-tx da check at 825 never triggers.)
 #[test]
 fn test_pre_execution_check_block_da_size_boundary() {
     let mut limits = BlockLimits::no_limits();
@@ -465,7 +466,7 @@ fn test_post_execution_update_raw_da_gated_by_deposit_flag() {
 }
 
 // ---------------------------------------------------------------------------
-// is_block_limit_reached — per-dimension boundary + all-clause OR (1011-1019)
+// is_block_limit_reached — per-dimension boundary + all-clause OR (949-954)
 // ---------------------------------------------------------------------------
 
 /// All counters strictly below their limits ⇒ `false`. Kills the whole-fn `->true` mutant.
