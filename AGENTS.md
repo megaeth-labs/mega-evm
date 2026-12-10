@@ -107,10 +107,10 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
 ### Hardforks and Block Execution (`crates/mega-hardforks/`, `crates/mega-executor/`)
 
 - **`mega-hardforks`** — Hardfork identities and schedules, with no EVM dependency.
-  `MegaHardfork`, the fork-order `MegaHardforks` trait (`has_reached`, the `is_<fork>_active_at_timestamp` predicates, `validate_schedule`), `MegaHardforkConfig`, and the per-fork params (`HardforkParams`, `SequencerRegistryConfig`, `SequencerRegistryRex6Config`).
-  `chain.rs` is the single source of truth for the mainnet/testnet chain IDs and activation-timestamp schedules (`MAINNET_CHAIN_ID`, `TESTNET_CHAIN_ID`, `mainnet_hardforks()`, `testnet_hardforks()`, `known_hardfork_schedule(chain_id)`); look there to find or change when a fork activates on a given chain.
+  `MegaHardfork`, the fork-order `MegaHardforks` trait (`has_reached`, the `is_<fork>_active_at_timestamp` predicates, `validate_schedule`), `MegaHardforkConfig`, and the per-fork params (`SequencerRegistryConfig`, `SequencerRegistryRex6Config`), validated by their constructors and read through typed `MegaHardforks` methods.
+  `chain.rs` is the single source of truth for the mainnet/testnet chain IDs and activation-timestamp schedules (`MAINNET_CHAIN_ID`, `TESTNET_CHAIN_ID`, `mainnet_hardforks()`, `testnet_hardforks()`, `known_hardfork_schedule(chain_id)`, and `hardfork_schedule(chain_id)`, which falls back to `all_activated_hardforks()` for unknown chains); look there to find or change when a fork activates on a given chain.
 - **`mega-executor`** — How a `MegaETH` block is executed.
-  Its engine-neutral modules (`config`, `env`, `roots`, `header`, `commitment`) build without an EVM; the `evm` feature (on by default) adds `evm/`: the block executor, its factory, block-level limit enforcement, the fork→spec mapping in `evm/spec.rs` (`hardfork_to_spec_id`, `spec_id_at`, and `hardfork_schedule(chain_id)`, which falls back to `all_activated_hardforks()` for unknown chains), and the block-level entry points in `evm/run.rs` (`build_evm_env`, `build_block_on_state` and `replay_block_on_state` over a caller-owned `State`, their owned-database wrappers `build_block` and `replay_block`, and `execute_single_tx`), thin wrappers over the stepwise executor.
+  Its engine-neutral modules (`config`, `env`, `roots`, `header`, `commitment`) build without an EVM; the `evm` feature (on by default) adds `evm/`: the block executor, its factory, block-level limit enforcement, the fork→spec mapping in `evm/spec.rs` (`hardfork_to_spec_id`, `spec_id_at`), and the block-level entry points in `evm/run.rs` (`build_evm_env`, `build_block_on_state` and `replay_block_on_state` over a caller-owned `State`, their owned-database wrappers `build_block` and `replay_block`, and `execute_single_tx`), thin wrappers over the stepwise executor.
   The unknown-chain fallback pins a named fork (currently `Rex6`) rather than following the latest one, so introducing a spec does not move chains that run from genesis; advancing that pin is a deliberate edit made when a spec is sealed.
   Forks map 1:1 onto an ascending spec ladder (pinned at compile time by `climbs_the_spec_ladder` and `alias_set_matches_specs`), so the resolved spec is monotone; rollbacks are alias specs (`MINI_REX_1`, `MINI_REX_2`) whose `behavior()` projects to an earlier spec.
   One value, two projections that must not be confused: `is_enabled` compares behavior and gates EVM semantics (rolls back in alias windows); `reaches` compares ladder position and gates one-way chain setup such as predeploys and pre-block rules (never rolls back).
@@ -340,9 +340,9 @@ When the agent is requested to implement a new feature or bug fix, it should con
   Never change what an existing stable spec does.
 - **System contract changes require a new spec.**
   Do not modify system contract Solidity sources or their Rust integration without also introducing a new spec for backward compatibility.
-- **Override `HardforkParams::validate()` for every new params type.**
-  The default implementation accepts any value silently.
-  Override it with field-level invariant checks (e.g., non-zero addresses) so that `with_params()` panics loudly at chain-config load time rather than allowing the error to surface at the first block where the fork activates.
+- **Validate every new params type in its constructor.**
+  Give it a `new` returning `Result<_, ParamsError>` with field-level invariant checks (e.g., non-zero addresses), and use non-zero types where possible, so an invalid value fails at chain-config load time rather than at the first block where the fork activates.
+  Read it through a typed accessor on `MegaHardforks`.
   Also register the fork-requires-params rule in `MegaHardforks::validate_schedule` so a schedule that activates the fork without its params fails validation, not the fork's first block.
 - **Reset new per-transaction state in `MegaContext::discard_tx`.**
   An embedder that catches a panic out of transaction execution calls `MegaBlockExecutor::discard_transaction` (which forwards to `MegaEvm::discard_tx`) before the next transaction, because the unwind skips the handler's own cleanup.

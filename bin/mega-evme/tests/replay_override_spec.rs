@@ -379,9 +379,8 @@ async fn test_override_downgrade_switches_the_predeploy_version() {
 /// A forced spec needs the chain's parameters for every fork it activates. Where
 /// the chain's schedule carries them the what-if runs; where it does not, the
 /// pre-block deploy fails closed with the missing-parameter error rather than
-/// inventing a value the chain never published. Mainnet carries the Rex5
-/// parameters but not the Rex6 ones, so which arm applies is read from the
-/// chain configuration instead of being assumed here.
+/// inventing a value the chain never published. Which arm applies is read from
+/// the chain configuration instead of being assumed here.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_override_needs_the_chain_params_of_every_fork_it_activates() {
     use mega_hardforks::MegaHardforks;
