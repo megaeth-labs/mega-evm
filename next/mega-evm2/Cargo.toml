@@ -12,7 +12,7 @@ publish = false
 op-evm2 = { workspace = true, features = ["std"] }
 
 # evm2
-evm2 = { workspace = true, features = ["std", "map-foldhash", "secp256k1", "portable", "blst", "c-kzg"] }
+evm2 = { workspace = true, features = ["std", "map-foldhash", "secp256k1", "portable", "blst"] }
 evm2-macros.workspace = true
 
 # alloy
