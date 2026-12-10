@@ -7,15 +7,19 @@
 use std::convert::Infallible;
 
 use alloy_consensus::{Signed, TxLegacy};
-use alloy_evm::{block::BlockExecutor, EvmEnv};
+use alloy_evm::{
+    block::{BlockExecutionError, BlockExecutor, BlockValidationError},
+    EvmEnv,
+};
 use alloy_hardforks::ForkCondition;
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use alloy_sol_types::SolCall;
 use mega_evm::{
-    test_utils::MemoryDatabase, IOracle, ISequencerRegistry, MegaEvmFactory, MegaSpecId,
-    MegaTxEnvelope, TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
-    SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE, SEQUENCER_REGISTRY_CODE_HASH,
+    test_utils::{ErrorInjectingDatabase, InjectedDbError, MemoryDatabase},
+    IOracle, ISequencerRegistry, MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
+    MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS, SEQUENCER_REGISTRY_ADDRESS,
+    SEQUENCER_REGISTRY_CODE, SEQUENCER_REGISTRY_CODE_HASH,
 };
 use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
 use mega_hardforks::{MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig};
@@ -26,6 +30,7 @@ use mega_system_contracts::sequencer_registry::storage_slots::{
 use revm::{
     context::BlockEnv,
     database::State,
+    database_interface::bal::EvmDatabaseError,
     handler::EvmTr,
     state::{AccountInfo, Bytecode},
 };
@@ -617,4 +622,77 @@ fn test_admin_handoff_via_block_executor() {
         revm::Database::storage(&mut state, SEQUENCER_REGISTRY_ADDRESS, PENDING_ADMIN)
             .expect("read PENDING_ADMIN slot");
     assert_eq!(pending_slot, U256::ZERO, "_pendingAdmin must be cleared after acceptAdmin");
+}
+
+/// A registry validation failure (Rex6 active without `SequencerRegistryRex6Config`) rejects the
+/// block as `Validation(BlockHashContractCall)`, not as an internal error.
+#[test]
+fn test_registry_validation_failure_is_a_block_validation_error() {
+    let mut db = MemoryDatabase::default();
+    let mut state = State::builder().with_database(&mut db).build();
+    let evm_factory =
+        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
+    let chain_spec = MegaHardforkConfig::default()
+        .with_all_activated_through(Some(MegaHardfork::Rex6))
+        .with_params(sequencer_registry_config());
+    let block_executor_factory =
+        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
+    let block_ctx = MegaBlockExecutionCtx::new(
+        B256::ZERO,
+        Some(B256::ZERO),
+        Bytes::new(),
+        BlockLimits::no_limits(),
+    );
+    let mut evm_env = create_evm_env();
+    evm_env.cfg_env.spec = MegaSpecId::REX6;
+
+    let mut executor = block_executor_factory.create_executor(&mut state, block_ctx, evm_env);
+    let err = executor
+        .apply_pre_execution_changes()
+        .expect_err("Rex6 without SequencerRegistryRex6Config must fail");
+    match err {
+        BlockExecutionError::Validation(BlockValidationError::BlockHashContractCall {
+            message,
+        }) => {
+            assert_eq!(message, "Rex6 active but SequencerRegistryRex6Config not configured");
+        }
+        other => panic!("expected Validation(BlockHashContractCall), got: {other:?}"),
+    }
+}
+
+/// A database failure while reading the registry rejects the block as an internal error that
+/// keeps the database's own error as its typed cause.
+#[test]
+fn test_registry_database_failure_is_an_internal_error_with_the_db_cause() {
+    let mut db = ErrorInjectingDatabase::new(MemoryDatabase::default());
+    db.fail_on_account = Some(SEQUENCER_REGISTRY_ADDRESS);
+    let mut state = State::builder().with_database(&mut db).build();
+    let evm_factory =
+        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
+    let chain_spec = MegaHardforkConfig::default()
+        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_params(sequencer_registry_config());
+    let block_executor_factory =
+        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
+    let block_ctx = MegaBlockExecutionCtx::new(
+        B256::ZERO,
+        Some(B256::ZERO),
+        Bytes::new(),
+        BlockLimits::no_limits(),
+    );
+
+    let mut executor =
+        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+    let err = executor
+        .apply_pre_execution_changes()
+        .expect_err("a failed registry read must fail the block");
+    let BlockExecutionError::Internal(internal) = &err else {
+        panic!("expected an Internal error, got: {err:?}");
+    };
+    let Some(EvmDatabaseError::Database(cause)) =
+        internal.downcast_other::<EvmDatabaseError<InjectedDbError>>()
+    else {
+        panic!("expected the database error as the cause, got: {internal:?}");
+    };
+    assert_eq!(cause.0, format!("injected basic() error for {SEQUENCER_REGISTRY_ADDRESS}"));
 }
