@@ -75,9 +75,10 @@ use mega_evm::{
         DatabaseRef, Inspector,
     },
     sandbox::trace::SandboxTracer,
-    MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaContext, MegaEvmFactory, MegaHaltReason,
-    MegaHardforks, MegaSpecId, MegaTransaction, MegaTransactionExt, MegaTxEnvelope,
+    MegaContext, MegaEvmFactory, MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope,
 };
+use mega_executor::{MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaTransactionExt};
+use mega_hardforks::MegaHardforks;
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::Transaction;
 use tracing::info;
@@ -767,6 +768,7 @@ mod tests {
     use alloy_rpc_types_eth::Block;
     use clap::Parser;
     use mega_evm::revm::inspector::NoOpInspector;
+    use mega_executor::spec_id_at;
 
     use super::*;
     use crate::{
@@ -881,7 +883,7 @@ mod tests {
         let chain_id = 4326;
         let chain = get_hardfork_config(chain_id);
         let hardforks = ReplayHardforks::Chain(&chain);
-        let spec = hardforks.spec_id(block.header.timestamp());
+        let spec = spec_id_at(&hardforks, block.header.timestamp());
         let block_env = world::retrieve_block_env(block).expect("the header builds a block env");
         let run = execute_until_targets(
             provider,

@@ -24,10 +24,12 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use alloy_sol_types::SolCall;
 use mega_evm::{
-    test_utils::MemoryDatabase, BlockLimits, BucketHasher, BucketId, IOracle,
-    MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaEvmFactory, MegaHardfork,
-    MegaHardforkConfig, MegaSpecId, MegaTxEnvelope, SequencerRegistryConfig,
-    SequencerRegistryRex6Config, TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
+    test_utils::MemoryDatabase, BucketHasher, BucketId, IOracle, MegaEvmFactory, MegaSpecId,
+    MegaTxEnvelope, TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
+};
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+use mega_hardforks::{
+    MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig, SequencerRegistryRex6Config,
 };
 use revm::{
     context::{BlockEnv, CfgEnv, ContextTr as _},
@@ -66,7 +68,7 @@ impl BucketHasher for SingleBucketHasher {
 
 fn rex6_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with_all_activated_through(MegaSpecId::REX6)
+        .with_all_activated_through(Some(MegaHardfork::Rex6))
         .with_params(SequencerRegistryConfig {
             rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
             rex5_initial_admin: BOOTSTRAP_ADMIN,

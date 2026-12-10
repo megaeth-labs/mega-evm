@@ -15,7 +15,7 @@ use std::{
 };
 
 use alloy_hardforks::ForkCondition;
-use mega_evm::{mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforks};
+use mega_hardforks::{mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforks};
 
 /// Every fork heading in the published upgrade overview and the hardfork it documents. A new
 /// fork page must be added here to be pinned; the test fails if the two sets differ.

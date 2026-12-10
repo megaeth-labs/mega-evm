@@ -4,11 +4,12 @@ use alloy_evm::{block::BlockExecutor, Database, Evm, EvmEnv, EvmFactory};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{Address, Bytes, B256};
 use mega_evm::{
-    test_utils::MemoryDatabase, BlockLimits, EmptyExternalEnv, MegaBlockExecutionCtx,
-    MegaBlockExecutor, MegaEvm, MegaEvmFactory, MegaHardforkConfig, MegaSpecId,
+    test_utils::MemoryDatabase, EmptyExternalEnv, MegaEvm, MegaEvmFactory, MegaSpecId,
     ACCESS_CONTROL_ADDRESS, ACCESS_CONTROL_CODE, ACCESS_CONTROL_CODE_HASH, LIMIT_CONTROL_ADDRESS,
     LIMIT_CONTROL_CODE, LIMIT_CONTROL_CODE_HASH,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
+use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
 use revm::{
     context::BlockEnv,
     database::State,
@@ -25,11 +26,11 @@ type TestExecutor<'a, 'db> =
 // `with_all_activated().without(Rex5)` instead would leave Rex6 activated, and pre-block setup
 // gates compare rung positions — which would still report REX6 and open every lower gate.
 fn rex4_chain_spec() -> MegaHardforkConfig {
-    MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX4)
+    MegaHardforkConfig::default().with_all_activated_through(Some(MegaHardfork::Rex4))
 }
 
 fn rex3_chain_spec() -> MegaHardforkConfig {
-    MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX3)
+    MegaHardforkConfig::default().with_all_activated_through(Some(MegaHardfork::Rex3))
 }
 
 fn make_block_env(timestamp: u64) -> BlockEnv {

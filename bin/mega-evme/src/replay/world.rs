@@ -11,10 +11,8 @@
 use alloy_consensus::BlockHeader;
 use alloy_primitives::{B256, U256};
 use alloy_rpc_types_eth::Block;
-use mega_evm::{
-    revm::{context::BlockEnv, primitives::eip4844},
-    MegaBlockExecutionCtx,
-};
+use mega_evm::revm::{context::BlockEnv, primitives::eip4844};
+use mega_executor::MegaBlockExecutionCtx;
 use op_alloy_rpc_types::Transaction;
 use tracing::trace;
 

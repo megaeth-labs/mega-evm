@@ -24,10 +24,11 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, ErrorInjectingDatabase, InjectedDbError, MemoryDatabase},
-    BlockLimits, LimitUsage, MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvm, MegaEvmFactory,
-    MegaHardforkConfig, MegaSpecId, MegaTransaction, MegaTransactionOutcome, MegaTxEnvelope,
-    TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
+    LimitUsage, MegaEvm, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionOutcome,
+    MegaTxEnvelope, TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
 };
+use mega_executor::{spec_id_to_hardfork, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
+use mega_hardforks::MegaHardforkConfig;
 use op_alloy_consensus::TxDeposit;
 use op_revm::constants::BASE_FEE_RECIPIENT;
 use revm::{
@@ -293,7 +294,8 @@ fn new_executor_with(
             .with_block_env_access_compute_gas_limit(DETENTION_CAP)
             .with_oracle_access_compute_gas_limit(ORACLE_CAP),
     );
-    let chain_spec = MegaHardforkConfig::default().with_all_activated_through(spec);
+    let chain_spec =
+        MegaHardforkConfig::default().with_all_activated_through(spec_id_to_hardfork(spec));
     let mut executor =
         MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default());
     // Non-zero L1 fee parameters, pinned to this block so the handler does not reload them from

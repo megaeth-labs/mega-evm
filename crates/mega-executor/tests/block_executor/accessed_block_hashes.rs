@@ -13,9 +13,10 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvmFactory, MegaHardforkConfig,
-    MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
+    MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
+use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{BLOCKHASH, POP},
     context::BlockEnv,
@@ -74,7 +75,7 @@ fn test_accessed_block_hashes_track_and_clear_per_transaction() {
     let block_ctx =
         MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits());
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let mut executor =

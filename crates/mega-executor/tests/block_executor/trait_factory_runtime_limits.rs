@@ -28,10 +28,10 @@ use alloy_hardforks::ForkCondition;
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{Bytes, B256, U256};
 use mega_evm::{
-    test_utils::MemoryDatabase, BlockLimits, EvmTxRuntimeLimits, MegaBlockExecutionCtx,
-    MegaBlockExecutorFactory, MegaEvmFactory, MegaHardfork, MegaHardforkConfig, MegaSpecId,
-    TestExternalEnvs,
+    test_utils::MemoryDatabase, EvmTxRuntimeLimits, MegaEvmFactory, MegaSpecId, TestExternalEnvs,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
 use revm::{context::BlockEnv, database::State, handler::EvmTr};
 
 /// A deliberately non-default per-tx compute-gas cap. Chosen well below any

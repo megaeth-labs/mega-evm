@@ -5,7 +5,7 @@ use alloy_primitives::{Address, Bytes, ChainId, Selector, TxHash, TxKind, B256, 
 use auto_impl::auto_impl;
 use delegate::delegate;
 
-use crate::MegaTxEnvelope;
+use mega_evm::MegaTxEnvelope;
 
 /// Helper trait that allows attaching extra information to a transaction.
 #[auto_impl(&)]

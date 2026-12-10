@@ -3064,9 +3064,7 @@ dependencies = [
  "alloy-consensus",
  "alloy-eips",
  "alloy-evm",
- "alloy-hardforks",
  "alloy-op-evm",
- "alloy-op-hardforks",
  "alloy-primitives",
  "alloy-sol-types",
  "auto_impl",
@@ -3079,7 +3077,6 @@ dependencies = [
  "mega-system-contracts",
  "once_cell",
  "op-alloy-consensus",
- "op-alloy-flz",
  "op-revm",
  "rand 0.10.2",
  "revm",
@@ -3112,6 +3109,8 @@ dependencies = [
  "dirs",
  "mega-evm",
  "mega-evme",
+ "mega-executor",
+ "mega-hardforks",
  "mega-state-test",
  "op-alloy-consensus",
  "op-alloy-network",
@@ -3129,6 +3128,46 @@ dependencies = [
  "tracing",
  "tracing-subscriber 0.3.23",
  "wiremock",
+]
+
+[[package]]
+name = "mega-executor"
+version = "1.7.4"
+dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-evm",
+ "alloy-hardforks",
+ "alloy-op-evm",
+ "alloy-primitives",
+ "alloy-sol-types",
+ "auto_impl",
+ "codspeed-criterion-compat",
+ "delegate",
+ "derive_more",
+ "mega-evm",
+ "mega-executor",
+ "mega-hardforks",
+ "mega-system-contracts",
+ "op-alloy-consensus",
+ "op-alloy-flz",
+ "op-revm",
+ "rand 0.10.2",
+ "revm",
+ "revm-inspectors",
+ "thiserror",
+]
+
+[[package]]
+name = "mega-hardforks"
+version = "1.7.4"
+dependencies = [
+ "alloy-hardforks",
+ "alloy-op-hardforks",
+ "alloy-primitives",
+ "auto_impl",
+ "derive_more",
+ "serde",
 ]
 
 [[package]]

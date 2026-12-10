@@ -23,12 +23,17 @@ use alloy_hardforks::ForkCondition;
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, bytes, Address, Bytes, B256, U256};
 use mega_evm::{
-    test_utils::MemoryDatabase, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory,
-    MegaEvmFactory, MegaHardfork, MegaHardforkConfig, MegaHardforks, MegaSpecId, ScheduleError,
-    SequencerRegistryConfig, SequencerRegistryRex6Config, TestExternalEnvs, ACCESS_CONTROL_ADDRESS,
-    HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS, KEYLESS_DEPLOY_ADDRESS, LIMIT_CONTROL_ADDRESS,
-    ORACLE_CONTRACT_ADDRESS, ORACLE_CONTRACT_CODE_HASH, ORACLE_CONTRACT_CODE_HASH_REX5,
-    SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6,
+    test_utils::MemoryDatabase, MegaEvmFactory, MegaSpecId, TestExternalEnvs,
+    ACCESS_CONTROL_ADDRESS, HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS, KEYLESS_DEPLOY_ADDRESS,
+    LIMIT_CONTROL_ADDRESS, ORACLE_CONTRACT_ADDRESS, ORACLE_CONTRACT_CODE_HASH,
+    ORACLE_CONTRACT_CODE_HASH_REX5, SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6,
+};
+use mega_executor::{
+    hardfork_to_spec_id, spec_id_at, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory,
+};
+use mega_hardforks::{
+    MegaHardfork, MegaHardforkConfig, MegaHardforks, ScheduleError, SequencerRegistryConfig,
+    SequencerRegistryRex6Config,
 };
 use mega_system_contracts::sequencer_registry::storage_slots::MIN_ROTATION_DELAY;
 use revm::{
@@ -144,7 +149,7 @@ fn test_partial_ladder_runs_lower_fork_setup() {
     // project the scheduled spec, which a partial ladder keeps high by design.
     assert_eq!(chain_spec.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
     assert_eq!(chain_spec.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
-    assert_eq!(chain_spec.spec_id(0), MegaSpecId::REX6);
+    assert_eq!(spec_id_at(&chain_spec, 0), MegaSpecId::REX6);
 
     let mut db = MemoryDatabase::default();
     install_eip_contracts(&mut db);
@@ -291,7 +296,8 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
             .iter()
             .copied()
             .filter(|fork| {
-                !fork.spec_id().is_alias() && fork.spec_id() as u8 <= top.spec_id() as u8
+                !hardfork_to_spec_id(*fork).is_alias() &&
+                    hardfork_to_spec_id(*fork) as u8 <= hardfork_to_spec_id(top) as u8
             })
             .fold(MegaHardforkConfig::default(), |config, fork| {
                 config.with(fork, ForkCondition::Timestamp(0))
@@ -352,7 +358,7 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
 /// witness and the state-sync transition shard — a replay-observable change on frozen history.
 #[test]
 fn test_rollback_window_still_emits_predeploy_witness_entries() {
-    let chain_spec = mega_evm::mainnet_hardforks();
+    let chain_spec = mega_hardforks::mainnet_hardforks();
     let ForkCondition::Timestamp(timestamp) =
         chain_spec.mega_fork_activation(MegaHardfork::MiniRex1)
     else {
@@ -360,8 +366,8 @@ fn test_rollback_window_still_emits_predeploy_witness_entries() {
     };
     // Precondition: inside the window the scheduled spec is the alias rung and its behavior
     // projects back to EQUIVALENCE.
-    assert_eq!(chain_spec.spec_id(timestamp), MegaSpecId::MINI_REX_1);
-    assert_eq!(chain_spec.spec_id(timestamp).behavior(), MegaSpecId::EQUIVALENCE);
+    assert_eq!(spec_id_at(&chain_spec, timestamp), MegaSpecId::MINI_REX_1);
+    assert_eq!(spec_id_at(&chain_spec, timestamp).behavior(), MegaSpecId::EQUIVALENCE);
 
     let mut db = MemoryDatabase::default();
     install_eip_contracts(&mut db);

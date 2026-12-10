@@ -5,7 +5,10 @@ use alloy_op_evm::block::receipt_builder::OpReceiptBuilder;
 use alloy_primitives::{Bytes, B256};
 use revm::{database::State, inspector::NoOpInspector, Inspector};
 
-use crate::{BlockLimits, MegaBlockExecutor, MegaEvm, MegaHardforks, MegaSpecId, MegaTxEnvelope};
+use crate::{BlockLimits, MegaBlockExecutor};
+
+use mega_evm::{MegaEvm, MegaSpecId, MegaTxEnvelope};
+use mega_hardforks::MegaHardforks;
 
 /// `MegaETH` block executor factory.
 ///
@@ -64,12 +67,12 @@ where
 }
 
 impl<Hardforks, ExtEnvFactory, ReceiptBuilder>
-    MegaBlockExecutorFactory<Hardforks, crate::MegaEvmFactory<ExtEnvFactory>, ReceiptBuilder>
+    MegaBlockExecutorFactory<Hardforks, mega_evm::MegaEvmFactory<ExtEnvFactory>, ReceiptBuilder>
 where
     Hardforks: MegaHardforks + Clone,
     ReceiptBuilder: OpReceiptBuilder<Transaction: Transaction + Encodable2718> + Clone,
-    crate::MegaTransaction: FromRecoveredTx<ReceiptBuilder::Transaction>,
-    ExtEnvFactory: crate::ExternalEnvFactory + Clone,
+    mega_evm::MegaTransaction: FromRecoveredTx<ReceiptBuilder::Transaction>,
+    ExtEnvFactory: mega_evm::ExternalEnvFactory + Clone,
 {
     /// Create a new block executor.
     ///
@@ -125,7 +128,7 @@ where
     >
     where
         DB: Database + 'a,
-        I: Inspector<crate::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
+        I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
     {
         let runtime_limits = block_ctx.block_limits.to_evm_tx_runtime_limits();
         let evm = self
@@ -137,17 +140,17 @@ where
 }
 
 impl<Hardforks, ExtEnvFactory, ReceiptBuilder> alloy_evm::block::BlockExecutorFactory
-    for MegaBlockExecutorFactory<Hardforks, crate::MegaEvmFactory<ExtEnvFactory>, ReceiptBuilder>
+    for MegaBlockExecutorFactory<Hardforks, mega_evm::MegaEvmFactory<ExtEnvFactory>, ReceiptBuilder>
 where
     ReceiptBuilder: OpReceiptBuilder<Transaction = MegaTxEnvelope, Receipt: TxReceipt>,
     MegaTxEnvelope: alloy_consensus::TransactionEnvelope,
     Hardforks: MegaHardforks + Clone,
-    ExtEnvFactory: crate::ExternalEnvFactory + Clone,
-    crate::MegaTransaction: FromRecoveredTx<ReceiptBuilder::Transaction>
+    ExtEnvFactory: mega_evm::ExternalEnvFactory + Clone,
+    mega_evm::MegaTransaction: FromRecoveredTx<ReceiptBuilder::Transaction>
         + FromTxWithEncoded<ReceiptBuilder::Transaction>,
     Self: 'static,
 {
-    type EvmFactory = crate::MegaEvmFactory<ExtEnvFactory>;
+    type EvmFactory = mega_evm::MegaEvmFactory<ExtEnvFactory>;
     type TxExecutionResult = crate::MegaBlockTxResult<
         <ReceiptBuilder::Transaction as alloy_consensus::TransactionEnvelope>::TxType,
     >;

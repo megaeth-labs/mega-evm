@@ -19,7 +19,8 @@ use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
 use alloy_evm::RecoveredTx;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, U256};
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
-use mega_evm::{EnrichedMegaTx, MegaTransactionExt, MegaTxEnvelope};
+use mega_evm::MegaTxEnvelope;
+use mega_executor::{EnrichedMegaTx, MegaTransactionExt};
 
 const CALLER: Address = address!("2000000000000000000000000000000000000001");
 const CONTRACT: Address = address!("3000000000000000000000000000000000000001");

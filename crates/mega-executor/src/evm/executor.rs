@@ -21,14 +21,19 @@ use op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE;
 use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Inspector};
 
 use crate::{
-    block::eips, flat_system_contract_specs, is_apply_pending_changes_due, resolve_system_address,
-    transact_apply_pending_changes, transact_deploy, transact_deploy_sequencer_registry,
-    BlockLimiter, BlockMegaTransactionOutcome, BucketId, MegaBlockExecutionCtx, MegaHardforks,
-    MegaSpecId, MegaSystemCallOutcome, MegaTransaction, MegaTransactionExt, MegaTransactionOutcome,
-    SequencerRegistryConfig, SequencerRegistryError, SequencerRegistryRex6Config,
-    SequencerRegistrySeed, StateChangePostBlockSource, StateChangePreBlockSource,
-    StateChangeSource,
+    BlockLimiter, BlockMegaTransactionOutcome, MegaBlockExecutionCtx, MegaSystemCallOutcome,
+    MegaTransactionExt, StateChangePostBlockSource, StateChangePreBlockSource, StateChangeSource,
 };
+
+use super::eips;
+
+use mega_evm::{
+    flat_system_contract_specs, is_apply_pending_changes_due, resolve_system_address,
+    transact_apply_pending_changes, transact_deploy, transact_deploy_sequencer_registry, BucketId,
+    MegaSpecId, MegaTransaction, MegaTransactionOutcome, SequencerRegistryError,
+    SequencerRegistrySeed,
+};
+use mega_hardforks::{MegaHardforks, SequencerRegistryConfig, SequencerRegistryRex6Config};
 
 /// Block executor for the `MegaETH` chain.
 ///
@@ -81,12 +86,12 @@ impl<C, E, R: OpReceiptBuilder> core::fmt::Debug for MegaBlockExecutor<C, E, R> 
     }
 }
 
-impl<DB, H, R, INSP, ExtEnvs> MegaBlockExecutor<H, crate::MegaEvm<DB, INSP, ExtEnvs>, R>
+impl<DB, H, R, INSP, ExtEnvs> MegaBlockExecutor<H, mega_evm::MegaEvm<DB, INSP, ExtEnvs>, R>
 where
     DB: StateDB,
     H: MegaHardforks,
-    ExtEnvs: crate::ExternalEnvTypes,
-    INSP: Inspector<crate::MegaContext<DB, ExtEnvs>>,
+    ExtEnvs: mega_evm::ExternalEnvTypes,
+    INSP: Inspector<mega_evm::MegaContext<DB, ExtEnvs>>,
     R: OpReceiptBuilder,
 {
     /// Create a new block executor.
@@ -102,7 +107,7 @@ where
     ///
     /// A new `BlockExecutor` instance configured with the provided parameters.
     pub fn new(
-        evm: crate::MegaEvm<DB, INSP, ExtEnvs>,
+        evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
         ctx: MegaBlockExecutionCtx,
         hardforks: H,
         receipt_builder: R,
@@ -111,9 +116,9 @@ where
         let block_timestamp = evm.block().timestamp.saturating_to();
         #[cfg(not(any(test, feature = "test-utils")))]
         {
-            use crate::HostExt;
+            use mega_evm::HostExt;
             let spec_id = evm.spec_id();
-            let expected_spec_id = hardforks.spec_id(block_timestamp);
+            let expected_spec_id = crate::spec_id_at(&hardforks, block_timestamp);
             assert_eq!(
                 spec_id, expected_spec_id,
                 "The spec id {} in cfg env must match the expected spec id {} for timestamp {}",
@@ -162,14 +167,14 @@ where
 
     /// Attaches a hook for nested sandbox execution on every spec.
     ///
-    /// Forwards to [`crate::MegaEvm::set_keyless_sandbox_hook`]. The hook must
-    /// implement [`crate::sandbox::SandboxInspector`] for both this executor's
-    /// `ExtEnvs` and [`crate::EmptyExternalEnv`]. Use
+    /// Forwards to [`mega_evm::MegaEvm::set_keyless_sandbox_hook`]. The hook must
+    /// implement [`mega_evm::sandbox::SandboxInspector`] for both this executor's
+    /// `ExtEnvs` and [`mega_evm::EmptyExternalEnv`]. Use
     /// [`Self::clear_keyless_sandbox_hook`] to detach.
     pub fn set_keyless_sandbox_hook<I>(&mut self, hook: Rc<RefCell<I>>)
     where
-        I: crate::sandbox::SandboxInspector<ExtEnvs>
-            + crate::sandbox::SandboxInspector<crate::EmptyExternalEnv>
+        I: mega_evm::sandbox::SandboxInspector<ExtEnvs>
+            + mega_evm::sandbox::SandboxInspector<mega_evm::EmptyExternalEnv>
             + 'static,
     {
         self.evm.set_keyless_sandbox_hook(hook);
@@ -177,18 +182,18 @@ where
 
     /// Detaches any sandbox hook from both env-type slots.
     ///
-    /// Forwards to [`crate::MegaEvm::clear_keyless_sandbox_hook`].
+    /// Forwards to [`mega_evm::MegaEvm::clear_keyless_sandbox_hook`].
     pub fn clear_keyless_sandbox_hook(&mut self) {
         self.evm.clear_keyless_sandbox_hook();
     }
 }
 
-impl<DB, C, R, INSP, ExtEnvs> MegaBlockExecutor<C, crate::MegaEvm<DB, INSP, ExtEnvs>, R>
+impl<DB, C, R, INSP, ExtEnvs> MegaBlockExecutor<C, mega_evm::MegaEvm<DB, INSP, ExtEnvs>, R>
 where
     DB: StateDB,
     C: MegaHardforks,
-    ExtEnvs: crate::ExternalEnvTypes,
-    INSP: Inspector<crate::MegaContext<DB, ExtEnvs>>,
+    ExtEnvs: mega_evm::ExternalEnvTypes,
+    INSP: Inspector<mega_evm::MegaContext<DB, ExtEnvs>>,
     R: OpReceiptBuilder<
         Transaction: Transaction + Encodable2718 + MegaTransactionExt + TransactionEnvelope,
         Receipt: TxReceipt,
@@ -788,10 +793,10 @@ where
     /// The block executor itself has nothing to undo: the block limiter's counters and the
     /// receipts change only when an outcome is committed, and the depositor pre-read only fills
     /// the database cache. Everything that needs discarding is inside the EVM, so this forwards to
-    /// [`MegaEvm::discard_tx`](crate::MegaEvm::discard_tx); see there for what is dropped and for
-    /// the embedder's contract. A panic in the depositor pre-read, before the EVM has started the
-    /// transaction, is covered the same way. An `execute_mega_transaction` call that returned an
-    /// error already finalizes its journal and needs no discard.
+    /// [`MegaEvm::discard_tx`](mega_evm::MegaEvm::discard_tx); see there for what is dropped and
+    /// for the embedder's contract. A panic in the depositor pre-read, before the EVM has
+    /// started the transaction, is covered the same way. An `execute_mega_transaction` call
+    /// that returned an error already finalizes its journal and needs no discard.
     ///
     /// This clears the entire EVM journal, including any state accumulated through direct
     /// `transact_one` or `transact_many` calls without finalizing. Use the executor's transaction
@@ -825,11 +830,11 @@ where
 /// [`alloy_evm::block::BlockExecutorFactory`] only guarantees `DB: StateDB`, which does not expose
 /// the block hash cache.
 impl<'db, DB, C, R, INSP, ExtEnvs>
-    MegaBlockExecutor<C, crate::MegaEvm<&'db mut State<DB>, INSP, ExtEnvs>, R>
+    MegaBlockExecutor<C, mega_evm::MegaEvm<&'db mut State<DB>, INSP, ExtEnvs>, R>
 where
     DB: Database + 'db,
-    ExtEnvs: crate::ExternalEnvTypes,
-    INSP: Inspector<crate::MegaContext<&'db mut State<DB>, ExtEnvs>>,
+    ExtEnvs: mega_evm::ExternalEnvTypes,
+    INSP: Inspector<mega_evm::MegaContext<&'db mut State<DB>, ExtEnvs>>,
     R: OpReceiptBuilder,
 {
     /// Get the block hashes used during transaction execution.
@@ -860,23 +865,23 @@ where
 /// Optimism block executor while providing MegaETH-specific customizations through
 /// the configured chain specification and EVM factory.
 impl<DB, C, R, INSP, ExtEnvs> alloy_evm::block::BlockExecutor
-    for MegaBlockExecutor<C, crate::MegaEvm<DB, INSP, ExtEnvs>, R>
+    for MegaBlockExecutor<C, mega_evm::MegaEvm<DB, INSP, ExtEnvs>, R>
 where
     DB: StateDB,
     C: MegaHardforks,
-    ExtEnvs: crate::ExternalEnvTypes,
-    INSP: Inspector<crate::MegaContext<DB, ExtEnvs>>,
+    ExtEnvs: mega_evm::ExternalEnvTypes,
+    INSP: Inspector<mega_evm::MegaContext<DB, ExtEnvs>>,
     R: OpReceiptBuilder<
         Transaction: Transaction + Encodable2718 + MegaTransactionExt + TransactionEnvelope,
         Receipt: TxReceipt,
     >,
-    crate::MegaTransaction: FromRecoveredTx<R::Transaction> + FromTxWithEncoded<R::Transaction>,
+    mega_evm::MegaTransaction: FromRecoveredTx<R::Transaction> + FromTxWithEncoded<R::Transaction>,
 {
     type Transaction = R::Transaction;
 
     type Receipt = R::Receipt;
 
-    type Evm = crate::MegaEvm<DB, INSP, ExtEnvs>;
+    type Evm = mega_evm::MegaEvm<DB, INSP, ExtEnvs>;
 
     /// `BlockExecutor::Result` must be a single concrete type, so it cannot borrow the caller's
     /// transaction. The receipt builder only needs the transaction type, so that is all this

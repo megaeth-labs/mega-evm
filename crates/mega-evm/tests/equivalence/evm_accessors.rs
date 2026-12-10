@@ -1,8 +1,11 @@
 //! The `alloy_evm::Evm` accessors of `MegaEvm` report the environment the EVM was built with.
 
 use alloy_evm::{EvmEnv, EvmFactory};
-use mega_evm::{test_utils::MemoryDatabase, MegaEvmFactory, MegaSpecId, MAINNET_CHAIN_ID};
+use mega_evm::{test_utils::MemoryDatabase, MegaEvmFactory, MegaSpecId};
 use revm::context::{BlockEnv, CfgEnv};
+
+/// `MegaETH` mainnet's chain ID.
+const MAINNET_CHAIN_ID: u64 = 4326;
 
 /// `chain_id()` is the configured chain id, not mainnet Ethereum's `1` that a default `CfgEnv`
 /// carries.

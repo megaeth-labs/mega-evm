@@ -317,10 +317,11 @@ mod tests {
             deep_mixed_init, nested_keyless_call_init, revert_after_create_init, BytecodeBuilder,
             MemoryDatabase, DEEP_MIXED_LOG_TOPIC, REVERTING_RUNTIME,
         },
-        BlockLimits, EmptyExternalEnv, IKeylessDeploy, MegaBlockExecutionCtx,
-        MegaBlockExecutorFactory, MegaEvmFactory, MegaHardforkConfig, MegaSpecId,
-        MegaTransactionNew as _, MegaTxEnvelope, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
+        EmptyExternalEnv, IKeylessDeploy, MegaEvmFactory, MegaSpecId, MegaTransactionNew as _,
+        MegaTxEnvelope, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
     };
+    use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+    use mega_hardforks::MegaHardforkConfig;
 
     const REVERTER: Address = address!("0000000000000000000000000000000000aaaaaa");
 

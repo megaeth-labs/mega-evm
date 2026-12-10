@@ -1,85 +1,122 @@
 #[cfg(not(feature = "std"))]
 use alloc as std;
 
-use alloy_hardforks::{hardfork, EthereumHardfork, EthereumHardforks, ForkCondition, Hardfork};
+use alloy_hardforks::{
+    EthereumHardfork, EthereumHardforks, ForkCondition, Hardfork, ParseHardforkError,
+};
 use alloy_op_hardforks::{OpHardfork, OpHardforks};
 use alloy_primitives::{BlockTimestamp, U256};
 use auto_impl::auto_impl;
-use core::any::Any;
+use core::{any::Any, str::FromStr};
 use std::{boxed::Box, sync::Arc, vec::Vec};
 
-use crate::{MegaSpecId, SequencerRegistryConfig, SequencerRegistryRex6Config};
+use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
-hardfork! {
-    /// The name of MegaETH hardforks. It is expected to mix with [`EthereumHardfork`] and
-    /// [`OpHardfork`].
-    #[derive(serde::Serialize, serde::Deserialize)]
-    MegaHardfork {
-        /// The first hardfork.
-        MiniRex,
-        /// The first alias hardfork: rolls behavior back to Equivalence on its own rung.
-        MiniRex1,
-        /// The second alias hardfork: restores MiniRex behavior on its own rung.
-        MiniRex2,
-        /// The fourth hardfork.
-        Rex,
-        /// The fifth hardfork (first patch to Rex).
-        Rex1,
-        /// The sixth hardfork (second patch to Rex).
-        Rex2,
-        /// The seventh hardfork (third patch to Rex).
-        Rex3,
-        /// The eighth hardfork (fourth patch to Rex).
-        Rex4,
-        /// The ninth hardfork (fifth patch to Rex).
-        Rex5,
-        /// The tenth hardfork (sixth patch to Rex).
-        Rex6,
-    }
+/// The name of MegaETH hardforks. It is expected to mix with [`EthereumHardfork`] and
+/// [`OpHardfork`].
+#[derive(Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum MegaHardfork {
+    /// The first hardfork.
+    MiniRex,
+    /// The first alias hardfork: rolls behavior back to Equivalence on its own rung.
+    MiniRex1,
+    /// The second alias hardfork: restores MiniRex behavior on its own rung.
+    MiniRex2,
+    /// The fourth hardfork.
+    Rex,
+    /// The fifth hardfork (first patch to Rex).
+    Rex1,
+    /// The sixth hardfork (second patch to Rex).
+    Rex2,
+    /// The seventh hardfork (third patch to Rex).
+    Rex3,
+    /// The eighth hardfork (fourth patch to Rex).
+    Rex4,
+    /// The ninth hardfork (fifth patch to Rex).
+    Rex5,
+    /// The tenth hardfork (sixth patch to Rex).
+    Rex6,
 }
 
 impl MegaHardfork {
-    /// Whether this fork introduces new behavior — its spec is not an alias. Alias forks
-    /// (`MiniRex1`, `MiniRex2`) schedule a rung whose behavior belongs to an earlier spec.
-    pub(crate) fn introduces_behavior(self) -> bool {
-        !self.spec_id().is_alias()
+    /// All hardfork variants, in declaration order.
+    pub const VARIANTS: &'static [Self] = &[
+        Self::MiniRex,
+        Self::MiniRex1,
+        Self::MiniRex2,
+        Self::Rex,
+        Self::Rex1,
+        Self::Rex2,
+        Self::Rex3,
+        Self::Rex4,
+        Self::Rex5,
+        Self::Rex6,
+    ];
+
+    /// Returns variant as `str`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::MiniRex => "MiniRex",
+            Self::MiniRex1 => "MiniRex1",
+            Self::MiniRex2 => "MiniRex2",
+            Self::Rex => "Rex",
+            Self::Rex1 => "Rex1",
+            Self::Rex2 => "Rex2",
+            Self::Rex3 => "Rex3",
+            Self::Rex4 => "Rex4",
+            Self::Rex5 => "Rex5",
+            Self::Rex6 => "Rex6",
+        }
     }
 
-    /// Gets the `MegaSpecId` associated with this hardfork.
-    #[allow(clippy::match_same_arms)]
-    pub const fn spec_id(&self) -> MegaSpecId {
-        // Note: MiniRex1 and MiniRex2 map to alias specs: rungs of their own whose
-        // behavior projects to previously released specs.
-        match self {
-            Self::MiniRex => MegaSpecId::MINI_REX,
-            Self::MiniRex1 => MegaSpecId::MINI_REX_1,
-            Self::MiniRex2 => MegaSpecId::MINI_REX_2,
-            Self::Rex => MegaSpecId::REX,
-            Self::Rex1 => MegaSpecId::REX1,
-            Self::Rex2 => MegaSpecId::REX2,
-            Self::Rex3 => MegaSpecId::REX3,
-            Self::Rex4 => MegaSpecId::REX4,
-            Self::Rex5 => MegaSpecId::REX5,
-            Self::Rex6 => MegaSpecId::REX6,
-        }
+    /// Whether this fork is an alias: a rung of its own whose behavior belongs to an earlier
+    /// fork (`MiniRex1` rolls behavior back to before `MiniRex`, `MiniRex2` restores `MiniRex`).
+    pub const fn is_alias(self) -> bool {
+        matches!(self, Self::MiniRex1 | Self::MiniRex2)
+    }
+
+    /// Whether this fork introduces new behavior — it is not an alias. Alias forks
+    /// (`MiniRex1`, `MiniRex2`) schedule a rung whose behavior belongs to an earlier fork.
+    pub(crate) const fn introduces_behavior(self) -> bool {
+        !self.is_alias()
     }
 }
 
-/// Whether each fork in `forks` maps to a strictly higher spec rung than the fork before it.
+impl FromStr for MegaHardfork {
+    type Err = ParseHardforkError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let lower = s.to_lowercase();
+        Self::VARIANTS
+            .iter()
+            .find(|fork| fork.name().to_lowercase() == lower)
+            .copied()
+            .ok_or_else(|| ParseHardforkError::new(format!("Unknown hardfork: {s}")))
+    }
+}
+
+impl Hardfork for MegaHardfork {
+    fn name(&self) -> &'static str {
+        Self::name(self)
+    }
+}
+
+impl core::fmt::Display for MegaHardfork {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+/// Whether `forks[i]` is the `i`-th declared fork for every index.
 ///
-/// This is the invariant the fork→spec map rests on: the reverse scan in
-/// [`MegaHardforks::hardfork`] and the skipped-rung rule in
-/// [`MegaHardforks::validate_schedule`] assume declaration order climbs the ladder, and
-/// strictness pins injectivity — no two forks share a rung, so the map stays 1:1 and the
-/// resolved spec is monotone on any ordered schedule.
-///
-/// Shared by the compile-time assertion below and by the test that feeds it malformed lists,
-/// so the checker itself is exercised — the real `VARIANTS` always satisfies the property it
-/// checks.
-const fn climbs_the_spec_ladder(forks: &[MegaHardfork]) -> bool {
-    let mut i = 1;
+/// [`MegaHardfork::VARIANTS`] is written by hand next to the enum, while the reverse scan in
+/// [`MegaHardforks::hardfork`] and every fork-order comparison assume it follows declaration
+/// order, so a reordered, duplicated or skipped entry must fail the build.
+const fn follows_declaration_order(forks: &[MegaHardfork]) -> bool {
+    let mut i = 0;
     while i < forks.len() {
-        if forks[i - 1].spec_id() as u8 >= forks[i].spec_id() as u8 {
+        if forks[i] as usize != i {
             return false;
         }
         i += 1;
@@ -88,9 +125,8 @@ const fn climbs_the_spec_ladder(forks: &[MegaHardfork]) -> bool {
 }
 
 const _: () = assert!(
-    climbs_the_spec_ladder(MegaHardfork::VARIANTS),
-    "every hardfork must map to a strictly higher spec rung than the fork declared before it — \
-     express a rollback as a new alias rung, not by reusing an earlier spec"
+    follows_declaration_order(MegaHardfork::VARIANTS),
+    "MegaHardfork::VARIANTS must list the forks in declaration order"
 );
 
 /// Validation error returned by [`HardforkParams::validate`].
@@ -122,15 +158,10 @@ pub trait HardforkParams: Any + core::fmt::Debug + Send + Sync {
 
 /// Extends [`OpHardforks`] with `MegaETH` helper methods.
 ///
-/// Forks map 1:1 onto specs, so [`spec_id`](Self::spec_id) — the latest activated fork's spec —
-/// is monotone: it only ever climbs. Rollbacks are expressed by *alias specs* (`MINI_REX_1`,
-/// `MINI_REX_2`): rungs of their own whose behavior projects to an earlier spec. One resolved
-/// value is therefore read through two projections:
-///
-/// - `spec.is_enabled(X)` — the BEHAVIOR gate: both sides project through [`MegaSpecId::behavior`],
-///   so execution semantics roll back inside an alias window.
-/// - `spec.reaches(X)` — the POSITION gate: raw rung comparison for one-way chain setup
-///   (predeploys, bytecode versions, pre-block rules), which a rollback does not retract.
+/// Declaration order is the ladder: [`hardfork`](Self::hardfork) — the latest activated fork —
+/// only ever climbs. Rollbacks are expressed by *alias forks* (`MiniRex1`, `MiniRex2`): rungs of
+/// their own whose behavior belongs to an earlier fork. [`has_reached`](Self::has_reached)
+/// compares ladder positions, which a rollback does not retract.
 ///
 /// The `is_<fork>_active_at_timestamp` predicates are position projections for
 /// behavior-introducing forks (additive on schedules that omit a predecessor) and raw event
@@ -167,8 +198,8 @@ pub trait MegaHardforks: OpHardforks {
     /// hand-written ladder here.
     ///
     /// Resolution reads raw activation events
-    /// ([`mega_fork_activation`](Self::mega_fork_activation)); with the 1:1 ascending fork->spec
-    /// map, the resolved spec is monotone in time on any ordered schedule.
+    /// ([`mega_fork_activation`](Self::mega_fork_activation)), so the resolved fork is monotone in
+    /// time on any ordered schedule.
     fn hardfork(&self, timestamp: BlockTimestamp) -> Option<MegaHardfork> {
         MegaHardfork::VARIANTS
             .iter()
@@ -177,23 +208,25 @@ pub trait MegaHardforks: OpHardforks {
             .copied()
     }
 
-    /// Returns the current `MegaSpecId` for the given block timestamp.
-    fn spec_id(&self, timestamp: BlockTimestamp) -> MegaSpecId {
-        self.hardfork(timestamp).map_or(MegaSpecId::EQUIVALENCE, |h| h.spec_id())
+    /// Returns `true` if the fork active at `timestamp` is `fork` or a later-declared one.
+    ///
+    /// This compares ladder positions: an unscheduled fork counts as reached once a later fork
+    /// is active.
+    fn has_reached(&self, fork: MegaHardfork, timestamp: BlockTimestamp) -> bool {
+        self.hardfork(timestamp).is_some_and(|active| active >= fork)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::MINI_REX`], the
-    /// spec introduced by [`MegaHardfork::MiniRex`]. Position-projected (`reaches`) — see the trait
-    /// docs; for the raw activation event use
-    /// [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::MiniRex`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_mini_rex_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::MINI_REX)
+        self.has_reached(MegaHardfork::MiniRex, timestamp)
     }
 
     /// Returns `true` if the [`MegaHardfork::MiniRex1`] activation event has occurred at the
     /// given block timestamp.
     ///
-    /// `MiniRex1` schedules the alias rung [`MegaSpecId::MINI_REX_1`], whose occurrence is not
+    /// `MiniRex1` is an alias fork, whose occurrence is not
     /// recoverable from the ladder position (later rungs stand above it whether or not it was
     /// ever scheduled), so this predicate stays a raw event query, unlike the
     /// position-projected predicates of behavior-introducing forks.
@@ -204,64 +237,64 @@ pub trait MegaHardforks: OpHardforks {
     /// Returns `true` if the [`MegaHardfork::MiniRex2`] activation event has occurred at the
     /// given block timestamp.
     ///
-    /// `MiniRex2` schedules the alias rung [`MegaSpecId::MINI_REX_2`], whose occurrence is not
+    /// `MiniRex2` is an alias fork, whose occurrence is not
     /// recoverable from the ladder position, so this predicate stays a raw event query, unlike
     /// the position-projected predicates of behavior-introducing forks.
     fn is_mini_rex_2_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
         self.mega_fork_activation(MegaHardfork::MiniRex2).active_at_timestamp(timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX`], the rung
-    /// introduced by [`MegaHardfork::Rex`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX)
+        self.has_reached(MegaHardfork::Rex, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX1`], the rung
-    /// introduced by [`MegaHardfork::Rex1`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex1`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_1_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX1)
+        self.has_reached(MegaHardfork::Rex1, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX2`], the rung
-    /// introduced by [`MegaHardfork::Rex2`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex2`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_2_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX2)
+        self.has_reached(MegaHardfork::Rex2, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX3`], the rung
-    /// introduced by [`MegaHardfork::Rex3`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex3`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_3_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX3)
+        self.has_reached(MegaHardfork::Rex3, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX4`], the rung
-    /// introduced by [`MegaHardfork::Rex4`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex4`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_4_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX4)
+        self.has_reached(MegaHardfork::Rex4, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX5`], the rung
-    /// introduced by [`MegaHardfork::Rex5`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex5`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_5_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX5)
+        self.has_reached(MegaHardfork::Rex5, timestamp)
     }
 
-    /// Returns `true` once the scheduled spec has reached [`MegaSpecId::REX6`], the rung
-    /// introduced by [`MegaHardfork::Rex6`]. Position-projected (`reaches`) — see the trait docs;
-    /// for the raw activation event use [`mega_fork_activation`](Self::mega_fork_activation).
+    /// Returns `true` once the schedule has reached [`MegaHardfork::Rex6`].
+    /// Position-projected ([`has_reached`](Self::has_reached)) — see the trait docs; for the raw
+    /// activation event use [`mega_fork_activation`](Self::mega_fork_activation).
     fn is_rex_6_active_at_timestamp(&self, timestamp: BlockTimestamp) -> bool {
-        self.spec_id(timestamp).reaches(MegaSpecId::REX6)
+        self.has_reached(MegaHardfork::Rex6, timestamp)
     }
 
     /// Checks the schedule for well-formedness, i.e., that it describes a chain climbing the
-    /// spec ladder rung by rung.
+    /// fork ladder rung by rung.
     ///
     /// This is the fail-fast complement to the fail-safe execution layer: block execution
     /// tolerates a malformed schedule (setup gates compare rung positions, so a skipped rung's
@@ -314,9 +347,8 @@ pub trait MegaHardforks: OpHardforks {
             if !fork.introduces_behavior() || scheduled(*fork) {
                 continue;
             }
-            if let Some(above) = MegaHardfork::VARIANTS
-                .iter()
-                .find(|g| scheduled(**g) && g.spec_id() >= fork.spec_id())
+            if let Some(above) =
+                MegaHardfork::VARIANTS.iter().find(|g| scheduled(**g) && **g >= *fork)
             {
                 return Err(ScheduleError::SkippedRung { missing: *fork, scheduled: *above });
             }
@@ -359,13 +391,13 @@ pub enum ScheduleError {
         /// Activation timestamp of the later-declared fork.
         later_timestamp: u64,
     },
-    /// A spec-introducing fork is unscheduled while a fork of an equal-or-higher spec is
-    /// scheduled — the ladder skips a rung.
+    /// A behavior-introducing fork is unscheduled while a later fork is scheduled — the ladder
+    /// skips a rung.
     #[display("hardfork {missing:?} is unscheduled but {scheduled:?} is scheduled above it")]
     SkippedRung {
-        /// The unscheduled spec-introducing fork.
+        /// The unscheduled behavior-introducing fork.
         missing: MegaHardfork,
-        /// A scheduled fork whose spec is equal or higher.
+        /// A scheduled fork declared after the missing one.
         scheduled: MegaHardfork,
     },
     /// A `MegaHardfork` is registered with a block-number or TTD condition, which the
@@ -481,35 +513,35 @@ impl MegaHardforkConfig {
 
     /// Sets all `MegaHardfork` to be activated at timestamp 0.
     pub fn with_all_activated(self) -> Self {
-        self.with_all_activated_through(MegaSpecId::default())
+        self.with_all_activated_through(MegaHardfork::VARIANTS.last().copied())
     }
 
-    /// Activates every `MegaHardfork` whose spec is enabled under `spec` at timestamp 0, and
-    /// leaves every later fork unregistered.
+    /// Activates every `MegaHardfork` up to and including `fork` at timestamp 0, and leaves every
+    /// later fork unregistered; `None` registers no `MegaHardfork` at all.
     ///
-    /// This is how to express "a chain running spec N": the resulting config resolves to `spec`
+    /// This is how to express "a chain running fork N": the resulting config resolves to `fork`
     /// at any timestamp. Removing only the next fork up is not equivalent — the ladder runs past
-    /// it, so the config would resolve to the newest fork still registered rather than to `spec`,
-    /// and it would silently drift again the next time a spec is introduced. On top of the wrong
-    /// resolved spec, the leftover later forks also keep the scheduled spec high, so every
-    /// pre-block setup gate below them stays open.
+    /// it, so the config would resolve to the newest fork still registered rather than to `fork`,
+    /// and it would silently drift again the next time a fork is introduced. On top of the wrong
+    /// resolved fork, the leftover later forks also keep the schedule high, so every pre-block
+    /// setup gate below them stays open.
     ///
-    /// The *activations* in the result are a function of `spec` alone, not of what the config
+    /// The *activations* in the result are a function of `fork` alone, not of what the config
     /// held before: a later fork already registered is removed rather than left in place, so the
-    /// resolved spec does not depend on builder call order. Per-fork params are the exception:
+    /// resolved fork does not depend on builder call order. Per-fork params are the exception:
     /// params on a kept fork are preserved, while params on a removed fork are dropped with its
     /// entry and are not restored by a later climb back up — re-attach them with
     /// [`with_params`](Self::with_params).
     ///
-    /// Alias forks sit on their own rungs above their base (`MINI_REX_1`/`MINI_REX_2` above
-    /// `MINI_REX`), so climbing through a rung includes everything below it — aliases and
+    /// Alias forks sit on their own rungs above their base (`MiniRex1`/`MiniRex2` above
+    /// `MiniRex`), so climbing through a rung includes everything below it — aliases and
     /// bases alike — with no special casing.
-    pub fn with_all_activated_through(mut self, spec: MegaSpecId) -> Self {
-        for fork in MegaHardfork::VARIANTS {
-            if spec.reaches(fork.spec_id()) {
-                self.insert(*fork, ForkCondition::Timestamp(0));
+    pub fn with_all_activated_through(mut self, fork: Option<MegaHardfork>) -> Self {
+        for variant in MegaHardfork::VARIANTS {
+            if fork.is_some_and(|target| *variant <= target) {
+                self.insert(*variant, ForkCondition::Timestamp(0));
             } else {
-                self = self.without(*fork);
+                self = self.without(*variant);
             }
         }
         self
@@ -542,8 +574,8 @@ impl MegaHardforkConfig {
     /// condition to [`ForkCondition::Never`].
     ///
     /// Deliberately private: `with_all_activated().without(fork)` reads as "a chain running the
-    /// spec below `fork`" but does not express it — the forks above `fork` stay registered, so
-    /// the config resolves above the intended rung and silently climbs again with the next spec.
+    /// fork below `fork`" but does not express it — the forks above `fork` stay registered, so
+    /// the config resolves above the intended rung and silently climbs again with the next fork.
     /// Say it with [`with_all_activated_through`](Self::with_all_activated_through) instead.
     ///
     /// This narrows an idiom, not a capability: [`with`](Self::with) with
@@ -616,49 +648,6 @@ mod tests {
     use crate::SequencerRegistryConfig;
 
     #[test]
-    fn test_climbs_the_spec_ladder_rejects_malformed_lists() {
-        // The real `VARIANTS` is checked at compile time by the const assertion; only
-        // rejection cases can detect a weakened guard inside the checker.
-        assert!(climbs_the_spec_ladder(MegaHardfork::VARIANTS));
-        assert!(climbs_the_spec_ladder(&[]), "the empty list climbs trivially");
-        assert!(climbs_the_spec_ladder(&[MegaHardfork::Rex]), "a single fork climbs trivially");
-        assert!(
-            climbs_the_spec_ladder(&[MegaHardfork::MiniRex, MegaHardfork::Rex5]),
-            "gaps are fine — strictly ascending is the property, contiguity is not"
-        );
-
-        assert!(
-            !climbs_the_spec_ladder(&[MegaHardfork::Rex, MegaHardfork::MiniRex]),
-            "a fork mapping below its predecessor must be rejected"
-        );
-        assert!(
-            !climbs_the_spec_ladder(&[MegaHardfork::Rex, MegaHardfork::Rex]),
-            "two forks sharing a rung must be rejected — the map must stay 1:1"
-        );
-    }
-
-    #[test]
-    fn test_mega_hardfork_spec_ids_match_expected_specs() {
-        // Note: MiniRex1 and MiniRex2 map to alias rungs whose behavior reverts to earlier specs.
-        let cases = [
-            (MegaHardfork::MiniRex, MegaSpecId::MINI_REX),
-            (MegaHardfork::MiniRex1, MegaSpecId::MINI_REX_1),
-            (MegaHardfork::MiniRex2, MegaSpecId::MINI_REX_2),
-            (MegaHardfork::Rex, MegaSpecId::REX),
-            (MegaHardfork::Rex1, MegaSpecId::REX1),
-            (MegaHardfork::Rex2, MegaSpecId::REX2),
-            (MegaHardfork::Rex3, MegaSpecId::REX3),
-            (MegaHardfork::Rex4, MegaSpecId::REX4),
-            (MegaHardfork::Rex5, MegaSpecId::REX5),
-            (MegaHardfork::Rex6, MegaSpecId::REX6),
-        ];
-
-        for (hardfork, expected_spec) in cases {
-            assert_eq!(hardfork.spec_id(), expected_spec);
-        }
-    }
-
-    #[test]
     fn test_default_config_contains_upstream_forks_and_no_mega_forks() {
         let config = MegaHardforkConfig::default();
 
@@ -705,10 +694,10 @@ mod tests {
     fn test_with_all_activated_enables_all_mega_hardforks() {
         let config = MegaHardforkConfig::default().with_all_activated();
 
-        // Driven off `VARIANTS`, which the `hardfork!` macro generates from the same variant list
-        // that declares the enum. A second hand-written list here would assert only that the
-        // forks someone remembered to name are activated — a new fork missing from both the
-        // builder and the list would fail neither.
+        // Driven off `VARIANTS`, which a compile-time check ties to the enum's declaration order.
+        // A second hand-written list here would assert only that the forks someone remembered to
+        // name are activated — a new fork missing from both the builder and the list would fail
+        // neither.
         for hardfork in MegaHardfork::VARIANTS {
             assert_eq!(
                 config.mega_fork_activation(*hardfork),
@@ -782,254 +771,6 @@ mod tests {
         MegaHardforkConfig::default().with_all_activated().with_params(AlwaysErrParams);
     }
 
-    /// Mainnet runs a real behavior rollback: inside the `MiniRex1` window the scheduled spec
-    /// is the alias rung `MINI_REX_1` — behavior projects to `EQUIVALENCE` while position keeps
-    /// one-way setup (the Oracle predeploys) enabled.
-    #[test]
-    fn test_mainnet_rollback_window_behavior_rolls_back_setup_stays() {
-        let hf = crate::mainnet_hardforks();
-        let ForkCondition::Timestamp(rollback_start) =
-            hf.mega_fork_activation(MegaHardfork::MiniRex1)
-        else {
-            panic!("mainnet must schedule MiniRex1 by timestamp");
-        };
-        let ForkCondition::Timestamp(rollback_end) =
-            hf.mega_fork_activation(MegaHardfork::MiniRex2)
-        else {
-            panic!("mainnet must schedule MiniRex2 by timestamp");
-        };
-        assert!(rollback_start < rollback_end, "the rollback window must be non-empty");
-
-        for ts in [rollback_start, rollback_start + 1, rollback_end - 1] {
-            let spec = hf.spec_id(ts);
-            assert_eq!(spec, MegaSpecId::MINI_REX_1, "the scheduled spec is monotone");
-            assert_eq!(spec.behavior(), MegaSpecId::EQUIVALENCE, "behavior rolls back");
-            // Behavior gates turn MiniRex features off; position gates keep its setup.
-            assert!(!spec.is_enabled(MegaSpecId::MINI_REX));
-            assert!(spec.reaches(MegaSpecId::MINI_REX));
-            assert!(hf.is_mini_rex_active_at_timestamp(ts));
-        }
-    }
-
-    /// The scheduled spec's position reproduces every per-fork activation event exactly, for
-    /// every behavior-introducing fork, on every canonical schedule. This is what makes the
-    /// position-projected predicates a no-op switch on well-formed ladders.
-    ///
-    /// Forks that introduce no new behavior — `MiniRex1` (rollback to `EQUIVALENCE`) and
-    /// `MiniRex2` (restoration to `MINI_REX`) — may be omitted from a schedule whose ladder
-    /// climbs past their rungs, so their activation events are not recoverable from position and
-    /// nothing may gate on them this way. The predicate is derived rather than hardcoded so a
-    /// future rollback fork is classified automatically.
-    #[test]
-    fn test_position_matches_per_fork_activation_for_behavior_introducing_forks() {
-        for hf in [
-            crate::mainnet_hardforks(),
-            crate::testnet_hardforks(),
-            crate::all_activated_hardforks(),
-        ] {
-            let mut stamps = std::vec![0u64, u64::MAX];
-            for fork in MegaHardfork::VARIANTS {
-                if let ForkCondition::Timestamp(t) = hf.mega_fork_activation(*fork) {
-                    stamps.extend([t.saturating_sub(1), t, t.saturating_add(1)]);
-                }
-            }
-
-            for ts in stamps {
-                let resolved = hf.spec_id(ts);
-                for fork in MegaHardfork::VARIANTS {
-                    if !fork.introduces_behavior() {
-                        continue;
-                    }
-                    assert_eq!(
-                        resolved.reaches(fork.spec_id()),
-                        hf.mega_fork_activation(*fork).active_at_timestamp(ts),
-                        "position disagrees with per-fork activation for {fork:?} at ts={ts}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// On a partial ladder — a config that schedules a later fork without its predecessors — the
-    /// resolved spec still enables every lower spec, and the spec-introducing predicates, being
-    /// position projections, report active for forks that were never scheduled. Gating on either
-    /// can therefore not silently skip a predecessor's behavior; only the raw activation events
-    /// distinguish the missing rungs.
-    #[test]
-    fn test_partial_ladder_resolved_spec_enables_unscheduled_predecessors() {
-        let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::Rex5, ForkCondition::Never)
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0));
-
-        assert_eq!(hf.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
-        assert_eq!(hf.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
-
-        let resolved = hf.spec_id(0);
-        assert_eq!(resolved, MegaSpecId::REX6);
-        for spec in [MegaSpecId::MINI_REX, MegaSpecId::REX2, MegaSpecId::REX4, MegaSpecId::REX5] {
-            assert!(resolved.is_enabled(spec), "{spec:?} must be enabled on a partial ladder");
-        }
-        // The predicates project the position: unscheduled predecessors still report active.
-        assert!(hf.is_rex_5_active_at_timestamp(0), "Rex5 predicate projects the position");
-        assert!(hf.is_mini_rex_active_at_timestamp(0), "MiniRex predicate projects the position");
-    }
-
-    /// `with_all_activated_through` is the well-formed way to express "a chain running spec N":
-    /// the resolved spec is exactly `N` at any timestamp. The specs under test come from
-    /// [`MegaSpecId::ALL`], so a newly introduced spec is covered here automatically instead of
-    /// depending on a hand-written list.
-    #[test]
-    fn test_with_all_activated_through_resolves_to_that_spec() {
-        for spec in MegaSpecId::ALL.iter().copied() {
-            let config = MegaHardforkConfig::default().with_all_activated_through(spec);
-            assert_eq!(config.spec_id(0), spec, "{spec:?} at genesis");
-            assert_eq!(config.spec_id(u64::MAX), spec, "{spec:?} must be terminal");
-
-            // The same contract must hold when the config already carries later forks: the
-            // builder states the whole ladder, so it removes what it does not activate. Without
-            // that, the resolved spec would depend on which builder ran last.
-            let downgraded =
-                MegaHardforkConfig::default().with_all_activated().with_all_activated_through(spec);
-            assert_eq!(downgraded.spec_id(u64::MAX), spec, "{spec:?} from an activated config");
-        }
-    }
-
-    /// Removing a middle rung does NOT express "a chain running spec N". It is the partial-ladder
-    /// shape: the resolved spec follows the newest fork still registered, and — with the
-    /// predicate projected from its position — keeps every lower gate open.
-    #[test]
-    fn test_removing_a_middle_rung_does_not_lower_the_spec() {
-        let partial =
-            MegaHardforkConfig::default().with_all_activated().without(MegaHardfork::Rex4);
-
-        assert_eq!(
-            partial.mega_fork_activation(MegaHardfork::Rex4),
-            ForkCondition::Never,
-            "Rex4 itself is unregistered"
-        );
-        assert_ne!(partial.spec_id(0), MegaSpecId::REX4, "the resolved spec is not lowered");
-        assert!(
-            partial.spec_id(0).is_enabled(MegaSpecId::REX4),
-            "the resolved spec still enables the removed fork's spec"
-        );
-        assert!(partial.is_rex_4_active_at_timestamp(0), "the projected predicate stays open");
-    }
-
-    /// Documented domain limit: resolution is timestamp-scoped, so a `MegaHardfork` registered
-    /// by block number never contributes its own spec to it. `spec_id`/`hardfork` share this
-    /// limitation; every canonical schedule uses `Timestamp` or `Never`, and
-    /// `validate_schedule` rejects anything else.
-    #[test]
-    fn test_resolution_ignores_block_numbered_forks() {
-        let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::MiniRex, ForkCondition::Block(0))
-            .with(MegaHardfork::Rex, ForkCondition::Timestamp(0));
-
-        assert!(
-            !hf.mega_fork_activation(MegaHardfork::MiniRex).active_at_timestamp(0),
-            "block-numbered forks are not timestamped"
-        );
-        // The resolved spec comes from Rex alone; it still covers MINI_REX by ordinal
-        // inclusion, so the projected predicate reports active even though the MiniRex event
-        // itself never fires.
-        assert_eq!(hf.spec_id(0), MegaSpecId::REX);
-        assert!(hf.spec_id(0).is_enabled(MegaSpecId::MINI_REX));
-        assert!(hf.is_mini_rex_active_at_timestamp(0));
-        assert_eq!(
-            hf.validate_schedule(),
-            Err(ScheduleError::NonTimestampActivation { fork: MegaHardfork::MiniRex })
-        );
-    }
-
-    /// The resolved spec must equal the naive maximum over all activated forks, on every
-    /// schedule shape: canonical ladders, rollback windows, partial ladders, block-numbered
-    /// conditions, and the empty config. Under the 1:1 ascending fork→spec map the latest
-    /// activated fork IS the maximum; the const assertion on `climbs_the_spec_ladder` pins that
-    /// statically for declaration order, and this pins it dynamically across schedule shapes.
-    #[test]
-    fn test_resolved_spec_is_the_maximum_over_activated_forks() {
-        let configs = [
-            crate::mainnet_hardforks(),
-            crate::testnet_hardforks(),
-            crate::all_activated_hardforks(),
-            MegaHardforkConfig::new(),
-            // Partial ladders: a lone top rung, and a lone alias fork.
-            MegaHardforkConfig::new().with(MegaHardfork::Rex6, ForkCondition::Timestamp(7)),
-            MegaHardforkConfig::new().with(MegaHardfork::MiniRex2, ForkCondition::Timestamp(7)),
-            // Non-timestamp conditions never contribute.
-            MegaHardforkConfig::new()
-                .with(MegaHardfork::MiniRex, ForkCondition::Block(0))
-                .with(MegaHardfork::Rex2, ForkCondition::Timestamp(7)),
-        ];
-        let rungs: Vec<MegaHardforkConfig> = MegaSpecId::ALL
-            .iter()
-            .map(|spec| MegaHardforkConfig::default().with_all_activated_through(*spec))
-            .collect();
-
-        for hf in configs.iter().chain(rungs.iter()) {
-            let mut stamps = std::vec![0u64, u64::MAX];
-            for fork in MegaHardfork::VARIANTS {
-                if let ForkCondition::Timestamp(t) = hf.mega_fork_activation(*fork) {
-                    stamps.extend([t.saturating_sub(1), t, t.saturating_add(1)]);
-                }
-            }
-            for ts in stamps {
-                let naive = MegaHardfork::VARIANTS
-                    .iter()
-                    .filter(|fork| hf.mega_fork_activation(**fork).active_at_timestamp(ts))
-                    .map(|fork| fork.spec_id())
-                    .max()
-                    .unwrap_or(MegaSpecId::EQUIVALENCE);
-                assert_eq!(hf.spec_id(ts), naive, "resolved spec diverges at ts={ts}");
-            }
-        }
-    }
-
-    /// Alias-fork predicates stay raw event queries: they are not recoverable from a spec
-    /// ordinal, so they must not be projected from the resolved spec. Testnet is the live case
-    /// — its resolved spec climbs the whole ladder while `MiniRex1`/`MiniRex2` are never
-    /// scheduled.
-    #[test]
-    fn test_alias_fork_predicates_stay_event_scoped() {
-        let hf = crate::testnet_hardforks();
-        let ts = u64::MAX;
-        assert!(hf.spec_id(ts).is_enabled(MegaSpecId::REX5), "the resolved spec is high");
-        assert!(!hf.is_mini_rex_1_active_at_timestamp(ts), "MiniRex1 never happened on testnet");
-        assert!(!hf.is_mini_rex_2_active_at_timestamp(ts), "MiniRex2 never happened on testnet");
-
-        // On mainnet both events did happen, and the predicates report them.
-        let hf = crate::mainnet_hardforks();
-        assert!(hf.is_mini_rex_1_active_at_timestamp(ts));
-        assert!(hf.is_mini_rex_2_active_at_timestamp(ts));
-    }
-
-    /// Every canonical schedule and every `with_all_activated_through` rung is well-formed.
-    /// `with_all_activated_through(EQUIVALENCE)` is the edge worth pinning: it registers no
-    /// fork at all (a patch without its base would be an orphan) and resolves to
-    /// `EQUIVALENCE` by default.
-    #[test]
-    fn test_validate_schedule_accepts_well_formed_ladders() {
-        assert_eq!(crate::mainnet_hardforks().validate_schedule(), Ok(()));
-        assert_eq!(crate::testnet_hardforks().validate_schedule(), Ok(()));
-        assert_eq!(crate::all_activated_hardforks().validate_schedule(), Ok(()));
-        assert_eq!(MegaHardforkConfig::new().validate_schedule(), Ok(()), "no mega forks is fine");
-
-        for spec in MegaSpecId::ALL.iter().copied() {
-            let mut config = MegaHardforkConfig::default().with_all_activated_through(spec);
-            if spec.is_enabled(MegaSpecId::REX5) {
-                config = config.with_params(SequencerRegistryConfig {
-                    rex5_initial_sequencer: crate::MEGA_SYSTEM_ADDRESS,
-                    rex5_initial_admin: crate::MEGA_SYSTEM_ADDRESS,
-                });
-            }
-            if spec.is_enabled(MegaSpecId::REX6) {
-                config =
-                    config.with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 1 });
-            }
-            assert_eq!(config.validate_schedule(), Ok(()), "{spec:?} rung must validate");
-        }
-    }
-
     /// A partial ladder is executable (position-gated setup stays additive) but not a valid
     /// published schedule: `validate_schedule` is the fail-fast side of that split.
     #[test]
@@ -1066,25 +807,6 @@ mod tests {
         );
     }
 
-    /// Scheduling an alias fork without its base is the rollback of a fork that never
-    /// happened. Under the ascending 1:1 map this is just a skipped rung — the alias's spec
-    /// sits above its base's — so the general rung check catches it without a dedicated rule.
-    #[test]
-    fn test_validate_schedule_rejects_alias_without_base() {
-        let hf =
-            MegaHardforkConfig::new().with(MegaHardfork::MiniRex1, ForkCondition::Timestamp(0));
-
-        assert_eq!(hf.spec_id(0), MegaSpecId::MINI_REX_1);
-        assert_eq!(hf.spec_id(0).behavior(), MegaSpecId::EQUIVALENCE, "execution unaffected");
-        assert_eq!(
-            hf.validate_schedule(),
-            Err(ScheduleError::SkippedRung {
-                missing: MegaHardfork::MiniRex,
-                scheduled: MegaHardfork::MiniRex1
-            })
-        );
-    }
-
     #[test]
     fn test_validate_schedule_rejects_unordered_forks() {
         let hf = MegaHardforkConfig::new()
@@ -1100,54 +822,5 @@ mod tests {
                 later_timestamp: 50,
             })
         );
-    }
-
-    /// A scheduled fork whose required params are missing fails at validation time instead of at
-    /// the first block of the fork.
-    #[test]
-    fn test_validate_schedule_requires_scheduled_fork_params() {
-        let rex5_no_params =
-            MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX5);
-        assert_eq!(
-            rex5_no_params.validate_schedule(),
-            Err(ScheduleError::MissingParams {
-                fork: MegaHardfork::Rex5,
-                params: "SequencerRegistryConfig"
-            })
-        );
-
-        let rex6_no_params = MegaHardforkConfig::default()
-            .with_all_activated_through(MegaSpecId::REX6)
-            .with_params(SequencerRegistryConfig {
-                rex5_initial_sequencer: crate::MEGA_SYSTEM_ADDRESS,
-                rex5_initial_admin: crate::MEGA_SYSTEM_ADDRESS,
-            });
-        assert_eq!(
-            rex6_no_params.validate_schedule(),
-            Err(ScheduleError::MissingParams {
-                fork: MegaHardfork::Rex6,
-                params: "SequencerRegistryRex6Config"
-            })
-        );
-    }
-
-    #[test]
-    fn test_hardfork_and_spec_id_follow_latest_active_timestamp() {
-        let config = MegaHardforkConfig::default()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
-            .with(MegaHardfork::Rex4, ForkCondition::Timestamp(200))
-            .with(MegaHardfork::Rex5, ForkCondition::Timestamp(300))
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(400));
-
-        assert_eq!(config.hardfork(99), None);
-        assert_eq!(config.hardfork(100), Some(MegaHardfork::MiniRex));
-        assert_eq!(config.hardfork(200), Some(MegaHardfork::Rex4));
-        assert_eq!(config.hardfork(300), Some(MegaHardfork::Rex5));
-        assert_eq!(config.hardfork(400), Some(MegaHardfork::Rex6));
-        assert_eq!(config.spec_id(99), MegaSpecId::EQUIVALENCE);
-        assert_eq!(config.spec_id(100), MegaSpecId::MINI_REX);
-        assert_eq!(config.spec_id(200), MegaSpecId::REX4);
-        assert_eq!(config.spec_id(300), MegaSpecId::REX5);
-        assert_eq!(config.spec_id(400), MegaSpecId::REX6);
     }
 }

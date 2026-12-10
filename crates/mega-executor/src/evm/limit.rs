@@ -44,7 +44,7 @@
 //! **Purpose**: Enforce limits based on actual execution results
 //!
 //! ### Transaction-level Enforcement (During Execution)
-//! - **Location**: Enforced in [`crate::evm::limit::AdditionalLimit`]
+//! - **Location**: Enforced in [`mega_evm::evm::limit::AdditionalLimit`]
 //! - **Behavior**: Transaction halts with `OutOfGas`, remaining gas preserved
 //! - **Result**: Transaction fails (status=0) but is **still included in block**
 //! - **Reason**: Failed transactions consume resources and must be recorded on-chain
@@ -181,7 +181,7 @@
 //!
 //! # See Also
 //!
-//! - [`crate::evm::limit`] - Transaction-level limit enforcement during execution
+//! - [`mega_evm::evm::limit`] - Transaction-level limit enforcement during execution
 //! - [`crate::MegaBlockExecutor`] - Block executor that orchestrates limit checks
 
 #[cfg(not(feature = "std"))]
@@ -191,9 +191,10 @@ use std::boxed::Box;
 use alloy_evm::block::{BlockExecutionError, BlockValidationError};
 use alloy_primitives::TxHash;
 
-use crate::{
-    EvmTxRuntimeLimits, MegaBlockLimitExceededError, MegaHardfork, MegaTxLimitExceededError,
-};
+use crate::{hardfork_to_spec_id, MegaBlockLimitExceededError, MegaTxLimitExceededError};
+
+use mega_evm::EvmTxRuntimeLimits;
+use mega_hardforks::MegaHardfork;
 
 /// Configuration for block-level resource limits. The block-level resource limits are associated
 /// with a specific `MegaHardfork` instead of a `MegaSpecId`. In constrast, `EvmTxRuntimeLimits` is
@@ -208,8 +209,8 @@ use crate::{
 /// # Default Behavior
 ///
 /// By default, most limits are set to `u64::MAX` (effectively unlimited) except for:
-/// - `block_txs_data_limit`: Set to [`crate::constants::mini_rex::BLOCK_DATA_LIMIT`]
-/// - `block_kv_update_limit`: Set to [`crate::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT`]
+/// - `block_txs_data_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT`]
+/// - `block_kv_update_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT`]
 /// - `block_gas_limit`: Auto-set from the EVM block environment (cannot be manually configured)
 ///
 /// # Builder Pattern
@@ -379,7 +380,7 @@ impl BlockLimits {
 
     /// Creates a new block limits instance from a hardfork and a block gas limit.
     pub fn from_hardfork_and_block_gas_limit(hardfork: MegaHardfork, block_gas_limit: u64) -> Self {
-        let spec = hardfork.spec_id();
+        let spec = hardfork_to_spec_id(hardfork);
         let tx_runtime_limits = EvmTxRuntimeLimits::from_spec(spec);
         let limits = Self::no_limits()
             .with_tx_runtime_limits(tx_runtime_limits)
@@ -392,14 +393,14 @@ impl BlockLimits {
             MegaHardfork::Rex4 |
             MegaHardfork::Rex5 |
             MegaHardfork::Rex6 => Self {
-                block_txs_data_limit: crate::constants::mini_rex::BLOCK_DATA_LIMIT,
-                block_kv_update_limit: crate::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
-                block_state_growth_limit: crate::constants::rex::BLOCK_STATE_GROWTH_LIMIT,
+                block_txs_data_limit: mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT,
+                block_kv_update_limit: mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
+                block_state_growth_limit: mega_evm::constants::rex::BLOCK_STATE_GROWTH_LIMIT,
                 ..limits
             },
             MegaHardfork::MiniRex | MegaHardfork::MiniRex2 => Self {
-                block_txs_data_limit: crate::constants::mini_rex::BLOCK_DATA_LIMIT,
-                block_kv_update_limit: crate::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
+                block_txs_data_limit: mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT,
+                block_kv_update_limit: mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
                 ..limits
             },
             MegaHardfork::MiniRex1 => limits,
@@ -967,21 +968,25 @@ mod tests {
     #[test]
     fn test_alias_forks_use_their_behavior_targets_block_limits() {
         const GAS: u64 = 1_000_000;
-        let alias_forks =
-            MegaHardfork::VARIANTS.iter().copied().filter(|fork| fork.spec_id().is_alias());
+        let alias_forks = MegaHardfork::VARIANTS
+            .iter()
+            .copied()
+            .filter(|fork| hardfork_to_spec_id(*fork).is_alias());
         let mut seen = 0;
         for fork in alias_forks {
             let limits = BlockLimits::from_hardfork_and_block_gas_limit(fork, GAS);
-            let target = fork.spec_id().behavior();
+            let target = hardfork_to_spec_id(fork).behavior();
             let expected = match MegaHardfork::VARIANTS
                 .iter()
                 .copied()
-                .find(|base| base.spec_id() as u8 == target as u8)
+                .find(|base| hardfork_to_spec_id(*base) as u8 == target as u8)
             {
                 Some(base_fork) => BlockLimits::from_hardfork_and_block_gas_limit(base_fork, GAS),
                 // The target predates every fork (EQUIVALENCE): no block-level limits apply.
                 None => BlockLimits::no_limits()
-                    .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(fork.spec_id()))
+                    .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(hardfork_to_spec_id(
+                        fork,
+                    )))
                     .with_block_gas_limit(GAS),
             };
             assert_eq!(limits, expected, "{fork:?} must mirror its behavior target {target:?}");

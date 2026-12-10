@@ -60,10 +60,13 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    AHashBucketHasher, BlockLimits, BucketHasher, MegaBlockExecutionCtx, MegaBlockExecutor,
-    MegaEvmFactory, MegaHardfork, MegaHardforkConfig, MegaSpecId, MegaTxEnvelope,
-    StateChangePostBlockSource, StateChangeSource, TestExternalEnvs,
+    AHashBucketHasher, BucketHasher, MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
+use mega_executor::{
+    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, StateChangePostBlockSource,
+    StateChangeSource,
+};
+use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
 use revm::{context::BlockEnv, database::State};
 
 const CALLER: Address = address!("2000000000000000000000000000000000000002");

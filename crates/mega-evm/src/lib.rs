@@ -8,7 +8,6 @@
 extern crate alloc;
 
 mod access;
-mod block;
 pub mod constants;
 mod evm;
 mod external;
@@ -20,7 +19,6 @@ pub mod test_utils;
 mod types;
 
 pub use access::*;
-pub use block::*;
 pub use evm::*;
 pub use external::*;
 pub use limit::*;
@@ -31,13 +29,10 @@ pub use types::*;
 pub use alloy_consensus;
 pub use alloy_eips;
 pub use alloy_evm;
-pub use alloy_hardforks;
 pub use alloy_op_evm;
-pub use alloy_op_hardforks;
 pub use alloy_primitives;
 pub use alloy_sol_types;
 pub use op_alloy_consensus;
-pub use op_alloy_flz;
 pub use op_revm;
 pub use revm::{self, context::either::Either, primitives::HashMap};
 
@@ -64,11 +59,6 @@ pub type Evm<DB, INSP, ExtEnvTypes> = MegaEvm<DB, INSP, ExtEnvTypes>;
 pub type EvmFactory<ExtEnvFactory> = MegaEvmFactory<ExtEnvFactory>;
 /// Alias for [`MegaContext`]
 pub type Context<DB, ExtEnvTypes> = MegaContext<DB, ExtEnvTypes>;
-/// Alias for [`MegaBlockExecutor`]
-pub type BlockExecutor<C, E, R> = MegaBlockExecutor<C, E, R>;
-/// Alias for [`MegaBlockExecutorFactory`]
-pub type BlockExecutorFactory<ChainSpec, EvmF, ReceiptBuilder> =
-    MegaBlockExecutorFactory<ChainSpec, EvmF, ReceiptBuilder>;
 
 /// Runs the README's code blocks as doctests, so the Quick Start stays compiled and correct.
 #[cfg(doctest)]

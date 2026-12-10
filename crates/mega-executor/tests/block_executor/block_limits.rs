@@ -12,9 +12,12 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    BlockLimits, EnrichedMegaTx, MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvmFactory,
-    MegaHardforkConfig, MegaSpecId, MegaTransactionExt, MegaTxEnvelope, TestExternalEnvs,
+    MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
+use mega_executor::{
+    BlockLimits, EnrichedMegaTx, MegaBlockExecutionCtx, MegaBlockExecutor, MegaTransactionExt,
+};
+use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{ADD, DUP1, LOG0, PUSH0, SLOAD, SSTORE},
     context::BlockEnv,
@@ -166,7 +169,7 @@ fn test_block_custom_data_limit() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -253,7 +256,7 @@ fn test_run_transaction_rejects_understated_cached_da_size() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -314,7 +317,7 @@ fn test_execute_mega_transaction_succeeds_with_accurate_cache() {
         MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits());
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -375,7 +378,7 @@ fn test_block_custom_kv_update_limit() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -438,7 +441,7 @@ fn test_block_multiple_transactions_within_limits() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -505,7 +508,7 @@ fn test_block_data_limit_exceeded_mid_block() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -578,7 +581,7 @@ fn test_block_kv_limit_exceeded_mid_block() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -653,7 +656,7 @@ fn test_block_no_state_commit_on_limit_exceeded() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -720,7 +723,7 @@ fn test_block_tx_size_limit_default_unlimited() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -789,7 +792,7 @@ fn test_block_tx_size_limit_allows_multiple_transactions() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -850,7 +853,7 @@ fn test_block_tx_size_limit_exceeded_first_transaction() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -919,7 +922,7 @@ fn test_block_tx_size_limit_exceeded_mid_block() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -1033,7 +1036,7 @@ fn test_commit_time_pre_execution_check_parallel_simulation() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -1141,7 +1144,7 @@ fn test_block_tx_size_limit_with_varying_sizes() {
 
     // Create block executor with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -1192,7 +1195,7 @@ fn create_race_database() -> MemoryDatabase {
 /// Builds the block execution context and hardfork config used by the commit-time race tests.
 fn create_race_block_ctx() -> (MegaBlockExecutionCtx, MegaHardforkConfig) {
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
 
     let block_ctx = MegaBlockExecutionCtx::new(
         B256::ZERO,

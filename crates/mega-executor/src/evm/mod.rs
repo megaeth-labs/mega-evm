@@ -69,7 +69,7 @@
 //! # Usage Example
 //!
 //! ```rust,ignore
-//! use mega_evm::{MegaBlockExecutorFactory, MegaBlockExecutionCtx, BlockLimits};
+//! use mega_executor::{MegaBlockExecutorFactory, MegaBlockExecutionCtx, BlockLimits};
 //!
 //! // Configure block limits
 //! let limits = BlockLimits::default()
@@ -100,21 +100,17 @@
 //! - Support for parallel execution through access tracking
 //! - Optimized gas calculations for modified opcodes
 
-mod chain;
 mod eips;
 mod executor;
 mod factory;
-mod hardfork;
 mod helpers;
 mod limit;
-mod params;
 mod result;
+mod spec;
 
-pub use chain::*;
 pub use executor::*;
 pub use factory::*;
-pub use hardfork::*;
 pub use helpers::*;
 pub use limit::*;
-pub use params::*;
 pub use result::*;
+pub use spec::*;

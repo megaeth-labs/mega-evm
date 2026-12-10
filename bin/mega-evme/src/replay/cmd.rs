@@ -15,8 +15,9 @@ use mega_evm::{
     alloy_evm::EvmEnv,
     revm::{context::result::ExecutionResult, state::EvmState, DatabaseRef},
     sandbox::trace::{SandboxTracer, SharedTracingInspector},
-    MegaBlockExecutionCtx, MegaHaltReason, MegaHardforks, MegaSpecId, MegaTxEnvelope,
+    MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
+use mega_executor::{spec_id_at, MegaBlockExecutionCtx};
 use state_test::types::MegaEnv;
 use tracing::{debug, error, info, trace};
 
@@ -995,7 +996,7 @@ impl Cmd {
             info!(spec_override = %spec_override, "Overriding EVM spec");
         }
         let hardforks = ReplayHardforks::resolve(&chain_hardforks, spec_override);
-        let spec = hardforks.spec_id(ctx.block.header.timestamp());
+        let spec = spec_id_at(&hardforks, ctx.block.header.timestamp());
         debug!(chain_id = ctx.chain_id, spec = %spec, "Chain configuration");
 
         let block_env = world::retrieve_block_env(&ctx.block)?;

@@ -1,9 +1,11 @@
 use core::any::Any;
 
-use mega_evm::{
+use mega_evm::{EvmTxRuntimeLimits, MegaSpecId};
+use mega_executor::{spec_id_at, BlockLimits};
+use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::{EthereumHardforks, OpHardfork, OpHardforks},
-    BlockLimits, EvmTxRuntimeLimits, MegaHardfork, MegaHardforkConfig, MegaHardforks, MegaSpecId,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks,
 };
 
 use crate::common::FixedHardfork;
@@ -11,10 +13,10 @@ use crate::common::FixedHardfork;
 /// Returns the hardfork configuration for a given chain ID.
 ///
 /// Delegates to the canonical per-chain schedule in `mega-evm`
-/// ([`mega_evm::hardfork_schedule`]), which is the single source of truth for
+/// ([`mega_executor::hardfork_schedule`]), which is the single source of truth for
 /// `MegaETH` mainnet/testnet activation timestamps.
 pub fn get_hardfork_config(chain_id: u64) -> MegaHardforkConfig {
-    mega_evm::hardfork_schedule(chain_id)
+    mega_executor::hardfork_schedule(chain_id)
 }
 
 /// The hardfork schedule a replay executes under.
@@ -62,7 +64,7 @@ impl<'a> ReplayHardforks<'a> {
         match (self.hardfork(timestamp), self) {
             (Some(fork), _) => Ok(BlockLimits::from_hardfork_and_block_gas_limit(fork, gas_limit)),
             (None, Self::Forced(_)) => Ok(BlockLimits::no_limits()
-                .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(self.spec_id(timestamp)))
+                .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(spec_id_at(self, timestamp)))
                 .with_block_gas_limit(gas_limit)),
             (None, Self::Chain(_)) => {
                 Err(format!("No `MegaHardfork` active at block timestamp: {timestamp}"))
@@ -108,9 +110,9 @@ impl MegaHardforks for ReplayHardforks<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mega_evm::{
-        flat_system_contract_specs, SequencerRegistryConfig, SequencerRegistryRex6Config,
-        MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+    use mega_evm::flat_system_contract_specs;
+    use mega_hardforks::{
+        SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
     };
 
     /// A mainnet timestamp inside the Rex4 window: Rex4 is active, Rex5 is not.
@@ -126,7 +128,11 @@ mod tests {
         let world = ReplayHardforks::resolve(&chain, None);
 
         for timestamp in [0, MINI_REX_TIMESTAMP, REX4_TIMESTAMP, u64::MAX] {
-            assert_eq!(world.spec_id(timestamp), chain.spec_id(timestamp), "at {timestamp}");
+            assert_eq!(
+                spec_id_at(&world, timestamp),
+                spec_id_at(&chain, timestamp),
+                "at {timestamp}"
+            );
             assert_eq!(world.hardfork(timestamp), chain.hardfork(timestamp), "at {timestamp}");
         }
         for fork in MegaHardfork::VARIANTS {
@@ -163,8 +169,8 @@ mod tests {
         let chain = get_hardfork_config(MAINNET_CHAIN_ID);
         let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
 
-        assert_eq!(world.spec_id(MINI_REX_TIMESTAMP), MegaSpecId::REX5);
-        assert_eq!(world.spec_id(REX4_TIMESTAMP), MegaSpecId::REX5);
+        assert_eq!(spec_id_at(&world, MINI_REX_TIMESTAMP), MegaSpecId::REX5);
+        assert_eq!(spec_id_at(&world, REX4_TIMESTAMP), MegaSpecId::REX5);
         assert_eq!(world.hardfork(MINI_REX_TIMESTAMP), Some(MegaHardfork::Rex5));
         assert!(world.is_rex_5_active_at_timestamp(MINI_REX_TIMESTAMP));
         assert!(!world.is_rex_6_active_at_timestamp(MINI_REX_TIMESTAMP));
@@ -217,7 +223,7 @@ mod tests {
         let downgraded = ReplayHardforks::resolve(&chain, Some(MegaSpecId::MINI_REX));
 
         let at = |world: &ReplayHardforks<'_>, timestamp| {
-            flat_system_contract_specs(world.spec_id(timestamp))
+            flat_system_contract_specs(spec_id_at(&world, timestamp))
                 .into_iter()
                 .map(|spec| spec.address)
                 .collect::<Vec<_>>()

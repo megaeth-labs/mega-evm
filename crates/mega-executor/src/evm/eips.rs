@@ -13,10 +13,8 @@ use revm::{
     Database, Inspector,
 };
 
-use crate::{
-    block::hardfork::MegaHardforks, ExternalEnvTypes, MegaContext, MegaEvm, MegaHaltReason,
-    MegaSpecId,
-};
+use mega_evm::{ExternalEnvTypes, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId};
+use mega_hardforks::MegaHardforks;
 
 /// Applies the pre-block call to the [EIP-2935] blockhashes contract, using the given block,
 /// chain specification, and EVM.
@@ -33,7 +31,7 @@ use crate::{
 /// (matching `SequencerRegistry` pre-block helpers) instead of the frozen pre-REX5 30M
 /// default. The EIP-2935 history-storage write cost depends on Rex5 dynamic storage gas, so
 /// the 30M default is no longer guaranteed to be enough on high-SALT-bucket blocks.
-/// Pre-Rex5 keeps [`crate::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT`] (30M) for replay
+/// Pre-Rex5 keeps [`mega_evm::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT`] (30M) for replay
 /// parity — not upstream `SYSTEM_CALL_GAS_LIMIT`, which revm 40 raised to `31_566_720`.
 ///
 /// [EIP-2935]: https://eips.ethereum.org/EIPS/eip-2935
@@ -63,7 +61,7 @@ where
 
     let res = if setup_spec.reaches(MegaSpecId::REX5) {
         let gas_limit =
-            evm.block().gas_limit.max(crate::constants::rex5::SYSTEM_CALL_GAS_LIMIT_FLOOR);
+            evm.block().gas_limit.max(mega_evm::constants::rex5::SYSTEM_CALL_GAS_LIMIT_FLOOR);
         evm.transact_system_call_with_gas_limit(
             alloy_eips::eip4788::SYSTEM_ADDRESS,
             alloy_eips::eip2935::HISTORY_STORAGE_ADDRESS,
@@ -79,7 +77,7 @@ where
             alloy_eips::eip4788::SYSTEM_ADDRESS,
             alloy_eips::eip2935::HISTORY_STORAGE_ADDRESS,
             parent_block_hash.0.into(),
-            crate::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT,
+            mega_evm::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT,
         )
     };
 
@@ -138,7 +136,7 @@ where
 
     let res = if setup_spec.reaches(MegaSpecId::REX5) {
         let gas_limit =
-            evm.block().gas_limit.max(crate::constants::rex5::SYSTEM_CALL_GAS_LIMIT_FLOOR);
+            evm.block().gas_limit.max(mega_evm::constants::rex5::SYSTEM_CALL_GAS_LIMIT_FLOOR);
         evm.transact_system_call_with_gas_limit(
             alloy_eips::eip4788::SYSTEM_ADDRESS,
             alloy_eips::eip4788::BEACON_ROOTS_ADDRESS,
@@ -151,7 +149,7 @@ where
             alloy_eips::eip4788::SYSTEM_ADDRESS,
             alloy_eips::eip4788::BEACON_ROOTS_ADDRESS,
             parent_beacon_block_root.0.into(),
-            crate::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT,
+            mega_evm::constants::PRE_REX5_SYSTEM_CALL_GAS_LIMIT,
         )
     };
 

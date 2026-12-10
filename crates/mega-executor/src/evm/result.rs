@@ -2,10 +2,10 @@ use alloy_evm::{block::TxResult, InvalidTxError};
 use alloy_primitives::TxHash;
 use revm::{
     context::result::{InvalidTransaction, ResultAndState},
-    state::AccountInfo,
+    state::{AccountInfo, EvmState},
 };
 
-use crate::{MegaHaltReason, MegaTransactionOutcome};
+use mega_evm::{MegaHaltReason, MegaTransactionOutcome};
 
 /// The execution outcome of a transaction in `MegaETH`.
 ///
@@ -245,6 +245,45 @@ impl InvalidTxError for MegaBlockLimitExceededError {
     }
 }
 
+/// Identifies which stage of block execution produced a state change.
+///
+/// The state commit hook no longer carries this label, so it is kept for `MegaETH`'s own
+/// pre/post-block bookkeeping and for the ordering guarantees documented on the block executor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChangeSource {
+    /// Change produced by the transaction at the given index within the block.
+    Transaction(usize),
+    /// Change produced before any transaction ran.
+    PreBlock(StateChangePreBlockSource),
+    /// Change produced after every transaction ran.
+    PostBlock(StateChangePostBlockSource),
+}
+
+/// The pre-block stage that produced a state change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChangePreBlockSource {
+    /// EIP-4788 beacon block root contract call.
+    BeaconRootContract,
+    /// EIP-2935 block hashes contract call.
+    BlockHashesContract,
+}
+
+/// The post-block stage that produced a state change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChangePostBlockSource {
+    /// Block reward and withdrawal balance increments.
+    BalanceIncrements,
+}
+
+/// The execution outcome of system call in `MegaETH`.
+#[derive(Debug, Clone)]
+pub struct MegaSystemCallOutcome {
+    /// Source of the state change
+    pub source: StateChangeSource,
+    /// The post-call evm state
+    pub state: EvmState,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,7 +298,7 @@ mod tests {
     /// downstream build red.
     #[test]
     fn test_outcome_deref_chain_carries_downstream_access_shapes() {
-        use crate::MegaTransactionOutcome;
+        use mega_evm::MegaTransactionOutcome;
         use revm::{
             context::result::{ExecutionResult, Output, ResultGas, SuccessReason},
             state::EvmState,

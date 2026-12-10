@@ -10,10 +10,10 @@ use alloy_evm::{block::BlockExecutor, EvmEnv, EvmFactory};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
-    test_utils::MemoryDatabase, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor,
-    MegaEvmFactory, MegaHardforkConfig, MegaSpecId, MegaTransactionExt, MegaTxEnvelope,
-    TestExternalEnvs,
+    test_utils::MemoryDatabase, MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaTransactionExt};
+use mega_hardforks::MegaHardforkConfig;
 use op_alloy_consensus::TxDeposit;
 use revm::{context::BlockEnv, database::State};
 
@@ -124,7 +124,7 @@ fn test_deposit_transaction_exempt_from_single_tx_da_limit() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -187,7 +187,7 @@ fn test_regular_transaction_rejected_by_single_tx_da_limit() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -249,7 +249,7 @@ fn test_deposit_exempt_from_block_da_limit() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -312,7 +312,7 @@ fn test_mixed_deposit_and_regular_transactions() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -380,7 +380,7 @@ fn test_deposit_exempt_via_split_run_and_commit() {
     );
 
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();

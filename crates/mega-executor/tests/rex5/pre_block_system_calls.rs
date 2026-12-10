@@ -20,10 +20,10 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{Address, Bytes, B256, U256};
 use mega_evm::{
     test_utils::{ErrorInjectingDatabase, MemoryDatabase},
-    BlockLimits, BucketHasher, BucketId, MegaBlockExecutionCtx, MegaBlockExecutorFactory,
-    MegaEvmFactory, MegaHardfork, MegaHardforkConfig, MegaSpecId, SequencerRegistryConfig,
-    TestExternalEnvs,
+    BucketHasher, BucketId, MegaEvmFactory, MegaSpecId, TestExternalEnvs,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+use mega_hardforks::{MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig};
 use revm::{
     context::BlockEnv,
     database::{Database as _, State},

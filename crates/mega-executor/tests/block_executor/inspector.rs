@@ -11,9 +11,10 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, GasInspector, MemoryDatabase},
-    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaEvmFactory,
-    MegaHardforkConfig, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
+    MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
+use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{ADD, CALL, GAS, PUSH0, SLOAD, SSTORE},
     context::{BlockEnv, ContextTr, JournalTr},
@@ -92,7 +93,7 @@ fn test_inspector_works_with_block_executor() {
 
     // Create EVM factory and block executor factory with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let external_envs = TestExternalEnvs::<Infallible>::new();
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec =
@@ -252,7 +253,7 @@ fn test_inspector_early_return_with_additional_limits() {
     // Create EVM factory and block executor factory with MiniRex hardfork activated
     // MiniRex enables the additional limit tracking that was affected by the bug
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let external_envs = TestExternalEnvs::<Infallible>::new();
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec =
@@ -360,7 +361,7 @@ fn test_inspector_early_return_create_with_additional_limits() {
 
     // Create EVM factory and block executor factory with MiniRex hardfork activated
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let external_envs = TestExternalEnvs::<Infallible>::new();
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec =

@@ -4,10 +4,10 @@ use crate::{HardforkParams, HardforkParamsError, MegaHardfork};
 
 /// Bootstrap configuration for `SequencerRegistry` (attached to Rex5 via [`HardforkParams`]).
 ///
-/// The initial system address is fixed to [`MEGA_SYSTEM_ADDRESS`](crate::MEGA_SYSTEM_ADDRESS)
-/// at genesis and is not configurable: pre-Rex5 components (payload executor, txpool, replay)
-/// all assume the system tx sender equals the legacy constant, and a configurable initial value
-/// would silently break those invariants. After Rex5 activation, the system address can be
+/// The initial system address is fixed to `MEGA_SYSTEM_ADDRESS` at genesis and is not
+/// configurable: pre-Rex5 components (payload executor, txpool, replay) all assume the system tx
+/// sender equals the legacy constant, and a configurable initial value would silently break those
+/// invariants. After Rex5 activation, the system address can be
 /// rotated via the registry's scheduling/apply flow.
 ///
 /// Field names carry an explicit `rex5_` prefix because these values seed the

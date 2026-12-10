@@ -1146,10 +1146,9 @@ fn test_keyless_deploy_contract_deployed_on_rex2_activation() {
     use alloy_hardforks::ForkCondition;
     use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
     use alloy_primitives::B256;
-    use mega_evm::{
-        BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvmFactory, MegaHardfork,
-        MegaHardforkConfig, TestExternalEnvs, KEYLESS_DEPLOY_CODE_HASH,
-    };
+    use mega_evm::{MegaEvmFactory, TestExternalEnvs, KEYLESS_DEPLOY_CODE_HASH};
+    use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
+    use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
     use revm::{context::BlockEnv, database::State};
 
     // Create a fresh in-memory database

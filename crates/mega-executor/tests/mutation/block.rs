@@ -18,10 +18,11 @@
 use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
 use alloy_hardforks::ForkCondition;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, U256};
-use mega_evm::{
-    constants, hardfork_schedule, mainnet_hardforks, testnet_hardforks, BlockLimits,
-    EnrichedMegaTx, MegaHardfork, MegaHardforkConfig, MegaHardforks, MegaTransactionExt,
-    MegaTxEnvelope, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+use mega_evm::{constants, MegaTxEnvelope};
+use mega_executor::{hardfork_schedule, BlockLimits, EnrichedMegaTx, MegaTransactionExt};
+use mega_hardforks::{
+    mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
+    MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
 };
 
 const CALLER: Address = address!("2000000000000000000000000000000000000001");
@@ -352,7 +353,7 @@ fn test_hardfork_schedule_testnet_arm_returns_testnet_schedule() {
 //   `->false`.
 
 use alloy_primitives::B256;
-use mega_evm::BlockLimiter;
+use mega_executor::BlockLimiter;
 
 // ---------------------------------------------------------------------------
 // pre_execution_check boundaries

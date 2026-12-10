@@ -8,8 +8,9 @@ use alloy_primitives::{Address, Bytes, TxHash, U256};
 use clap::Args;
 use mega_evm::{
     alloy_evm::{IntoTxEnv, RecoveredTx},
-    MegaTransaction, MegaTransactionExt,
+    MegaTransaction,
 };
+use mega_executor::MegaTransactionExt;
 
 use super::{load_hex, parse_ether_value, Result};
 

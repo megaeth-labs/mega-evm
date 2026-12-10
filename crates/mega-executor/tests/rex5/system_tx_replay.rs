@@ -29,12 +29,14 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use alloy_sol_types::SolCall;
 use mega_evm::{
-    alloy_op_evm::OpTxError, test_utils::MemoryDatabase, BlockLimits, EVMError, IOracle,
-    MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory, MegaContext, MegaEvm,
-    MegaEvmFactory, MegaHardfork, MegaHardforkConfig, MegaSpecId, MegaTransaction,
-    MegaTransactionNew as _, MegaTxEnvelope, SequencerRegistryConfig, TestExternalEnvs,
-    MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
+    alloy_op_evm::OpTxError, test_utils::MemoryDatabase, EVMError, IOracle, MegaContext, MegaEvm,
+    MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionNew as _, MegaTxEnvelope,
+    TestExternalEnvs, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
 };
+use mega_executor::{
+    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory,
+};
+use mega_hardforks::{MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig};
 use revm::{
     context::{result::InvalidTransaction, BlockEnv, CfgEnv, ContextTr as _, TxEnv},
     database::State,
@@ -64,7 +66,7 @@ type PocExecutor<'a> = MegaBlockExecutor<
 /// A chain running Rex5, matching the `CfgEnv.spec = REX5` these tests set.
 fn rex5_hardforks() -> MegaHardforkConfig {
     // Rex6+ is excluded: this suite pins Rex5 semantics (v1.0.0 registry, REX5 spec).
-    MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX5).with_params(
+    MegaHardforkConfig::default().with_all_activated_through(Some(MegaHardfork::Rex5)).with_params(
         SequencerRegistryConfig {
             rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
             rex5_initial_admin: BOOTSTRAP_ADMIN,

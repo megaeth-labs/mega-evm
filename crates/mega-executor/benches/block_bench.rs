@@ -14,13 +14,16 @@ use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvmFactory, MegaHardforkConfig,
-    MegaSpecId, MegaTxEnvelope, SequencerRegistryConfig, TestExternalEnvs, ACCESS_CONTROL_ADDRESS,
+    MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs, ACCESS_CONTROL_ADDRESS,
     ACCESS_CONTROL_CODE, HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS,
     HIGH_PRECISION_TIMESTAMP_ORACLE_CODE, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
     LIMIT_CONTROL_ADDRESS, LIMIT_CONTROL_CODE, MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS,
     ORACLE_CONTRACT_CODE_REX5, SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE,
 };
+use mega_executor::{
+    spec_id_at, spec_id_to_hardfork, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor,
+};
+use mega_hardforks::{MegaHardforkConfig, SequencerRegistryConfig};
 use mega_system_contracts::sequencer_registry::storage_slots::{
     ADMIN, CURRENT_SEQUENCER, CURRENT_SYSTEM_ADDRESS, INITIAL_FROM_BLOCK, INITIAL_SEQUENCER,
     INITIAL_SYSTEM_ADDRESS,
@@ -79,7 +82,8 @@ fn create_deploy_tx(
 /// setup follows the executing spec. (A REX6+ row would additionally need
 /// `SequencerRegistryRex6Config` attached here.)
 fn hardforks_for(spec: MegaSpecId) -> MegaHardforkConfig {
-    let mut config = MegaHardforkConfig::default().with_all_activated_through(spec);
+    let mut config =
+        MegaHardforkConfig::default().with_all_activated_through(spec_id_to_hardfork(spec));
     if spec.reaches(MegaSpecId::REX5) {
         config = config.with_params(SequencerRegistryConfig {
             rex5_initial_sequencer: MEGA_SYSTEM_ADDRESS,
@@ -454,17 +458,17 @@ fn bench_rex5_pre_block(c: &mut Criterion) {
 /// keeps the per-query cost at one or two activation lookups for chains near the top of the
 /// ladder, which this benchmark pins.
 fn bench_hardfork_resolution(c: &mut Criterion) {
-    use mega_evm::MegaHardforks;
+    use mega_hardforks::MegaHardforks;
 
     let mut group = c.benchmark_group("hardfork_resolution");
-    let schedule = mega_evm::mainnet_hardforks();
+    let schedule = mega_hardforks::mainnet_hardforks();
     // A timestamp after the last scheduled fork: every real query happens here.
     let ts = 1_800_000_000u64;
 
     group.bench_function("is_rex_5_active_at_timestamp", |b| {
         b.iter(|| black_box(schedule.is_rex_5_active_at_timestamp(black_box(ts))))
     });
-    group.bench_function("spec_id", |b| b.iter(|| black_box(schedule.spec_id(black_box(ts)))));
+    group.bench_function("spec_id", |b| b.iter(|| black_box(spec_id_at(&schedule, black_box(ts)))));
     group.bench_function("validate_schedule", |b| {
         b.iter(|| black_box(schedule.validate_schedule()))
     });

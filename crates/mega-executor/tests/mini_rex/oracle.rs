@@ -5,9 +5,11 @@ use alloy_primitives::{address, Bytes, TxKind, U256};
 use mega_evm::{
     constants::mini_rex::{ORACLE_ACCESS_COMPUTE_GAS, TX_COMPUTE_GAS_LIMIT},
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    BlockLimits, MegaContext, MegaEvm, MegaHaltReason, MegaHardforkConfig, MegaSpecId,
-    MegaTransaction, TestExternalEnvs, ORACLE_CONTRACT_ADDRESS,
+    MegaContext, MegaEvm, MegaHaltReason, MegaSpecId, MegaTransaction, TestExternalEnvs,
+    ORACLE_CONTRACT_ADDRESS,
 };
+use mega_executor::BlockLimits;
+use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{
         CALL, CALLCODE, DELEGATECALL, GAS, MSTORE, POP, PUSH0, RETURN, RETURNDATACOPY,
@@ -557,9 +559,10 @@ fn test_oracle_contract_deployed_on_mini_rex_activation() {
     use alloy_evm::{block::BlockExecutor, Evm, EvmEnv, EvmFactory};
     use alloy_primitives::B256;
     use mega_evm::{
-        MegaBlockExecutionCtx, MegaBlockExecutor, MegaEvmFactory, MegaSpecId,
-        ORACLE_CONTRACT_ADDRESS, ORACLE_CONTRACT_CODE, ORACLE_CONTRACT_CODE_HASH,
+        MegaEvmFactory, MegaSpecId, ORACLE_CONTRACT_ADDRESS, ORACLE_CONTRACT_CODE,
+        ORACLE_CONTRACT_CODE_HASH,
     };
+    use mega_executor::{MegaBlockExecutionCtx, MegaBlockExecutor};
     use revm::database::State;
 
     // Create a fresh in-memory database
@@ -597,7 +600,7 @@ fn test_oracle_contract_deployed_on_mini_rex_activation() {
 
     // Configure hardforks with MiniRex activated at timestamp 0
     use alloy_hardforks::ForkCondition;
-    use mega_evm::MegaHardfork;
+    use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
 

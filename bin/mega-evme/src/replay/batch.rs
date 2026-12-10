@@ -44,8 +44,9 @@ use alloy_rpc_types_eth::{Block, BlockId};
 use mega_evm::{
     alloy_evm::EvmEnv,
     revm::{context::result::ExecutionResult, inspector::NoOpInspector, DatabaseRef},
-    MegaHaltReason, MegaHardforks, MegaSpecId, MegaTxEnvelope,
+    MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
+use mega_executor::spec_id_at;
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::{OpTransactionReceipt, Transaction};
 use serde::Serialize;
@@ -1201,7 +1202,7 @@ where
 
     let hardforks = get_hardfork_config(chain_id);
     let timestamp = block.header.timestamp();
-    let spec = hardforks.spec_id(timestamp);
+    let spec = spec_id_at(&hardforks, timestamp);
     debug!(block = number, chain_id, spec = %spec, "Block configuration");
 
     let cfg = cfg_env(chain_id, spec);

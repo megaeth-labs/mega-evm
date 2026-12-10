@@ -1,9 +1,11 @@
 use core::any::Any;
 
-use mega_evm::{
+use mega_evm::MegaSpecId;
+use mega_executor::hardfork_to_spec_id;
+use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::{EthereumHardforks, OpHardfork, OpHardforks},
-    MegaHardfork, MegaHardforkConfig, MegaHardforks, MegaSpecId,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks,
 };
 
 /// Fixed hardfork configuration for replay
@@ -60,7 +62,7 @@ impl OpHardforks for FixedHardfork<'_> {
 
 impl MegaHardforks for FixedHardfork<'_> {
     fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition {
-        let mapped_spec = fork.spec_id();
+        let mapped_spec = hardfork_to_spec_id(fork);
         if mapped_spec <= self.spec {
             ForkCondition::Timestamp(0)
         } else {
@@ -76,9 +78,8 @@ impl MegaHardforks for FixedHardfork<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mega_evm::{
-        hardfork_schedule, SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID,
-    };
+    use mega_executor::{hardfork_schedule, spec_id_at};
+    use mega_hardforks::{SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID};
 
     /// A chain configuration carrying both parameter types, so the delegation can be checked for a
     /// type the published schedules do not (yet) attach.
@@ -96,7 +97,7 @@ mod tests {
         let fixed = FixedHardfork::new(MegaSpecId::REX5).with_params_from(&chain);
 
         for fork in MegaHardfork::VARIANTS {
-            let expected = if fork.spec_id() <= MegaSpecId::REX5 {
+            let expected = if hardfork_to_spec_id(*fork) <= MegaSpecId::REX5 {
                 ForkCondition::Timestamp(0)
             } else {
                 ForkCondition::Never
@@ -105,8 +106,8 @@ mod tests {
         }
 
         // The chain's own schedule puts Rex5 far in the future; the fixed world ignores it.
-        assert_eq!(fixed.spec_id(0), MegaSpecId::REX5);
-        assert_eq!(fixed.spec_id(u64::MAX), MegaSpecId::REX5);
+        assert_eq!(spec_id_at(&fixed, 0), MegaSpecId::REX5);
+        assert_eq!(spec_id_at(&fixed, u64::MAX), MegaSpecId::REX5);
     }
 
     /// Every spec on the ladder resolves to itself, including the patch hardforks that map back to
@@ -124,7 +125,7 @@ mod tests {
             MegaSpecId::REX5,
             MegaSpecId::REX6,
         ] {
-            assert_eq!(FixedHardfork::new(spec).spec_id(0), spec, "{spec:?}");
+            assert_eq!(spec_id_at(&FixedHardfork::new(spec), 0), spec, "{spec:?}");
         }
     }
 
