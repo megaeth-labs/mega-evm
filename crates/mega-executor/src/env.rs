@@ -61,8 +61,6 @@ pub struct DerivedBlockEnv {
     pub extra_data: Bytes,
     /// Excess blob gas when Ecotone is active.
     pub excess_blob_gas: Option<u64>,
-    /// Blob gas used when Ecotone is active.
-    pub blob_gas_used: Option<u64>,
     /// Blob gas price in wei when Ecotone is active.
     pub blob_gasprice: Option<u128>,
     /// Most recent `MegaETH` fork activation at this block.
@@ -107,21 +105,17 @@ pub fn derive_block_env(
         parent_beacon_block_root: attrs.parent_beacon_block_root,
         extra_data,
         excess_blob_gas: blob_gas,
-        blob_gas_used: blob_gas,
         blob_gasprice: blob_gas.map(|_| 1),
         active_hardfork: chain.hardfork(timestamp),
     })
 }
 
 /// Derives execution inputs from an existing block header.
-pub fn derive_block_env_from_header(
-    header: &Header,
-    chain: &ChainConfig,
-) -> Result<DerivedBlockEnv, EnvDerivationError> {
+pub fn derive_block_env_from_header(header: &Header, chain: &ChainConfig) -> DerivedBlockEnv {
     let timestamp = header.timestamp;
     let blob_gas = ecotone_blob_gas(chain, timestamp);
 
-    Ok(DerivedBlockEnv {
+    DerivedBlockEnv {
         chain_id: chain.chain_id,
         number: header.number,
         timestamp,
@@ -134,10 +128,9 @@ pub fn derive_block_env_from_header(
         parent_beacon_block_root: header.parent_beacon_block_root,
         extra_data: header.extra_data.clone(),
         excess_blob_gas: blob_gas,
-        blob_gas_used: blob_gas,
         blob_gasprice: blob_gas.map(|_| 1),
         active_hardfork: chain.hardfork(timestamp),
-    })
+    }
 }
 
 /// Derives fork-specific extra data from payload attributes.

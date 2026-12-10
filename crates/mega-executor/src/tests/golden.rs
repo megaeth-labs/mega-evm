@@ -147,7 +147,7 @@ fn test_ecotone_header_mode_uses_the_op_blob_environment() {
     let case = &fixture["header_mode_ecotone"];
     let header = Header::from(parse::<HeaderFields>(&case["header"]));
 
-    let env = derive_block_env_from_header(&header, &chain).unwrap();
+    let env = derive_block_env_from_header(&header, &chain);
 
     assert_eq!(env.excess_blob_gas, parse(&case["expected"]["excess_blob_gas"]));
     assert_eq!(env.blob_gasprice, parse(&case["expected"]["blob_gasprice"]));

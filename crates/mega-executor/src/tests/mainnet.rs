@@ -75,7 +75,7 @@ fn test_mainnet_captures_reproduce_block_environments_and_commitments() {
         let attrs = child_attributes(&capture.child);
 
         let env = derive_block_env(&capture.parent, &attrs, &chain).unwrap();
-        let replay_env = derive_block_env_from_header(&capture.child, &chain).unwrap();
+        let replay_env = derive_block_env_from_header(&capture.child, &chain);
         let commitments = commitments(&capture, &chain);
         let header = assemble_header(&env, &commitments, &chain).unwrap();
 

@@ -56,7 +56,7 @@ fn header() -> Header {
 }
 
 fn env() -> DerivedBlockEnv {
-    derive_block_env_from_header(&header(), &chain()).unwrap()
+    derive_block_env_from_header(&header(), &chain())
 }
 
 fn options(stop_at: Option<usize>) -> ExecutionOptions {
@@ -268,7 +268,7 @@ fn expected_header(run: &Stepwise<NoOpInspector>) -> Header {
 #[test]
 fn test_build_evm_env_matches_the_header_environment() {
     let env = env();
-    let built = build_evm_env(&env, &chain());
+    let built = build_evm_env(&env);
 
     assert_eq!(built.cfg_env.spec, MegaSpecId::REX6);
     assert_eq!(built.cfg_env.chain_id, CHAIN_ID);
@@ -346,7 +346,7 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
     // carries over to the next transaction of the block.
     let chain = ChainConfig::mainnet();
     let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
-    let env = derive_block_env_from_header(&header, &chain).unwrap();
+    let env = derive_block_env_from_header(&header, &chain);
     assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
     let block_limits =
         BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit);
@@ -639,15 +639,9 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
     )
     .unwrap();
     let tx = MegaTransaction::from_recovered_tx(txs[1].inner(), txs[1].signer());
-    let single = execute_single_tx(
-        &env,
-        &chain(),
-        &mut replayed.state,
-        ext_envs(),
-        tx,
-        StepCounter::default(),
-    )
-    .unwrap();
+    let single =
+        execute_single_tx(&env, &mut replayed.state, ext_envs(), tx, StepCounter::default())
+            .unwrap();
 
     assert!(single.outcome.result_and_state.result.is_success());
     assert_eq!(single.outcome.result_and_state, expected.result_and_state);
@@ -714,7 +708,6 @@ fn test_execute_single_tx_resolves_the_system_address_from_the_registry() {
     .unwrap();
     let single = execute_single_tx(
         &env,
-        &chain(),
         &mut replayed.state,
         ext_envs(),
         MegaTransaction::from_recovered_tx(tx.inner(), tx.signer()),

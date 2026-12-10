@@ -25,17 +25,22 @@ use revm::{
     Inspector,
 };
 
-use super::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory};
+use super::{
+    hardfork_to_spec_id, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor,
+    MegaBlockExecutorFactory,
+};
 use crate::{
     assemble_header, roots, ChainConfig, CommitmentEngine, DerivedBlockEnv, HeaderAssemblyError,
     PrecomputedRoots,
 };
 
-/// Builds the EVM environment a block executes in.
-pub fn build_evm_env(env: &DerivedBlockEnv, chain: &ChainConfig) -> EvmEnv<MegaSpecId> {
+/// Builds the EVM environment a block executes in, with the spec of `env.active_hardfork`.
+pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     let mut cfg_env = CfgEnv::default();
     cfg_env.chain_id = env.chain_id;
-    cfg_env.set_spec_and_mainnet_gas_params(chain.spec_id(env.timestamp));
+    cfg_env.set_spec_and_mainnet_gas_params(
+        env.active_hardfork.map_or(MegaSpecId::EQUIVALENCE, hardfork_to_spec_id),
+    );
     let block_env = BlockEnv {
         number: U256::from(env.number),
         beneficiary: env.beneficiary,
@@ -230,7 +235,6 @@ where
 /// transaction as it ran in its block, use [`replay_block`] with `inspect_from`.
 pub fn execute_single_tx<DB, Ext, I>(
     env: &DerivedBlockEnv,
-    chain: &ChainConfig,
     mut db: DB,
     ext_envs: ExternalEnvs<Ext>,
     tx: MegaTransaction,
@@ -241,7 +245,7 @@ where
     Ext: ExternalEnvTypes,
     I: Inspector<MegaContext<DB, Ext>>,
 {
-    let evm_env = build_evm_env(env, chain);
+    let evm_env = build_evm_env(env);
     let (system_address, _) = resolve_system_address(evm_env.cfg_env.spec, &mut db)
         .map_err(ExecutorError::SystemAddress)?;
     let mut evm = evm_factory(ext_envs).create_evm_with_inspector(db, evm_env, inspector);
@@ -292,7 +296,7 @@ where
         options.block_limits,
     );
     let mut executor =
-        factory.create_executor_with_inspector(state, ctx, build_evm_env(env, chain), inspector);
+        factory.create_executor_with_inspector(state, ctx, build_evm_env(env), inspector);
     executor.evm.set_inspector_enabled(false);
 
     executor.apply_pre_execution_changes()?;

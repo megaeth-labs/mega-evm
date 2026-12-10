@@ -38,9 +38,8 @@ pub(super) fn retrieve_block_env(
         ))
     })?;
 
-    let derived = derive_block_env_from_header(&block.header.inner, chain)
-        .map_err(|e| ReplayError::Other(e.to_string()))?;
-    let mut evm_env = build_evm_env(&derived, chain);
+    let derived = derive_block_env_from_header(&block.header.inner, chain);
+    let mut evm_env = build_evm_env(&derived);
     evm_env.cfg_env.set_spec_and_mainnet_gas_params(spec);
     evm_env.block_env.set_blob_excess_gas_and_price(
         excess_blob_gas,
