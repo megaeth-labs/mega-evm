@@ -1,15 +1,14 @@
 # AGENTS.md
 
 ## OVERVIEW
-Block execution orchestration for MegaETH, including hardfork-to-spec resolution, system pre/post calls, and block-level resource admission.
+Block execution orchestration for MegaETH (the `evm` module of `mega-executor`), including hardfork-to-spec resolution, system pre/post calls, and block-level resource admission.
+Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and the canonical chain schedules live in `mega-hardforks` (`crates/mega-hardforks/src/`).
 
 ## STRUCTURE
 - `executor.rs`: `MegaBlockExecutor` lifecycle, pre/post execution changes, tx commit policy.
 - `factory.rs`: executor factory wiring from hardfork config and EVM factory.
-- `hardfork.rs`: `MegaHardfork` definitions, activation checks, spec mapping.
-- `chain.rs`: canonical chain IDs and per-chain hardfork activation schedules (mainnet, testnet, all-activated fallback for unknown chains).
+- `spec.rs`: fork→spec mapping (`hardfork_to_spec_id`, `spec_id_to_hardfork`, `spec_id_at`), the compile-time ladder checks, and `hardfork_schedule` with its all-activated fallback for unknown chains.
 - `limit.rs`: `BlockLimits` config and `BlockLimiter` pre/post checks.
-- `params.rs`: per-fork `HardforkParams` types (`SequencerRegistryConfig`, `SequencerRegistryRex6Config`).
 - `eips.rs`: EIP system calls (blockhashes, beacon root, balance increments).
 - `helpers.rs`: utility helpers for block execution.
 - `result.rs`: block execution result types.
@@ -32,13 +31,15 @@ The structural invariants of the spec ladder and fork schedule, indexed by where
 Guards live next to the tables they guard; this map is the index, not the home.
 
 Compile time (const assertions and exhaustive matches; a violation fails `cargo build`):
-- `MegaSpecId::ALL` lists every spec in ladder order without gaps: `is_ladder_prefix` assertion in `evm/spec.rs`.
-- The `behavior()` projection is flat — no alias chains or cycles, no upward targets: `is_flat_projection` assertion in `evm/spec.rs`.
-- The fork→spec map is strictly ascending and therefore 1:1: `climbs_the_spec_ladder` assertion in `hardfork.rs`.
-- Every new spec must be placed everywhere it matters: exhaustive matches in `ladder_index` (`evm/spec.rs`), the instruction table (`evm/instructions.rs`), precompiles (`evm/precompiles.rs`), and runtime limits (`evm/limit.rs`) fail compilation until the variant is wired; its fork is forced the same way by the matches on the fork enum in `MegaHardfork::spec_id` (`hardfork.rs`) and block limits (`limit.rs`).
+- `MegaSpecId::ALL` lists every spec in ladder order without gaps: `is_ladder_prefix` assertion in `crates/mega-evm/src/evm/spec.rs`.
+- The `behavior()` projection is flat — no alias chains or cycles, no upward targets: `is_flat_projection` assertion in `crates/mega-evm/src/evm/spec.rs`.
+- `MegaHardfork::VARIANTS` lists every fork in declaration order: `follows_declaration_order` assertion in `crates/mega-hardforks/src/hardfork.rs`.
+- The fork→spec map is strictly ascending and therefore 1:1: `climbs_the_spec_ladder` assertion in `spec.rs`.
+- A fork is an alias exactly when the spec it schedules is one: `alias_set_matches_specs` assertion in `spec.rs`.
+- Every new spec must be placed everywhere it matters: exhaustive matches in `ladder_index` (`crates/mega-evm/src/evm/spec.rs`), the instruction table (`crates/mega-evm/src/evm/instructions.rs`), precompiles (`crates/mega-evm/src/evm/precompiles.rs`), and runtime limits (`crates/mega-evm/src/evm/limit.rs`) fail compilation until the variant is wired; its fork is forced the same way by the matches on the fork enum in `hardfork_to_spec_id` (`spec.rs`), `MegaHardfork::name` (`crates/mega-hardforks/src/hardfork.rs`) and block limits (`limit.rs`).
 
 Chain-config load time:
-- A published schedule climbs the ladder in activation order with required params attached: `MegaHardforks::validate_schedule` (`hardfork.rs`); `hardfork_schedule` (`chain.rs`) debug-asserts it, and node startup should call it.
+- A published schedule climbs the ladder in activation order with required params attached: `MegaHardforks::validate_schedule` (`crates/mega-hardforks/src/hardfork.rs`); `hardfork_schedule` (`spec.rs`) debug-asserts it, and node startup should call it.
 - Per-fork params invariants hold: `HardforkParams::validate` runs inside `with_params` and panics at load time, not at the fork's first block.
 
 Block execution time:
@@ -46,11 +47,12 @@ Block execution time:
 - A scheduled fork whose params are missing fails closed at its first block: registry checks in `executor.rs` and `system/sequencer_registry.rs`.
 
 Test time (`cargo test`):
-- Alias dispatch grouping agrees with `behavior()`: reconciliation tests in `evm/instructions.rs`, `evm/precompiles.rs`, `evm/limit.rs`, and `limit.rs`.
-- The resolved spec equals the maximum over activated forks on every schedule shape: `test_resolved_spec_is_the_maximum_over_activated_forks` (`hardfork.rs`).
-- Position projections coincide with raw activation events: parity tests on every canonical schedule (`hardfork.rs`) and on a fully staged synthetic ladder (`tests/mutation/block.rs`).
-- The const checkers themselves reject malformed inputs (the real tables can never exercise the negative path): `test_is_ladder_prefix_rejects_malformed_lists`, `test_is_flat_projection_rejects_malformed_tables`, `test_climbs_the_spec_ladder_rejects_malformed_lists`.
-- Golden tables pin what derivation cannot: spec names and discriminant positions (`ALL_SPECS` in `evm/spec.rs`), the exact fork→spec pairs (`hardfork.rs`), and the pairing of load-time and pre-block params rules (`tests/block_executor/partial_ladder.rs`).
+- Alias dispatch grouping agrees with `behavior()`: reconciliation tests in `crates/mega-evm/src/evm/instructions.rs`, `crates/mega-evm/src/evm/precompiles.rs`, `crates/mega-evm/src/evm/limit.rs`, and `limit.rs`.
+- The resolved spec equals the maximum over activated forks on every schedule shape: `test_resolved_spec_is_the_maximum_over_activated_forks` (`spec.rs`).
+- Position projections coincide with raw activation events: parity tests on every canonical schedule (`spec.rs`) and on a fully staged synthetic ladder (`tests/mutation/block.rs`).
+- The const checkers themselves reject malformed inputs (the real tables can never exercise the negative path): `test_is_ladder_prefix_rejects_malformed_lists`, `test_is_flat_projection_rejects_malformed_tables`, `test_climbs_the_spec_ladder_rejects_malformed_lists`, `test_follows_declaration_order_rejects_malformed_lists`.
+  `alias_set_matches_specs` reads each fork's own alias flag and spec, so no input can disagree with itself; only the build exercises it.
+- Golden tables pin what derivation cannot: spec names and discriminant positions (`ALL_SPECS` in `crates/mega-evm/src/evm/spec.rs`), the exact fork→spec pairs (`spec.rs`), and the pairing of load-time and pre-block params rules (`tests/block_executor/partial_ladder.rs`).
 
 CI:
 - Spec-gate mutation testing probes boundary shifts and dispatch misroutes: `mutants/operators/spec-gate/` (behavior-introducing specs only; alias rungs are not on the behavior axis).
@@ -61,15 +63,15 @@ CI:
 - Do not infer spec from tx fields.
 - Gate on the one resolved spec through the right projection: `spec.is_enabled(MegaSpecId::X)` compares BEHAVIOR (both sides project through `behavior()`, so alias windows roll semantics back), `spec.reaches(MegaSpecId::X)` compares POSITION (one-way setup; alias windows do not retract it). The `is_<fork>_active_at_timestamp` predicates are position projections for behavior-introducing forks and raw event queries for alias forks (`is_mini_rex_1/2_active_at_timestamp`), whose occurrence is not recoverable from the ladder; `mega_fork_activation` answers raw scheduling for any fork.
 - A published chain schedule must pass `MegaHardforks::validate_schedule` (rung gaps, activation ordering, required per-fork params). The execution layer stays tolerant of malformed schedules — position-compared setup stays additive — but that tolerance is the fail-safe, not permission to publish one; `hardfork_schedule` debug-asserts it and node startup should check it. A new `HardforkParams` type must be registered in `validate_schedule`.
-- One spec, two projections. `spec_id` is monotone (forks map 1:1 onto an ascending ladder; rollbacks are alias rungs like `MINI_REX_1`). Behavior (`is_enabled`) gates execution semantics: EVM behavior, block limits, transaction classification — it rolls back inside an alias window. Position (`reaches`) gates one-way chain setup: system-contract predeploys, pre-block rules, expected installed bytecode versions — retracting it during a rollback window would drop the Oracle predeploys' read-only witness entries that the on-state hook feeds to stateless proofs and the state-sync transition shard.
-- Do not express "a chain running spec N" as `with_all_activated().without(fork)`. Removing a middle rung leaves later forks active, so the resolved spec stays at the top of the ladder. Use `with_all_activated_through(MegaSpecId::N)`.
+- One spec, two projections. `spec_id_at` is monotone (forks map 1:1 onto an ascending ladder; rollbacks are alias rungs like `MINI_REX_1`). Behavior (`is_enabled`) gates execution semantics: EVM behavior, block limits, transaction classification — it rolls back inside an alias window. Position (`reaches`) gates one-way chain setup: system-contract predeploys, pre-block rules, expected installed bytecode versions — retracting it during a rollback window would drop the Oracle predeploys' read-only witness entries that the on-state hook feeds to stateless proofs and the state-sync transition shard.
+- Do not express "a chain running spec N" as `with_all_activated().without(fork)`. Removing a middle rung leaves later forks active, so the resolved spec stays at the top of the ladder. Use `with_all_activated_through(spec_id_to_hardfork(MegaSpecId::N))`.
 - Do not hardcode gas-limit assumptions outside `BlockLimits` plumbing.
 - Do not apply pre-block state changes by any route other than `db.commit`. The witness recorder hooks `commit`, so a change written around it is invisible to stateless proofs.
 - Do not `expect`/`unwrap` a commit-time limit re-validation. It fails on a legitimate parallel-execution race, not on a broken invariant.
 
 ## WHERE TO LOOK
-- Add a new hardfork activation condition: `hardfork.rs` and `MegaHardforkConfig` wiring.
-- Change when a fork activates on mainnet/testnet (or the unknown-chain fallback): `chain.rs`.
+- Add a new hardfork activation condition: `crates/mega-hardforks/src/hardfork.rs` and `MegaHardforkConfig` wiring; map it to its spec in `spec.rs`.
+- Change when a fork activates on mainnet/testnet: `crates/mega-hardforks/src/chain.rs`; the unknown-chain fallback: `spec.rs`.
 - Change tx inclusion behavior under block pressure: `limit.rs` and `executor.rs::run_transaction`/commit methods.
 - Add pre-block or post-block system call: `eips.rs` and `executor.rs::{pre_execution_changes,post_execution_changes}`.
 - Change block-level default limits for a hardfork: `limit.rs::from_hardfork_and_block_gas_limit`.

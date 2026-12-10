@@ -26,7 +26,7 @@ Use this mapping to identify which doc pages are potentially affected by code ch
 | `crates/mega-evm/src/evm/instructions.rs` | Opcode behavior, compute gas wrapping, gas detention enforcement | `docs/spec/evm/dual-gas-model.md`, `docs/spec/evm/gas-detention.md` |
 | `crates/mega-evm/src/evm/host.rs` | Host hooks, volatile data access tracking | `docs/spec/evm/gas-detention.md` |
 | `crates/mega-evm/src/evm/precompiles.rs` | Precompile behavior | `docs/spec/evm/precompiles.md` |
-| `crates/mega-evm/src/block/` | Block execution, hardfork mapping, executor | `docs/spec/hardfork-spec.md`, `docs/spec/evm/overview.md` |
+| `crates/mega-hardforks/src/`, `crates/mega-executor/src/` | Block execution, hardfork mapping, executor | `docs/spec/hardfork-spec.md`, `docs/spec/evm/overview.md` |
 | `crates/mega-evm/src/limit/` | Resource limit tracking (compute gas, data size, KV updates, state growth) | `docs/spec/evm/resource-limits.md`, `docs/spec/evm/resource-accounting.md` |
 | `crates/mega-evm/src/limit/storage_call_stipend.rs` | Storage gas stipend lifecycle | `docs/spec/evm/gas-forwarding.md` |
 | `crates/mega-evm/src/access/` | Block env access tracking, volatile data detection | `docs/spec/evm/gas-detention.md` |
@@ -47,7 +47,7 @@ These files contain code paths, constant names, system contract tables, and spec
 | Code path | Affected agent files |
 |-----------|---------------------|
 | `crates/mega-evm/src/evm/spec.rs` | `AGENTS.md` (spec progression list, unstable spec marker), `CLAUDE.md` (same content) |
-| `crates/mega-evm/src/block/hardfork.rs` | `AGENTS.md` (hardfork-to-spec mapping) |
+| `crates/mega-hardforks/src/hardfork.rs`, `crates/mega-executor/src/evm/spec.rs` | `AGENTS.md` (hardfork-to-spec mapping) |
 | `crates/mega-evm/src/` (new/renamed modules) | `AGENTS.md` (Core Source Layout section) |
 | `crates/system-contracts/contracts/` (new contract) | `AGENTS.md` (System Contracts table) |
 | `crates/mega-evm/src/constants.rs` | `AGENTS.md` (Key Concepts sections referencing constant names) |

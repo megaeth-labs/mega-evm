@@ -60,7 +60,7 @@ When uncertain, include the PR as "Possibly doc-worthy" with a note on why it's 
 | `crates/mega-evm/src/evm/instructions.rs` | `docs/spec/evm/dual-gas-model.md`, `docs/spec/evm/gas-detention.md` |
 | `crates/mega-evm/src/evm/host.rs` | `docs/spec/evm/gas-detention.md` |
 | `crates/mega-evm/src/evm/precompiles.rs` | `docs/spec/evm/precompiles.md` |
-| `crates/mega-evm/src/block/` | `docs/spec/hardfork-spec.md`, `docs/spec/evm/overview.md` |
+| `crates/mega-hardforks/src/`, `crates/mega-executor/src/` | `docs/spec/hardfork-spec.md`, `docs/spec/evm/overview.md` |
 | `crates/mega-evm/src/limit/` | `docs/spec/evm/resource-limits.md`, `docs/spec/evm/resource-accounting.md` |
 | `crates/mega-evm/src/limit/storage_call_stipend.rs` | `docs/spec/evm/gas-forwarding.md` |
 | `crates/mega-evm/src/access/` | `docs/spec/evm/gas-detention.md` |
@@ -81,7 +81,7 @@ These files contain code paths, constant names, system contract tables, and spec
 | Code path | Affected agent files |
 |-----------|---------------------|
 | `crates/mega-evm/src/evm/spec.rs` | `AGENTS.md` (spec progression list, unstable spec marker), `CLAUDE.md` |
-| `crates/mega-evm/src/block/hardfork.rs` | `AGENTS.md` (hardfork-to-spec mapping) |
+| `crates/mega-hardforks/src/hardfork.rs`, `crates/mega-executor/src/evm/spec.rs` | `AGENTS.md` (hardfork-to-spec mapping) |
 | `crates/mega-evm/src/` (new/renamed modules) | `AGENTS.md` (Core Source Layout section) |
 | `crates/system-contracts/contracts/` (new contract) | `AGENTS.md` (System Contracts table) |
 | `crates/mega-evm/src/constants.rs` | `AGENTS.md` (Key Concepts sections referencing constant names) |

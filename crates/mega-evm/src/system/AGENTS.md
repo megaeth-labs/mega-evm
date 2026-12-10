@@ -42,7 +42,7 @@ The returned `EvmState` serves two purposes, both load-bearing, and `db.commit(s
 
 There is no separate pre-commit notification, and nothing may reach the state without going through `commit`. The hook receives only the state diff, so the `source` label on `MegaSystemCallOutcome` no longer reaches it; the field is retained for in-crate use, such as attributing an outcome while debugging.
 
-The counterpart block-executor side (collection and commit order) is documented in `crates/mega-evm/src/block/AGENTS.md`.
+The counterpart block-executor side (collection and commit order) is documented in `crates/mega-executor/src/evm/AGENTS.md`.
 
 ## ANTI-PATTERNS
 - Do not intercept unknown selectors with a synthetic revert unless spec requires it.
@@ -55,7 +55,7 @@ The counterpart block-executor side (collection and commit order) is documented 
 
 ## WHERE TO LOOK
 - Add a new flat (storage-less) system contract deployment: new `<name>.rs` with a `<name>_spec()` builder, registered in `deploy.rs::flat_system_contract_specs()`.
-- Add a stateful system contract with bespoke deploy logic (seeded storage, migration guards): own `transact_deploy_*` helper called from `block/executor.rs::pre_execution_changes` — see `sequencer_registry.rs`.
+- Add a stateful system contract with bespoke deploy logic (seeded storage, migration guards): own `transact_deploy_*` helper called from `mega-executor`'s `evm/executor.rs::pre_execution_changes` — see `sequencer_registry.rs`.
 - Add interceptor method behavior: `intercept.rs` for decode/dispatch and revert policy.
 - Change access-control volatile disable semantics: `control.rs` + `intercept.rs` + `access/tracker.rs`.
 - Change keyless deploy interception entrypoint: `intercept.rs` and `keyless_deploy.rs`.
