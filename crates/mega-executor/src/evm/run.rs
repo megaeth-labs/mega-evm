@@ -1,20 +1,20 @@
 //! Block-level entry points over the stepwise [`MegaBlockExecutor`].
 
-use alloc::{rc::Rc, vec::Vec};
-use core::{cell::Cell, convert::Infallible};
+use alloc::vec::Vec;
+use core::convert::Infallible;
 
 use alloy_consensus::{Header, TxReceipt};
 use alloy_eips::eip2718::Encodable2718;
 use alloy_evm::{
     block::{BlockExecutionError, BlockExecutor, ExecutableTxParts},
-    Database, Evm, EvmEnv, EvmFactory, RecoveredTx,
+    Database, Evm, EvmEnv, RecoveredTx,
 };
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
-use alloy_primitives::{BlockNumber, U256};
+use alloy_primitives::U256;
 use mega_evm::{
-    resolve_system_address, ExternalEnvFactory, ExternalEnvTypes, ExternalEnvs, MegaContext,
-    MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome,
-    MegaTxEnvelope, SequencerRegistryError,
+    resolve_system_address, ExternalEnvTypes, ExternalEnvs, MegaContext, MegaEvmFactory,
+    MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome, MegaTxEnvelope,
+    SequencerRegistryError,
 };
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -25,10 +25,7 @@ use revm::{
     Inspector,
 };
 
-use super::{
-    hardfork_to_spec_id, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor,
-    MegaBlockExecutorFactory,
-};
+use super::{hardfork_to_spec_id, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
 use crate::{
     assemble_header, roots, BlockCommitments, ChainConfig, CommitmentEngine, DerivedBlockEnv,
     HeaderAssemblyError,
@@ -245,7 +242,9 @@ where
     let evm_env = build_evm_env(env);
     let (system_address, _) = resolve_system_address(evm_env.cfg_env.spec, &mut db)
         .map_err(ExecutorError::SystemAddress)?;
-    let mut evm = evm_factory(ext_envs).create_evm_with_inspector(db, evm_env, inspector);
+    let mut evm = MegaEvmFactory::new()
+        .create_evm_with_external_envs(db, evm_env, ext_envs)
+        .with_inspector(inspector);
     evm.set_system_address(system_address);
     let outcome = evm.execute_transaction(tx).map_err(ExecutorError::Transaction)?;
 
@@ -281,19 +280,17 @@ where
     I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let factory = MegaBlockExecutorFactory::new(
-        chain,
-        evm_factory(ext_envs),
-        OpAlloyReceiptBuilder::default(),
-    );
     let ctx = MegaBlockExecutionCtx::new(
         env.parent_hash,
         env.parent_beacon_block_root,
         env.extra_data.clone(),
         options.block_limits,
     );
-    let mut executor =
-        factory.create_executor_with_inspector(state, ctx, build_evm_env(env), inspector);
+    let evm = MegaEvmFactory::new()
+        .create_evm_with_external_envs(state, build_evm_env(env), ext_envs)
+        .with_inspector(inspector)
+        .with_tx_runtime_limits(options.block_limits.to_evm_tx_runtime_limits());
+    let mut executor = MegaBlockExecutor::new(evm, ctx, chain, OpAlloyReceiptBuilder::default());
     executor.evm.set_inspector_enabled(false);
 
     executor.apply_pre_execution_changes()?;
@@ -317,28 +314,4 @@ where
     };
 
     Ok(Executed { receipts, gas_used, transactions, inspector: evm.into_inner().inspector })
-}
-
-fn evm_factory<Ext: ExternalEnvTypes>(
-    ext_envs: ExternalEnvs<Ext>,
-) -> MegaEvmFactory<ProvidedEnvs<Ext>> {
-    MegaEvmFactory::new()
-        .with_external_env_factory(ProvidedEnvs(Rc::new(Cell::new(Some(ext_envs)))))
-}
-
-/// Hands the caller's environments to the one EVM built from it; clones share the handle.
-struct ProvidedEnvs<T: ExternalEnvTypes>(Rc<Cell<Option<ExternalEnvs<T>>>>);
-
-impl<T: ExternalEnvTypes> Clone for ProvidedEnvs<T> {
-    fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
-    }
-}
-
-impl<T: ExternalEnvTypes> ExternalEnvFactory for ProvidedEnvs<T> {
-    type EnvTypes = T;
-
-    fn external_envs(&self, _block: BlockNumber) -> ExternalEnvs<T> {
-        self.0.take().expect("the EVM factory takes the external environments once")
-    }
 }
