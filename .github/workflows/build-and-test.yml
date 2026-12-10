@@ -79,11 +79,14 @@ jobs:
           cargo check -p mega-evm --target riscv64imac-unknown-none-elf --no-default-features
           cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features
           cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm
+          cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm,test-utils
       - name: Check with std feature
         run: |
           cargo check -p mega-hardforks --features std
           cargo check -p mega-evm --features std
           cargo check -p mega-executor --features std
+      - name: Check with test-utils feature
+        run: cargo check -p mega-executor --features test-utils
       - name: Check the crate dependency graph
         shell: bash
         run: |

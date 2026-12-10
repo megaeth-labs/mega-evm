@@ -52,7 +52,7 @@ revm-inspectors = { workspace = true, features = ["std"] }
 [features]
 default = ["evm"]
 std = ["mega-hardforks/std", "mega-evm?/std"]
-test-utils = ["mega-evm?/test-utils"]
+test-utils = []
 evm = [
     "dep:alloy-consensus",
     "dep:alloy-eips",
