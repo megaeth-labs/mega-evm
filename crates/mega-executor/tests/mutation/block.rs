@@ -205,16 +205,16 @@ fn test_block_limits_from_mini_rex_sets_data_and_kv_fields() {
 /// `is_*_active_at_timestamp` can be probed both before and at activation.
 fn staged_config() -> MegaHardforkConfig {
     MegaHardforkConfig::new()
-        .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
-        .with(MegaHardfork::MiniRex1, ForkCondition::Timestamp(200))
-        .with(MegaHardfork::MiniRex2, ForkCondition::Timestamp(300))
-        .with(MegaHardfork::Rex, ForkCondition::Timestamp(400))
-        .with(MegaHardfork::Rex1, ForkCondition::Timestamp(500))
-        .with(MegaHardfork::Rex2, ForkCondition::Timestamp(600))
-        .with(MegaHardfork::Rex3, ForkCondition::Timestamp(700))
-        .with(MegaHardfork::Rex4, ForkCondition::Timestamp(800))
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(900))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(1000))
+        .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
+        .with_mega(MegaHardfork::MiniRex1, ForkCondition::Timestamp(200))
+        .with_mega(MegaHardfork::MiniRex2, ForkCondition::Timestamp(300))
+        .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(400))
+        .with_mega(MegaHardfork::Rex1, ForkCondition::Timestamp(500))
+        .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(600))
+        .with_mega(MegaHardfork::Rex3, ForkCondition::Timestamp(700))
+        .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(800))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(900))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(1000))
 }
 
 /// Each `is_*_active_at_timestamp` returns `true` at/after activation and `false` before, on a
@@ -290,18 +290,18 @@ fn test_hardfork_schedule_mainnet_arm_returns_mainnet_schedule() {
     // MiniRex1 activation timestamp is mainnet-specific (1764845637), differs from the genesis
     // activation of the all-activated fallback.
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        expected.get(MegaHardfork::MiniRex1),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        expected.mega_fork_activation(MegaHardfork::MiniRex1),
         "mainnet arm did not return the mainnet schedule"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        Some(&ForkCondition::Timestamp(1764845637)),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        ForkCondition::Timestamp(1764845637),
         "mainnet MiniRex1 activation timestamp changed"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::Rex5),
-        Some(&ForkCondition::Timestamp(1780632000)),
+        from_dispatch.mega_fork_activation(MegaHardfork::Rex5),
+        ForkCondition::Timestamp(1780632000),
         "mainnet Rex5 activation timestamp changed"
     );
 }
@@ -315,19 +315,19 @@ fn test_hardfork_schedule_testnet_arm_returns_testnet_schedule() {
     let expected = testnet_hardforks();
 
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        expected.get(MegaHardfork::MiniRex1),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        expected.mega_fork_activation(MegaHardfork::MiniRex1),
         "testnet arm did not return the testnet schedule"
     );
     // Testnet disables MiniRex1 (Never) — the all-activated fallback would activate it at genesis.
     assert_eq!(
-        from_dispatch.get(MegaHardfork::MiniRex1),
-        Some(&ForkCondition::Never),
+        from_dispatch.mega_fork_activation(MegaHardfork::MiniRex1),
+        ForkCondition::Never,
         "testnet MiniRex1 should be Never"
     );
     assert_eq!(
-        from_dispatch.get(MegaHardfork::Rex5),
-        Some(&ForkCondition::Timestamp(1780459200)),
+        from_dispatch.mega_fork_activation(MegaHardfork::Rex5),
+        ForkCondition::Timestamp(1780459200),
         "testnet Rex5 activation timestamp changed"
     );
 }

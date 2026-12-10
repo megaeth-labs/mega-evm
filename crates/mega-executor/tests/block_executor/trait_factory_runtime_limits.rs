@@ -53,7 +53,7 @@ fn evm_env_for_spec(spec: MegaSpecId) -> EvmEnv<MegaSpecId> {
 }
 
 fn chain_spec_at(hardfork: MegaHardfork) -> MegaHardforkConfig {
-    MegaHardforkConfig::default().with(hardfork, ForkCondition::Timestamp(0))
+    MegaHardforkConfig::default().with_mega(hardfork, ForkCondition::Timestamp(0))
 }
 
 fn block_ctx_with_compute_gas_limit(limit: u64) -> MegaBlockExecutionCtx {

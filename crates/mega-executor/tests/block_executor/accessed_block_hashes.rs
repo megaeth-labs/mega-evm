@@ -77,7 +77,7 @@ fn test_accessed_block_hashes_track_and_clear_per_transaction() {
     use alloy_hardforks::ForkCondition;
     use mega_hardforks::MegaHardfork;
     let chain_spec =
-        MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
+        MegaHardforkConfig::default().with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let mut executor =
         MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default());
 

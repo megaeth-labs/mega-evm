@@ -585,3 +585,40 @@ fn test_genesis_accepts_exactly_the_ladder_climbing_schedules() {
         }
     }
 }
+
+/// The canonical mainnet and testnet configurations equal the ones loaded from their genesis
+/// fixtures in everything but the pre-merge Ethereum forks. Those are block-numbered, every
+/// `MegaETH` block is post-merge, and the block executor reads none of them but the ones both
+/// sides activate at block 0: the genesis files follow the node's chainspec (no DAO fork, the
+/// difficulty-bomb delays at block 0, a merge netsplit block) while the canonical schedules start
+/// from [`MegaHardforkConfig::new`](mega_hardforks::MegaHardforkConfig::new).
+#[test]
+fn test_canonical_chains_equal_their_genesis_except_pre_merge_forks() {
+    use EthereumHardfork::{ArrowGlacier, Dao, GrayGlacier, MuirGlacier, Paris};
+
+    for (canonical, json) in [
+        (ChainConfig::mainnet(), fixture!("mainnet").as_slice()),
+        (ChainConfig::testnet(), fixture!("testnet")),
+    ] {
+        let mut loaded = ChainConfig::from_genesis_json(json).unwrap();
+        let ttd = |fork_block| ForkCondition::TTD {
+            activation_block_number: 0,
+            fork_block,
+            total_difficulty: alloy_primitives::U256::ZERO,
+        };
+        assert_eq!(loaded.hardforks.ethereum_fork_activation(Dao), ForkCondition::Never);
+        assert_eq!(loaded.hardforks.ethereum_fork_activation(Paris), ttd(Some(0)));
+        for fork in [MuirGlacier, ArrowGlacier, GrayGlacier] {
+            assert_eq!(loaded.hardforks.ethereum_fork_activation(fork), ForkCondition::Block(0));
+        }
+
+        loaded.hardforks = loaded
+            .hardforks
+            .with_ethereum(Dao, ForkCondition::Block(0))
+            .with_ethereum(Paris, ttd(None))
+            .with_ethereum(MuirGlacier, ForkCondition::Never)
+            .with_ethereum(ArrowGlacier, ForkCondition::Never)
+            .with_ethereum(GrayGlacier, ForkCondition::Never);
+        assert_eq!(loaded, canonical, "chain {}", canonical.chain_id);
+    }
+}

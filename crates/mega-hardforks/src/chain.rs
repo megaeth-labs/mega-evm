@@ -44,16 +44,16 @@ const fn registry(initial_sequencer: Address, initial_admin: Address) -> Sequenc
 /// Canonical hardfork schedule for `MegaETH` mainnet (chain `4326`).
 pub fn mainnet_hardforks() -> MegaHardforkConfig {
     MegaHardforkConfig::new()
-        .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::MiniRex1, ForkCondition::Timestamp(1764845637))
-        .with(MegaHardfork::MiniRex2, ForkCondition::Timestamp(1764849932))
-        .with(MegaHardfork::Rex, ForkCondition::Timestamp(1764851940))
-        .with(MegaHardfork::Rex1, ForkCondition::Timestamp(1766282400))
-        .with(MegaHardfork::Rex2, ForkCondition::Timestamp(1770246000))
-        .with(MegaHardfork::Rex3, ForkCondition::Timestamp(1771639200))
-        .with(MegaHardfork::Rex4, ForkCondition::Timestamp(1776659200))
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(1780632000))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(1787626800))
+        .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::MiniRex1, ForkCondition::Timestamp(1764845637))
+        .with_mega(MegaHardfork::MiniRex2, ForkCondition::Timestamp(1764849932))
+        .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(1764851940))
+        .with_mega(MegaHardfork::Rex1, ForkCondition::Timestamp(1766282400))
+        .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(1770246000))
+        .with_mega(MegaHardfork::Rex3, ForkCondition::Timestamp(1771639200))
+        .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(1776659200))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(1780632000))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(1787626800))
         // Seeded values read from the on-chain SequencerRegistry (0x6342…0006) at
         // Rex5 init: INITIAL_SEQUENCER (slot 5) and the admin (slot 2). At replay
         // time these only satisfy the activation guard — the live system address
@@ -72,16 +72,16 @@ pub fn mainnet_hardforks() -> MegaHardforkConfig {
 /// Canonical hardfork schedule for `MegaETH` testnet v2 (chain `6343`).
 pub fn testnet_hardforks() -> MegaHardforkConfig {
     MegaHardforkConfig::new()
-        .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::MiniRex1, ForkCondition::Never)
-        .with(MegaHardfork::MiniRex2, ForkCondition::Never)
-        .with(MegaHardfork::Rex, ForkCondition::Timestamp(1764694618))
-        .with(MegaHardfork::Rex1, ForkCondition::Timestamp(1766147599))
-        .with(MegaHardfork::Rex2, ForkCondition::Timestamp(1770116400))
-        .with(MegaHardfork::Rex3, ForkCondition::Timestamp(1771380000))
-        .with(MegaHardfork::Rex4, ForkCondition::Timestamp(1776400000))
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(1780459200))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(1786330800))
+        .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::MiniRex1, ForkCondition::Never)
+        .with_mega(MegaHardfork::MiniRex2, ForkCondition::Never)
+        .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(1764694618))
+        .with_mega(MegaHardfork::Rex1, ForkCondition::Timestamp(1766147599))
+        .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(1770116400))
+        .with_mega(MegaHardfork::Rex3, ForkCondition::Timestamp(1771380000))
+        .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(1776400000))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(1780459200))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(1786330800))
         // Seeded values read from the on-chain SequencerRegistry (0x6342…0006) at
         // Rex5 init on testnet: INITIAL_SEQUENCER (slot 5) and the admin (slot 2).
         // At replay time these only satisfy the activation guard — the live system

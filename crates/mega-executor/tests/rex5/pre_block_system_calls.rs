@@ -82,7 +82,7 @@ fn create_evm_env(spec: MegaSpecId, gas_limit: u64) -> EvmEnv<MegaSpecId> {
 
 fn rex5_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
         .with_sequencer_registry(sequencer_registry_config())
 }
 
@@ -91,7 +91,7 @@ fn rex4_chain_spec() -> MegaHardforkConfig {
     // activated-spec floor stays below REX5 and the Rex5 fail-closed check is
     // skipped. Sequencer registry is not needed because its deploy is gated
     // on the same floor.
-    MegaHardforkConfig::default().with(MegaHardfork::Rex4, ForkCondition::Timestamp(0))
+    MegaHardforkConfig::default().with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(0))
 }
 
 fn install_eip2935_history_storage(db: &mut MemoryDatabase) {
@@ -506,7 +506,8 @@ fn test_prague_inactive_skips_blockhashes_pre_block_call() {
 
     // Start from the REX5 spec but override Prague to `Never` so the EIP-2935
     // helper takes its `is_prague_active_at_timestamp == false` early return.
-    let chain_spec = rex5_chain_spec().with(EthereumHardfork::Prague, ForkCondition::Never);
+    let chain_spec =
+        rex5_chain_spec().with_ethereum(EthereumHardfork::Prague, ForkCondition::Never);
 
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(light_external_envs());
     let block_executor_factory =
@@ -543,7 +544,8 @@ fn test_cancun_inactive_skips_beacon_root_pre_block_call() {
     install_eip4788_beacon_roots(&mut db);
     let mut state = State::builder().with_database(&mut db).build();
 
-    let chain_spec = rex5_chain_spec().with(EthereumHardfork::Cancun, ForkCondition::Never);
+    let chain_spec =
+        rex5_chain_spec().with_ethereum(EthereumHardfork::Cancun, ForkCondition::Never);
 
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(light_external_envs());
     let block_executor_factory =

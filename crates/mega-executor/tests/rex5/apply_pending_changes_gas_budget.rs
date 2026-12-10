@@ -174,7 +174,7 @@ fn test_rex5_apply_pending_changes_succeeds_under_heavy_storage_gas() {
 
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(heavy_external_envs());
     let chain_spec = MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
         .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =

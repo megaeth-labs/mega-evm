@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn test_without_override_a_block_before_any_fork_has_no_hardfork() {
         let chain =
-            MegaHardforkConfig::new().with(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+            MegaHardforkConfig::new().with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100));
         let world = ReplayHardforks::resolve(&chain, None);
 
         assert_eq!(world.hardfork(99), None);
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn test_chain_world_without_an_active_fork_has_no_limits() {
         let chain =
-            MegaHardforkConfig::new().with(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+            MegaHardforkConfig::new().with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(100));
         let world = ReplayHardforks::resolve(&chain, None);
 
         assert_eq!(

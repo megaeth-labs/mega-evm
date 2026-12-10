@@ -51,7 +51,7 @@ fn configurations() -> Vec<(String, Result<MegaHardforkConfig, ()>)> {
     let new = MegaHardforkConfig::new;
     let mut configs = vec![
         ("new", new()),
-        ("empty", MegaHardforkConfig::from(core::iter::empty::<(MegaHardfork, ForkCondition)>())),
+        ("empty", MegaHardforkConfig::empty()),
         ("mainnet", mainnet_hardforks()),
         ("testnet", testnet_hardforks()),
         ("all_activated", crate::all_activated_hardforks()),
@@ -59,23 +59,26 @@ fn configurations() -> Vec<(String, Result<MegaHardforkConfig, ()>)> {
         (
             "override",
             new()
-                .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(10))
-                .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(20)),
+                .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(10))
+                .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(20)),
         ),
-        ("never_gap", new().with_all_activated().with(MegaHardfork::Rex4, ForkCondition::Never)),
+        (
+            "never_gap",
+            new().with_all_activated().with_mega(MegaHardfork::Rex4, ForkCondition::Never),
+        ),
         (
             "block_numbered",
             new()
-                .with(MegaHardfork::MiniRex, ForkCondition::Block(0))
-                .with(MegaHardfork::Rex, ForkCondition::Timestamp(0)),
+                .with_mega(MegaHardfork::MiniRex, ForkCondition::Block(0))
+                .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(0)),
         ),
         (
             "upstream_overrides",
             new()
-                .with(EthereumHardfork::Frontier, ForkCondition::Block(3))
-                .with(EthereumHardfork::Osaka, ForkCondition::Timestamp(7))
-                .with(OpHardfork::Isthmus, ForkCondition::Never)
-                .with(OpHardfork::Jovian, ForkCondition::Timestamp(5)),
+                .with_ethereum(EthereumHardfork::Frontier, ForkCondition::Block(3))
+                .with_ethereum(EthereumHardfork::Osaka, ForkCondition::Timestamp(7))
+                .with_op(OpHardfork::Isthmus, ForkCondition::Never)
+                .with_op(OpHardfork::Jovian, ForkCondition::Timestamp(5)),
         ),
     ]
     .into_iter()

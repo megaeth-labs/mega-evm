@@ -31,7 +31,7 @@ pub enum BaseFeeParamsKind {
 }
 
 /// Fork schedule and fee policy for a `MegaETH` chain.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainConfig {
     /// EIP-155 chain identifier.
     pub chain_id: u64,

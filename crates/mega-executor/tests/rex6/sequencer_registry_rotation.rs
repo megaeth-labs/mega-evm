@@ -52,8 +52,8 @@ fn sequencer_registry_config() -> SequencerRegistryConfig {
 
 fn rex6_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
         .with_sequencer_registry(sequencer_registry_config())
         .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
             std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
@@ -64,8 +64,8 @@ fn rex6_chain_spec() -> MegaHardforkConfig {
 /// pipeline reaches the sequencer-registry deploy with the config unset and must fail closed.
 fn rex6_chain_spec_missing_registry_config() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
         .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
             std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
         ))

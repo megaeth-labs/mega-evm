@@ -67,9 +67,9 @@ fn sequencer_registry_config() -> SequencerRegistryConfig {
 /// activation-independent.
 fn rex6_only_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Never)
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Never)
         .with_sequencer_registry(sequencer_registry_config())
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
         .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
             std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
         ))
@@ -252,7 +252,7 @@ fn test_partial_ladder_enforces_pre_block_fail_closed() {
 #[test]
 fn test_rex6_without_any_rex5_entry_fails_closed() {
     let chain_spec = MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
         .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
             std::num::NonZeroU64::new(MIN_ROTATION_DELAY_BLOCKS).unwrap(),
         ));
@@ -296,7 +296,7 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
                     hardfork_to_spec_id(*fork) as u8 <= hardfork_to_spec_id(top) as u8
             })
             .fold(MegaHardforkConfig::default(), |config, fork| {
-                config.with(fork, ForkCondition::Timestamp(0))
+                config.with_mega(fork, ForkCondition::Timestamp(0))
             })
     };
     let run_pre_block = |chain_spec: MegaHardforkConfig, spec: MegaSpecId| {

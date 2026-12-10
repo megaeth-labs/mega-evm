@@ -81,7 +81,7 @@ fn rex6_chain_spec() -> MegaHardforkConfig {
 /// to confirm the heavy-SALT pre-block-call scenario is rejected pre-REX6.
 fn rex5_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
-        .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
         .with_sequencer_registry(
             SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap(),
         )

@@ -281,8 +281,8 @@ mod tests {
     #[test]
     fn test_partial_ladder_resolved_spec_enables_unscheduled_predecessors() {
         let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::Rex5, ForkCondition::Never)
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0));
+            .with_mega(MegaHardfork::Rex5, ForkCondition::Never)
+            .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(0));
 
         assert_eq!(hf.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
         assert_eq!(hf.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
@@ -330,7 +330,7 @@ mod tests {
     fn test_removing_a_middle_rung_does_not_lower_the_spec() {
         let partial = MegaHardforkConfig::default()
             .with_all_activated()
-            .with(MegaHardfork::Rex4, ForkCondition::Never);
+            .with_mega(MegaHardfork::Rex4, ForkCondition::Never);
 
         assert_eq!(
             partial.mega_fork_activation(MegaHardfork::Rex4),
@@ -352,8 +352,8 @@ mod tests {
     #[test]
     fn test_resolution_ignores_block_numbered_forks() {
         let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::MiniRex, ForkCondition::Block(0))
-            .with(MegaHardfork::Rex, ForkCondition::Timestamp(0));
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Block(0))
+            .with_mega(MegaHardfork::Rex, ForkCondition::Timestamp(0));
 
         assert!(
             !hf.mega_fork_activation(MegaHardfork::MiniRex).active_at_timestamp(0),
@@ -384,12 +384,13 @@ mod tests {
             all_activated_hardforks(),
             MegaHardforkConfig::new(),
             // Partial ladders: a lone top rung, and a lone alias fork.
-            MegaHardforkConfig::new().with(MegaHardfork::Rex6, ForkCondition::Timestamp(7)),
-            MegaHardforkConfig::new().with(MegaHardfork::MiniRex2, ForkCondition::Timestamp(7)),
+            MegaHardforkConfig::new().with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(7)),
+            MegaHardforkConfig::new()
+                .with_mega(MegaHardfork::MiniRex2, ForkCondition::Timestamp(7)),
             // Non-timestamp conditions never contribute.
             MegaHardforkConfig::new()
-                .with(MegaHardfork::MiniRex, ForkCondition::Block(0))
-                .with(MegaHardfork::Rex2, ForkCondition::Timestamp(7)),
+                .with_mega(MegaHardfork::MiniRex, ForkCondition::Block(0))
+                .with_mega(MegaHardfork::Rex2, ForkCondition::Timestamp(7)),
         ];
         let rungs: Vec<MegaHardforkConfig> = MegaSpecId::ALL
             .iter()
@@ -468,8 +469,8 @@ mod tests {
     /// sits above its base's — so the general rung check catches it without a dedicated rule.
     #[test]
     fn test_validate_schedule_rejects_alias_without_base() {
-        let hf =
-            MegaHardforkConfig::new().with(MegaHardfork::MiniRex1, ForkCondition::Timestamp(0));
+        let hf = MegaHardforkConfig::new()
+            .with_mega(MegaHardfork::MiniRex1, ForkCondition::Timestamp(0));
 
         assert_eq!(spec_id_at(&hf, 0), MegaSpecId::MINI_REX_1);
         assert_eq!(spec_id_at(&hf, 0).behavior(), MegaSpecId::EQUIVALENCE, "execution unaffected");
@@ -513,10 +514,10 @@ mod tests {
     #[test]
     fn test_hardfork_and_spec_id_follow_latest_active_timestamp() {
         let config = MegaHardforkConfig::default()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
-            .with(MegaHardfork::Rex4, ForkCondition::Timestamp(200))
-            .with(MegaHardfork::Rex5, ForkCondition::Timestamp(300))
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(400));
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(100))
+            .with_mega(MegaHardfork::Rex4, ForkCondition::Timestamp(200))
+            .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(300))
+            .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(400));
 
         assert_eq!(config.hardfork(99), None);
         assert_eq!(config.hardfork(100), Some(MegaHardfork::MiniRex));
