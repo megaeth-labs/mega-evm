@@ -30,7 +30,7 @@ use mega_executor::{
     HeaderAssemblyError, MegaBlockExecutionCtx, MegaBlockExecutorFactory, ReplayBlockError,
     ReplayOptions, SingleTxError,
 };
-use mega_hardforks::alloy_op_hardforks::OpHardfork;
+use mega_hardforks::{alloy_op_hardforks::OpHardfork, MegaHardforks};
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -760,6 +760,47 @@ fn test_build_block_on_state_builds_consecutive_blocks_on_one_state() {
     assert_eq!(counter.previous_or_original_value, U256::from(3));
     assert_eq!(counter.present_value, U256::from(6));
     assert_eq!(bundle.account(&CALLER).unwrap().info.as_ref().unwrap().nonce, 6);
+}
+
+/// A chain forced to one spec runs a block through the entry points once the environment, derived
+/// from the unforced chain, carries the forced chain's fork; the default limits follow it.
+#[test]
+fn test_replay_block_runs_a_fixed_spec_once_the_env_carries_its_fork() {
+    let txs = transactions();
+    let fixed = chain().with_fixed_spec(MegaSpecId::REX4);
+    let unforced = env();
+    assert_eq!(build_evm_env(&unforced).cfg_env.spec, MegaSpecId::REX6);
+
+    let err = replay_block(
+        &unforced,
+        &fixed,
+        database(),
+        ext_envs(),
+        &txs,
+        &options(None),
+        NoOpInspector,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ReplayBlockError::Config(ExecutorConfigError::SpecMismatch { .. })),
+        "{err}"
+    );
+
+    let mut forced = unforced;
+    forced.active_hardfork = fixed.hardfork(forced.timestamp);
+    let (replayed, _) =
+        replay_block(&forced, &fixed, database(), ext_envs(), &txs, &options(None), NoOpInspector)
+            .unwrap();
+    let explicit = ReplayOptions::default()
+        .with_block_limits(BlockLimits::from_spec(MegaSpecId::REX4, forced.gas_limit));
+    let (expected, _) =
+        replay_block(&forced, &fixed, database(), ext_envs(), &txs, &explicit, NoOpInspector)
+            .unwrap();
+
+    assert_eq!(build_evm_env(&forced).cfg_env.spec, MegaSpecId::REX4);
+    assert_eq!(replayed.receipts.len(), 3);
+    assert_eq!(replayed.receipts, expected.receipts);
+    assert_eq!(replayed.gas_used, expected.gas_used);
 }
 
 #[test]

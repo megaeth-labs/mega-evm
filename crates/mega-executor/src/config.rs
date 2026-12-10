@@ -94,7 +94,10 @@ impl ChainConfig {
     /// The result gates execution only: the spec, the pre-block setup and the block limits. Derive
     /// the block environment from the unforced chain, because the replaced Ethereum and OP forks
     /// change which fee parameters [`Self::base_fee_params_at_timestamp`] selects (through Canyon)
-    /// and the Ecotone, Holocene and Jovian answers that environment derivation reads.
+    /// and the Ecotone, Holocene and Jovian answers that environment derivation reads. Then set
+    /// the environment's `active_hardfork` to this chain's fork at its timestamp before passing
+    /// both to a block-level entry point, which builds the EVM at the spec of `active_hardfork`
+    /// and rejects one other than this chain's.
     #[cfg(feature = "evm")]
     pub fn with_fixed_spec(self, spec: mega_evm::MegaSpecId) -> Self {
         let mut hardforks = MegaHardforkConfig::new()

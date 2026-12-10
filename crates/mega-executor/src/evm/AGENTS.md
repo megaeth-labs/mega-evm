@@ -44,7 +44,7 @@ Chain-config load time:
 - Per-fork params invariants hold by construction: `SequencerRegistryConfig::new` and `SequencerRegistryRex6Config::new` reject invalid values (`ParamsError`, non-zero types), so a bad value fails at load time, not at the fork's first block.
 
 Block execution time:
-- The cfg spec equals the schedule's resolution: executor constructor assert (compiled out under `test`/`test-utils`; pre-block setup reads the same cfg spec as `resolve_system_address`, so a tool overriding the cfg spec gets a coherent what-if rather than a hybrid block).
+- The cfg spec equals the schedule's resolution: `MegaBlockExecutor::try_new` checks it in every build (`new` panics on it; only the `test-utils` `*_unchecked` constructors skip it). Pre-block setup reads the same cfg spec as `resolve_system_address`, so the pre-block changes and the system address follow the executed spec.
 - A scheduled fork whose params are missing fails closed at its first block: registry checks in `executor.rs` and `system/sequencer_registry.rs`.
 
 Test time (`cargo test`):
@@ -72,7 +72,7 @@ CI:
 
 ## WHERE TO LOOK
 - Add a new hardfork activation condition: `crates/mega-hardforks/src/hardfork.rs` and `MegaHardforkConfig` wiring; map it to its spec in `spec.rs`.
-- Change when a fork activates on mainnet/testnet: `crates/mega-hardforks/src/chain.rs`; the unknown-chain fallback: `spec.rs`.
+- Change when a fork activates on mainnet/testnet: `crates/mega-hardforks/src/chain.rs`; the unknown-chain fallback: `all_activated_hardforks` in the same file.
 - Change tx inclusion behavior under block pressure: `limit.rs` and `executor.rs::run_transaction`/commit methods.
 - Add pre-block or post-block system call: `eips.rs` and `executor.rs::{pre_execution_changes,post_execution_changes}`.
 - Change block-level default limits for a spec: `BlockLimits::from_spec` (`limit.rs`).
