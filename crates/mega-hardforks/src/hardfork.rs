@@ -14,8 +14,9 @@ use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
 /// The name of MegaETH hardforks. It is expected to mix with [`EthereumHardfork`] and
 /// [`OpHardfork`].
-#[derive(Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum MegaHardfork {
     /// The first hardfork.
     MiniRex,
