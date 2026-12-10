@@ -172,7 +172,7 @@ pub fn new_evm_under(
     let factory = factory(chain_id);
     let db = evm2::evm::Db::new(db);
     let salt = minimum_salt(h);
-    let mut evm = match simulation_under(rules) {
+    match simulation_under(rules) {
         // A recorded block replays as a validator does: no oracle service, every Oracle read
         // pushing the slot's value.
         None => factory.evm(block_env(h), db, salt, OracleServices::default()),
@@ -180,11 +180,7 @@ pub fn new_evm_under(
             factory.simulated_evm(block_env(h), db, salt, OracleServices::default(), &simulation)
         }
     }
-    .expect("a Satin block");
-    // The harness's fixture switch: off, evm2 skips the storage read of an account the database
-    // lacks (the factory has it read, as revm does).
-    evm.state_mut().set_read_absent_storage(!mega_evm2::off("absent_storage_read"));
-    evm
+    .expect("a Satin block")
 }
 
 /// The transaction the Satin side recorded: its 2718 bytes for every non-deposit (an Ethereum

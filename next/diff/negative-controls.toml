@@ -536,14 +536,14 @@ scenario = "edge_value_returned_to_sender"
 scope = "sample"
 why = "The first frame's start record is charged on the transaction's gas with its spill recorded there, so a reservoir the first frame returns (the record taken back when the value comes back to the sender, or with the leaf of a creation its constructor destroyed) unwinds that spill into the regular gas, as Satin's child-merge return does for every spill outstanding at the transaction. Off, the spill is not recorded and the reservoir keeps the gas (reservoir_remaining differs)."
 
-# The gate harness's fixture switches (`next/diff`); the engine's controls continue after them.
-
-[[harness]]
+[[control]]
 switch = "absent_storage_read"
 gate = "main"
 scenario = "e11b_list_fits_growth"
 scope = "sample"
-why = "The harness has evm2 read the storage of an account its database lacks, as revm does for the reference, so both engines record the same reads; off, the read is skipped and only the reads differ (the value read is zero either way)."
+why = "The engine's database tells evm2 it holds storage for accounts it reports as absent, so evm2 reads such an account's storage from it, as revm does for the reference, and both engines record the same reads; off, the read is skipped and only the reads differ (the value read is zero either way)."
+
+# The gate harness's fixture switches (`next/diff`); the engine's controls continue after them.
 
 [[harness]]
 switch = "empty_fixture_account"

@@ -388,13 +388,9 @@ fn evm_under(
         salt.insert(site_bucket(*a, *k), *capacity);
     }
     // The scenarios sign for the chain id of Satin's version as the engine defines it.
-    let mut evm = factory(mega_evm2::satin_version().chain_id)
+    factory(mega_evm2::satin_version().chain_id)
         .simulated_evm(block, database, Arc::new(salt), oracle, &simulation)
-        .expect("a Satin block");
-    // The harness's fixture switch: off, evm2 skips the storage read of an account the database
-    // lacks (the factory has it read, as revm does).
-    evm.state_mut().set_read_absent_storage(!mega_evm2::off("absent_storage_read"));
-    evm
+        .expect("a Satin block")
 }
 
 /// The bucket of `a`'s slot `k`, or of its account when there is no slot.

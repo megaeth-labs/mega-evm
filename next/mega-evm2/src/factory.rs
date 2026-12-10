@@ -36,7 +36,13 @@ use crate::{
     system_contracts::RegistryRead,
 };
 use alloy_primitives::{Address, B256, U256};
-use evm2::{Evm, ExecutionConfig, Inspector, env::BlockEnv, evm::DynDatabase};
+use evm2::{
+    Evm, ExecutionConfig, Inspector,
+    bytecode::Bytecode,
+    env::BlockEnv,
+    evm::{AccountInfo, DbResult, DynDatabase},
+    interpreter::Word,
+};
 use std::{boxed::Box, sync::Arc};
 
 /// The header fields of a block the engine reads, from the consumer's authenticated header.
@@ -368,11 +374,9 @@ impl SatinFactory {
             MegaSpec::Satin,
             block,
             crate::tx::registry(),
-            database,
+            ReadsAbsentStorage(database),
             crate::precompiles(),
         );
-        // Read storage of an account the database lacks, as revm does: the read set holds it.
-        evm.state_mut().set_read_absent_storage(true);
         let ext = evm.ext_mut();
         ext.salt = SaltCache::new(salt);
         ext.oracle = OracleState::new(oracle);
@@ -382,5 +386,34 @@ impl SatinFactory {
             ext.reference_rules = s.reference_rules.clone();
         }
         evm
+    }
+}
+
+/// The engine's database: the caller's, which tells evm2 that it holds storage for accounts it
+/// reports as absent. evm2 then reads an uncached slot of such an account from the database, as
+/// revm does, instead of answering zero without a read, so the read set holds that read (the values
+/// are the same for a consistent database). The negative control `absent_storage_read` turns it
+/// off.
+struct ReadsAbsentStorage<D>(D);
+
+impl<D: DynDatabase> DynDatabase for ReadsAbsentStorage<D> {
+    fn get_account(&mut self, address: &Address) -> DbResult<Option<AccountInfo>> {
+        self.0.get_account(address)
+    }
+
+    fn get_code_by_hash(&mut self, code_hash: &B256) -> DbResult<Bytecode> {
+        self.0.get_code_by_hash(code_hash)
+    }
+
+    fn get_storage(&mut self, address: &Address, key: &Word) -> DbResult<Word> {
+        self.0.get_storage(address, key)
+    }
+
+    fn get_block_hash(&mut self, number: &Word) -> DbResult<B256> {
+        self.0.get_block_hash(number)
+    }
+
+    fn has_storage_for_absent_accounts(&self) -> bool {
+        !crate::off("absent_storage_read")
     }
 }
