@@ -12,7 +12,7 @@ use std::{boxed::Box, sync::Arc, vec::Vec};
 
 use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
-/// The name of MegaETH hardforks. It is expected to mix with [`EthereumHardfork`] and
+/// The name of `MegaETH` hardforks. It is expected to mix with [`EthereumHardfork`] and
 /// [`OpHardfork`].
 #[derive(
     Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -22,7 +22,7 @@ pub enum MegaHardfork {
     MiniRex,
     /// The first alias hardfork: rolls behavior back to Equivalence on its own rung.
     MiniRex1,
-    /// The second alias hardfork: restores MiniRex behavior on its own rung.
+    /// The second alias hardfork: restores `MiniRex` behavior on its own rung.
     MiniRex2,
     /// The fourth hardfork.
     Rex,
