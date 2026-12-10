@@ -46,26 +46,38 @@ pub struct ChainConfig {
 }
 
 const MIN_BASE_FEE: u64 = 1_000_000;
-const MEGAETH_FEE_PARAMS: BaseFeeParamsKind = BaseFeeParamsKind::Canyon {
+const MAINNET_FEE_PARAMS: BaseFeeParamsKind = BaseFeeParamsKind::Canyon {
     before: BaseFeeParams::new(1_000, 1),
     after: BaseFeeParams::new(250, 1),
+};
+const TESTNET_FEE_PARAMS: BaseFeeParamsKind = BaseFeeParamsKind::Canyon {
+    before: BaseFeeParams::new(50, 6),
+    after: BaseFeeParams::new(250, 6),
 };
 
 impl ChainConfig {
     /// Returns the mainnet configuration.
     pub fn mainnet() -> Self {
-        Self::with_schedule(MAINNET_CHAIN_ID, mainnet_hardforks())
+        Self::with_schedule(MAINNET_CHAIN_ID, mainnet_hardforks(), MAINNET_FEE_PARAMS)
     }
 
     /// Returns the testnet v2 configuration.
     pub fn testnet() -> Self {
-        Self::with_schedule(TESTNET_CHAIN_ID, testnet_hardforks())
+        Self::with_schedule(TESTNET_CHAIN_ID, testnet_hardforks(), TESTNET_FEE_PARAMS)
     }
 
     /// Returns the chain configuration, using the pinned local schedule for unknown chains.
     #[cfg(feature = "evm")]
     pub fn from_chain_id(chain_id: u64) -> Self {
-        Self::with_schedule(chain_id, crate::evm::hardfork_schedule(chain_id))
+        match chain_id {
+            MAINNET_CHAIN_ID => Self::mainnet(),
+            TESTNET_CHAIN_ID => Self::testnet(),
+            _ => Self::with_schedule(
+                chain_id,
+                crate::evm::hardfork_schedule(chain_id),
+                MAINNET_FEE_PARAMS,
+            ),
+        }
     }
 
     /// Returns the execution spec active at the given timestamp.
@@ -94,13 +106,12 @@ impl ChainConfig {
         }
     }
 
-    fn with_schedule(chain_id: u64, hardforks: MegaHardforkConfig) -> Self {
-        Self {
-            chain_id,
-            hardforks,
-            base_fee_params: MEGAETH_FEE_PARAMS,
-            min_base_fee: MIN_BASE_FEE,
-        }
+    fn with_schedule(
+        chain_id: u64,
+        hardforks: MegaHardforkConfig,
+        base_fee_params: BaseFeeParamsKind,
+    ) -> Self {
+        Self { chain_id, hardforks, base_fee_params, min_base_fee: MIN_BASE_FEE }
     }
 }
 

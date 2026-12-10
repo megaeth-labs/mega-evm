@@ -149,20 +149,34 @@ fn test_genesis_defaults_to_op_canyon_fee_parameters() {
 
 #[test]
 fn test_mainnet_genesis_matches_the_canonical_megaeth_schedule() {
-    let json = fixture!("mainnet");
+    assert_canonical_genesis(fixture!("mainnet"), &ChainConfig::mainnet());
+}
+
+#[test]
+fn test_testnet_genesis_matches_the_canonical_megaeth_schedule() {
+    assert_canonical_genesis(fixture!("testnet"), &ChainConfig::testnet());
+}
+
+fn assert_canonical_genesis(json: &[u8], canonical: &ChainConfig) {
     let expected: Value = serde_json::from_slice(json).unwrap();
     let expected = &expected["config"];
-    let canonical = ChainConfig::mainnet();
 
     let parsed = ChainConfig::from_genesis_json(json).unwrap();
 
-    assert_mega_config(&parsed, expected, "parsed mainnet");
-    assert_mega_config(&canonical, expected, "canonical mainnet");
+    assert_mega_config(&parsed, expected, "parsed genesis");
+    assert_mega_config(canonical, expected, "canonical configuration");
     for &fork in OpHardfork::VARIANTS {
         assert_eq!(parsed.op_fork_activation(fork), canonical.op_fork_activation(fork), "{fork}");
     }
     assert_eq!(parsed.base_fee_params, canonical.base_fee_params);
     assert_eq!(parsed.min_base_fee, canonical.min_base_fee);
+
+    #[cfg(feature = "evm")]
+    {
+        let by_id = ChainConfig::from_chain_id(parsed.chain_id);
+        assert_mega_config(&by_id, expected, "configuration selected by chain ID");
+        assert_eq!(by_id.base_fee_params, parsed.base_fee_params);
+    }
 }
 
 #[test]

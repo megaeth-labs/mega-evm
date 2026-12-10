@@ -45,6 +45,7 @@ The standalone `skipped-behavior-fork` and `alias-without-base` files isolate th
 | `mainnet-schedule-before-rex6`, `testnet-v2-schedule-before-rex6` | Historical ladders asserted at `genesis.rs:416–446`. Synthetic nonzero Rex5 seeds make the older ladder-only inputs valid full genesis configs. |
 | `rex6-bootstrap-valid` | Rex5 addresses round-trip from `genesis.rs:460–478`; Rex6 delay 3,600 from `genesis.rs:566–575`. |
 | `mainnet` | Byte-for-byte SV `test_data/mainnet/genesis.json`. Chain ID, all ten MegaETH activations, and Rex5/Rex6 params match `crates/mega-evm/src/block/chain.rs:20–22,32–57` at `9292d09e`. The OP forks through Isthmus are active at genesis and the fee config is taken from the SV file at lines 21–35. |
+| `testnet` | Testnet v2 genesis, alloc removed. The canonical configuration matches the MegaETH schedule and bootstrap params, OP activations, EIP-1559 fee parameters, and minimum base fee. |
 
 All 27 upstream `genesis.rs` test functions have a fixture mapping.
 Extractor-only tests map to the matching full-parse outcome.
