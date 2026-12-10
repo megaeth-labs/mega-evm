@@ -10,7 +10,8 @@ use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
     EmptyExternalEnv, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory, MegaSpecId,
-    MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE,
+    MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE, SEQUENCER_REGISTRY_ADDRESS,
+    SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
 };
 use mega_executor::{
     assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
@@ -18,6 +19,7 @@ use mega_executor::{
     DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError, MegaBlockExecutionCtx,
     MegaBlockExecutor, MegaBlockExecutorFactory, PrecomputedRoots,
 };
+use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceipt;
 use revm::{
     bytecode::opcode::{ADD, LOG1, PUSH0, SLOAD, SSTORE},
@@ -26,6 +28,7 @@ use revm::{
     inspector::NoOpInspector,
     interpreter::Interpreter,
     primitives::eip4844::BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN,
+    state::{AccountInfo, Bytecode},
     Inspector,
 };
 
@@ -95,6 +98,10 @@ fn envs() -> TestExternalEnvs<Infallible> {
 }
 
 fn transaction(nonce: u64, gas_limit: u64) -> Recovered<MegaTxEnvelope> {
+    transaction_from(CALLER, nonce, gas_limit)
+}
+
+fn transaction_from(sender: Address, nonce: u64, gas_limit: u64) -> Recovered<MegaTxEnvelope> {
     let tx = TxLegacy {
         chain_id: Some(CHAIN_ID),
         nonce,
@@ -105,7 +112,7 @@ fn transaction(nonce: u64, gas_limit: u64) -> Recovered<MegaTxEnvelope> {
         input: Bytes::new(),
     };
     let signed = Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
-    Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
+    Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), sender)
 }
 
 fn transactions() -> Vec<Recovered<MegaTxEnvelope>> {
@@ -521,4 +528,73 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run() {
     assert_eq!(single.outcome.compute_gas_used, expected.compute_gas_used);
     assert_eq!(single.outcome.state_growth_used, expected.state_growth_used);
     assert_ne!(single.inspector, StepCounter(0));
+}
+
+#[test]
+fn test_execute_single_tx_resolves_the_system_address_from_the_registry() {
+    // The registry names another system address, so a funded transaction from it to a contract
+    // outside the system whitelist is rejected instead of running as an ordinary transaction.
+    const SYSTEM_ADDRESS: Address = address!("3000000000000000000000000000000000000003");
+    let database = || {
+        let mut db = database();
+        db.set_account_balance(SYSTEM_ADDRESS, U256::from(10u128.pow(18)));
+        db.insert_account_info(
+            SEQUENCER_REGISTRY_ADDRESS,
+            AccountInfo {
+                code_hash: SEQUENCER_REGISTRY_CODE_HASH_REX6,
+                code: Some(Bytecode::new_raw(SEQUENCER_REGISTRY_CODE_REX6)),
+                ..Default::default()
+            },
+        );
+        db.insert_account_storage(
+            SEQUENCER_REGISTRY_ADDRESS,
+            CURRENT_SYSTEM_ADDRESS,
+            SYSTEM_ADDRESS.into_word().into(),
+        )
+        .unwrap();
+        db
+    };
+    let tx = transaction_from(SYSTEM_ADDRESS, 0, 1_000_000);
+    let env = env();
+
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    let factory = MegaBlockExecutorFactory::new(
+        chain(),
+        MegaEvmFactory::new().with_external_env_factory(envs()),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        options(None).block_limits,
+    );
+    let mut executor =
+        factory.create_executor(&mut state, ctx, reference_evm_env(&env, MegaSpecId::REX6));
+    executor.apply_pre_execution_changes().unwrap();
+    let expected = executor.run_transaction(&tx).unwrap_err();
+
+    let mut replayed = replay_block(
+        &env,
+        &chain(),
+        database(),
+        ext_envs(),
+        [&tx],
+        &options(Some(0)),
+        NoOpInspector,
+    )
+    .unwrap();
+    let single = execute_single_tx(
+        &env,
+        &chain(),
+        &mut replayed.state,
+        ext_envs(),
+        MegaTransaction::from_recovered_tx(tx.inner(), tx.signer()),
+        NoOpInspector,
+    )
+    .unwrap_err();
+
+    assert!(expected.to_string().contains("not in the whitelist"), "{expected}");
+    let ExecutorError::Transaction(err) = single else { panic!("expected a rejection: {single}") };
+    assert!(err.to_string().contains("not in the whitelist"), "{err}");
 }
