@@ -12,12 +12,28 @@ use std::{boxed::Box, sync::Arc, vec::Vec};
 
 use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
-/// The name of `MegaETH` hardforks. It is expected to mix with [`EthereumHardfork`] and
-/// [`OpHardfork`].
-#[derive(
-    Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum MegaHardfork {
+/// Declares [`MegaHardfork`] and [`MegaHardfork::VARIANTS`] from one list, so a fork cannot be
+/// declared without being listed.
+macro_rules! mega_hardforks {
+    ($($(#[$attr:meta])* $fork:ident,)+) => {
+        /// The name of `MegaETH` hardforks. It is expected to mix with [`EthereumHardfork`] and
+        /// [`OpHardfork`].
+        #[derive(
+            Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Hash,
+            serde::Serialize, serde::Deserialize,
+        )]
+        pub enum MegaHardfork {
+            $($(#[$attr])* $fork,)+
+        }
+
+        impl MegaHardfork {
+            /// All hardfork variants, in declaration order.
+            pub const VARIANTS: &'static [Self] = &[$(Self::$fork,)+];
+        }
+    };
+}
+
+mega_hardforks! {
     /// The first hardfork.
     MiniRex,
     /// The first alias hardfork: rolls behavior back to Equivalence on its own rung.
@@ -41,20 +57,6 @@ pub enum MegaHardfork {
 }
 
 impl MegaHardfork {
-    /// All hardfork variants, in declaration order.
-    pub const VARIANTS: &'static [Self] = &[
-        Self::MiniRex,
-        Self::MiniRex1,
-        Self::MiniRex2,
-        Self::Rex,
-        Self::Rex1,
-        Self::Rex2,
-        Self::Rex3,
-        Self::Rex4,
-        Self::Rex5,
-        Self::Rex6,
-    ];
-
     /// Returns variant as `str`.
     pub const fn name(&self) -> &'static str {
         match self {
@@ -111,9 +113,9 @@ impl core::fmt::Display for MegaHardfork {
 
 /// Whether `forks[i]` is the `i`-th declared fork for every index.
 ///
-/// [`MegaHardfork::VARIANTS`] is written by hand next to the enum, while the reverse scan in
-/// [`MegaHardforks::hardfork`] and every fork-order comparison assume it follows declaration
-/// order, so a reordered, duplicated or skipped entry must fail the build.
+/// The reverse scan in [`MegaHardforks::hardfork`] and every fork-order comparison read a fork's
+/// discriminant as its position in [`MegaHardfork::VARIANTS`], so a reordered, duplicated or
+/// skipped entry must fail the build.
 const fn follows_declaration_order(forks: &[MegaHardfork]) -> bool {
     let mut i = 0;
     while i < forks.len() {
