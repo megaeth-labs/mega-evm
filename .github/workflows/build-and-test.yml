@@ -61,6 +61,8 @@ jobs:
         run: cargo build
       - name: Run Test
         run: cargo test --workspace
+      - name: Run Executor Tests with All Features
+        run: cargo test -p mega-executor --all-features --locked
 
   no-std:
     runs-on: ubuntu-24.04

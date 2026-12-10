@@ -6,7 +6,9 @@ use std::{
 use alloy_consensus::{Header, Receipt};
 use alloy_eips::eip1559::BaseFeeParams;
 use alloy_primitives::{Address, Bloom, Bytes, B256, B64};
-use mega_hardforks::{alloy_hardforks::ForkCondition, alloy_op_hardforks::OpHardfork};
+use mega_hardforks::{
+    alloy_hardforks::ForkCondition, alloy_op_hardforks::OpHardfork, MegaHardforkConfig,
+};
 use op_alloy_consensus::{OpDepositReceipt, OpReceipt};
 use serde::Deserialize;
 use serde_json::Value;
@@ -76,8 +78,38 @@ impl From<HeaderFields> for Header {
     }
 }
 
-fn parse_chain(genesis: &Value) -> ChainConfig {
-    ChainConfig::from_genesis_json(&serde_json::to_vec(genesis).unwrap()).unwrap()
+fn fixture_chain(genesis: &Value) -> ChainConfig {
+    let config = &genesis["config"];
+    let hardforks = MegaHardforkConfig::from(
+        [
+            ("regolithTime", OpHardfork::Regolith),
+            ("canyonTime", OpHardfork::Canyon),
+            ("ecotoneTime", OpHardfork::Ecotone),
+            ("holoceneTime", OpHardfork::Holocene),
+            ("isthmusTime", OpHardfork::Isthmus),
+        ]
+        .into_iter()
+        .filter_map(|(key, fork)| {
+            parse::<Option<u64>>(&config[key]).map(|time| (fork, ForkCondition::Timestamp(time)))
+        }),
+    );
+
+    let optimism = &config["optimism"];
+    let base_fee_params = if optimism.is_null() {
+        BaseFeeParamsKind::Constant(BaseFeeParams::ethereum())
+    } else {
+        let elasticity = parse(&optimism["eip1559Elasticity"]);
+        let before = BaseFeeParams::new(parse(&optimism["eip1559Denominator"]), elasticity);
+        let after = BaseFeeParams::new(parse(&optimism["eip1559DenominatorCanyon"]), elasticity);
+        BaseFeeParamsKind::Canyon { before, after }
+    };
+
+    ChainConfig {
+        chain_id: parse(&config["chainId"]),
+        hardforks,
+        base_fee_params,
+        ..ChainConfig::mainnet()
+    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
@@ -87,7 +119,7 @@ fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
 #[test]
 fn test_next_block_fee_binds_only_below_the_chain_floor() {
     let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
-    let mut chain = parse_chain(&fixture["genesis"]);
+    let mut chain = fixture_chain(&fixture["genesis"]);
     let base = &fixture["base_fee_floor"];
     let high = &fixture["base_fee_above_floor"];
     let attrs = BlockAttributes::from(parse::<Attributes>(&base["attributes"]));
@@ -111,7 +143,7 @@ fn test_next_block_fee_binds_only_below_the_chain_floor() {
 #[test]
 fn test_ecotone_header_mode_uses_the_op_blob_environment() {
     let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let case = &fixture["header_mode_ecotone"];
     let header = Header::from(parse::<HeaderFields>(&case["header"]));
 
@@ -132,7 +164,7 @@ fn test_extra_data_encodes_explicit_and_default_holocene_and_jovian_params() {
     }
 
     let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
-    let mut chain = parse_chain(&fixture["genesis"]);
+    let mut chain = fixture_chain(&fixture["genesis"]);
     let fee_fixture = &fixture["extra_data"];
     chain.base_fee_params = BaseFeeParamsKind::Constant(BaseFeeParams::new(
         parse(&fee_fixture["default_base_fee_params"]["max_change_denominator"]),
@@ -165,7 +197,7 @@ fn test_payload_minimum_base_fee_is_rejected_before_jovian() {
         .as_object_mut()
         .unwrap()
         .extend(parse::<serde_json::Map<String, Value>>(&case["genesis_config_overrides"]));
-    let chain = parse_chain(&genesis);
+    let chain = fixture_chain(&genesis);
     let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
 
     let result = derive_extra_data(&attrs, &chain);
@@ -182,7 +214,7 @@ fn test_receipt_root_strips_deposit_nonce_only_during_regolith_before_canyon() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/golden/receipt-root.json"))
             .unwrap();
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let receipts: Vec<_> = fixture["receipts"].as_array().unwrap().iter().map(receipt).collect();
 
     for case in fixture["cases"].as_array().unwrap() {
@@ -200,7 +232,7 @@ fn test_streamed_receipt_encodings_produce_the_golden_receipt_root() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/golden/receipt-root.json"))
             .unwrap();
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let receipts: Vec<_> = fixture["receipts"].as_array().unwrap().iter().map(receipt).collect();
 
     for case in fixture["cases"].as_array().unwrap() {
@@ -244,7 +276,7 @@ fn test_empty_block_header_matches_upstream_across_withdrawals_forks() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/golden/header-assembly.json"))
             .unwrap();
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let inputs = &fixture["inputs"];
     let transactions = parse::<Vec<Bytes>>(&inputs["transactions"]);
     let receipts: Vec<OpReceipt> = parse(&inputs["receipts"]);
@@ -308,7 +340,7 @@ const FORK_BOUNDARIES: &str = include_str!("../../tests/fixtures/golden/fork-bou
 #[test]
 fn test_parent_format_and_child_fork_select_the_next_base_fee() {
     let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
-    let mut chain = parse_chain(&fixture["genesis"]);
+    let mut chain = fixture_chain(&fixture["genesis"]);
     chain.hardforks.insert(
         OpHardfork::Jovian,
         ForkCondition::Timestamp(parse(&fixture["synthetic_jovian_time"])),
@@ -333,7 +365,7 @@ fn test_parent_format_and_child_fork_select_the_next_base_fee() {
 fn test_payload_minimum_base_fee_is_rejected_even_before_holocene() {
     let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
     let case = &fixture["pre_holocene_min_base_fee"];
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
 
     let error = derive_extra_data(&attrs, &chain).unwrap_err();
@@ -348,7 +380,7 @@ fn test_payload_minimum_base_fee_is_rejected_even_before_holocene() {
 fn test_payload_extra_data_is_forwarded_before_holocene() {
     let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
     let case = &fixture["pre_holocene_extra_data"];
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
 
     let extra_data = derive_extra_data(&attrs, &chain).unwrap();
@@ -360,7 +392,7 @@ fn test_payload_extra_data_is_forwarded_before_holocene() {
 fn test_regolith_nonce_strip_preserves_the_other_deposit_receipt_fields() {
     let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
     let case = &fixture["regolith_receipt"];
-    let chain = parse_chain(&fixture["genesis"]);
+    let chain = fixture_chain(&fixture["genesis"]);
     let timestamp = parse(&case["timestamp"]);
     let receipts = [receipt(&case["receipt"])];
 

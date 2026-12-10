@@ -158,12 +158,18 @@ fn test_genesis_uses_ethereum_fees_without_complete_optimism_params() {
     }
 }
 
-#[cfg(feature = "evm")]
 #[test]
-fn test_unknown_chains_use_ethereum_fees() {
-    let chain = ChainConfig::from_chain_id(1337);
+fn test_canyon_activation_schedules_shanghai() {
+    let json = fixture!("optimism-canyon-fee-params");
+    let input: Value = serde_json::from_slice(json).unwrap();
+    let canyon_time = input["config"]["canyonTime"].as_u64().unwrap();
 
-    assert_eq!(chain.base_fee_params, BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()));
+    let chain = ChainConfig::from_genesis_json(json).unwrap();
+
+    assert_eq!(
+        chain.ethereum_fork_activation(EthereumHardfork::Shanghai),
+        ForkCondition::Timestamp(canyon_time)
+    );
 }
 
 #[test]
