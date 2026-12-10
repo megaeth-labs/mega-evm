@@ -21,7 +21,9 @@ use mega_evm::{
     MEGA_SYSTEM_ADDRESS, ORACLE_CONTRACT_ADDRESS, SEQUENCER_REGISTRY_ADDRESS,
     SEQUENCER_REGISTRY_CODE, SEQUENCER_REGISTRY_CODE_HASH,
 };
-use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+use mega_executor::{
+    BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory, SequencerRegistryValidationError,
+};
 use mega_hardforks::{MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig};
 use mega_system_contracts::sequencer_registry::storage_slots::{
     ADMIN, CURRENT_SEQUENCER, CURRENT_SYSTEM_ADDRESS, PENDING_ADMIN, PENDING_SEQUENCER,
@@ -130,7 +132,7 @@ fn test_bootstrap_block_resolves_system_address() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     let system_address = executor.evm().ctx_ref().system_address();
@@ -165,7 +167,7 @@ fn test_system_tx_uses_resolved_system_address() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     let calldata = IOracle::getSlotCall { slot: U256::ZERO }.abi_encode();
@@ -232,7 +234,7 @@ fn test_system_address_change() {
 
     // Block 1000 — change should be applied
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     // 1. Verify system_address switched
@@ -313,7 +315,7 @@ fn test_sequencer_change_does_not_affect_system_address() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     // system_address should NOT change — only the sequencer changed
@@ -409,7 +411,7 @@ fn test_dual_change_in_same_block() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     // system_address should be the NEW system address, not the new sequencer
@@ -478,7 +480,7 @@ fn test_pending_not_yet_due_is_noop() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     // system_address should still be the original — change not yet due
@@ -514,7 +516,7 @@ fn test_missing_sequencer_sequencer_registry_config_errors() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("Rex5 without SequencerRegistryConfig must fail");
@@ -576,7 +578,7 @@ fn test_admin_handoff_via_block_executor() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     // tx#1: current admin schedules a transfer to NEW_ADMIN.
@@ -625,7 +627,8 @@ fn test_admin_handoff_via_block_executor() {
 }
 
 /// A registry validation failure (Rex6 active without `SequencerRegistryRex6Config`) rejects the
-/// block as `Validation(BlockHashContractCall)`, not as an internal error.
+/// block as a validation error carrying a [`SequencerRegistryValidationError`], not as an
+/// internal error.
 #[test]
 fn test_registry_validation_failure_is_a_block_validation_error() {
     let mut db = MemoryDatabase::default();
@@ -646,17 +649,21 @@ fn test_registry_validation_failure_is_a_block_validation_error() {
     let mut evm_env = create_evm_env();
     evm_env.cfg_env.spec = MegaSpecId::REX6;
 
-    let mut executor = block_executor_factory.create_executor(&mut state, block_ctx, evm_env);
+    let mut executor =
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, evm_env);
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("Rex6 without SequencerRegistryRex6Config must fail");
     match err {
-        BlockExecutionError::Validation(BlockValidationError::BlockHashContractCall {
-            message,
-        }) => {
-            assert_eq!(message, "Rex6 active but SequencerRegistryRex6Config not configured");
+        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
+            let cause = cause
+                .downcast_ref::<SequencerRegistryValidationError>()
+                .expect("the cause is the registry's validation error");
+            assert_eq!(cause.0, "Rex6 active but SequencerRegistryRex6Config not configured");
         }
-        other => panic!("expected Validation(BlockHashContractCall), got: {other:?}"),
+        other => {
+            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
+        }
     }
 }
 
@@ -682,7 +689,7 @@ fn test_registry_database_failure_is_an_internal_error_with_the_db_cause() {
     );
 
     let mut executor =
-        block_executor_factory.create_executor(&mut state, block_ctx, create_evm_env());
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("a failed registry read must fail the block");

@@ -17,7 +17,7 @@ use mega_executor::{
     assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
     replay_block, roots, BlockCommitments, BlockLimits, ChainConfig, CommitmentEngine,
     CommitmentOutput, DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError,
-    MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory,
+    MegaBlockExecutionCtx, MegaBlockExecutorFactory,
 };
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceiptEnvelope;
@@ -207,8 +207,8 @@ where
         let (evm, result) = executor.finish().unwrap();
         (result.receipts, result.gas_used, evm.into_inner().inspector)
     } else {
-        let gas_used = executor.receipts.last().map_or(0, |r| r.cumulative_gas_used());
-        let MegaBlockExecutor { evm, receipts, .. } = executor;
+        let gas_used = executor.receipts().last().map_or(0, |r| r.cumulative_gas_used());
+        let (evm, receipts) = executor.finish_partial();
         (receipts, gas_used, evm.into_inner().inspector)
     };
     state.merge_transitions(BundleRetention::Reverts);
@@ -398,13 +398,12 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         reference_evm_env(&env, MegaSpecId::REX),
         CallLog::default(),
     );
-    executor.evm.set_inspector_enabled(false);
+    executor.evm_mut().set_inspector_enabled(false);
     executor.apply_pre_execution_changes().unwrap();
     executor.execute_transaction(&txs[0]).unwrap();
-    executor.evm.set_inspector_enabled(true);
+    executor.evm_mut().set_inspector_enabled(true);
     let in_block = executor.run_transaction(&txs[1]).unwrap().inner.result_and_state.result;
-    let MegaBlockExecutor { evm, .. } = executor;
-    let expected = evm.into_inner().inspector;
+    let expected = executor.finish_partial().0.into_inner().inspector;
     assert!(
         matches!(
             in_block,

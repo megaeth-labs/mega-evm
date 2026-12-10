@@ -173,7 +173,8 @@ fn test_block_custom_data_limit() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute first transaction (should succeed and likely exceed the limit)
     let tx1 = create_transaction(0, 1_000_000);
@@ -260,7 +261,8 @@ fn test_run_transaction_rejects_understated_cached_da_size() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     let envelope = create_envelope(0, 100_000);
     let real_da_size = MegaTransactionExt::estimated_da_size(&envelope);
@@ -289,12 +291,11 @@ fn test_run_transaction_rejects_understated_cached_da_size() {
     let _ = executor.run_transaction(enriched);
 }
 
-/// `MegaBlockExecutor::execute_mega_transaction` (the alias for
-/// [`MegaBlockExecutor::run_transaction`]) must succeed and produce an outcome carrying the cached
+/// [`MegaBlockExecutor::run_transaction`] must succeed and produce an outcome carrying the cached
 /// fields when they accurately reflect the wrapped transaction — the intended, common-case usage,
 /// as opposed to the deliberately mismatched cache exercised above.
 #[test]
-fn test_execute_mega_transaction_succeeds_with_accurate_cache() {
+fn test_run_transaction_succeeds_with_accurate_cache() {
     let mut db = MemoryDatabase::default();
     db.set_account_balance(CALLER, U256::from(1_000_000_000_000_000u64));
 
@@ -321,7 +322,8 @@ fn test_execute_mega_transaction_succeeds_with_accurate_cache() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     let envelope = create_envelope(0, 1_000_000);
     let expected_da_size = MegaTransactionExt::estimated_da_size(&envelope);
@@ -330,7 +332,7 @@ fn test_execute_mega_transaction_succeeds_with_accurate_cache() {
     let enriched = EnrichedMegaTx::new_slow(recovered);
 
     let outcome = executor
-        .execute_mega_transaction(enriched)
+        .run_transaction(enriched)
         .expect("accurate cached values must satisfy the debug_assert and succeed normally");
     assert_eq!(outcome.da_size, expected_da_size, "outcome da_size must match the accurate cache");
     assert_eq!(outcome.tx_size, expected_tx_size, "outcome tx_size must match the accurate cache");
@@ -382,7 +384,8 @@ fn test_block_custom_kv_update_limit() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute first transaction (should succeed even though it will exceed the limit)
     let result1 = executor.execute_transaction(&create_transaction(0, 10_000_000));
@@ -445,7 +448,8 @@ fn test_block_multiple_transactions_within_limits() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute 5 transactions, all should succeed
     for nonce in 0..5 {
@@ -512,7 +516,8 @@ fn test_block_data_limit_exceeded_mid_block() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute first transaction (should succeed)
     let result1 = executor.execute_transaction(&create_transaction(0, 1_000_000));
@@ -585,7 +590,8 @@ fn test_block_kv_limit_exceeded_mid_block() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute first transaction (should succeed with 2 KV updates, exceeding the limit)
     let tx1 = create_transaction(0, 10_000_000);
@@ -660,7 +666,8 @@ fn test_block_no_state_commit_on_limit_exceeded() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute transaction (should fail due to KV limit of 0)
     let result = executor.execute_transaction(&create_transaction(0, 10_000_000));
@@ -727,7 +734,8 @@ fn test_block_tx_size_limit_default_unlimited() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute multiple transactions - should all succeed with unlimited size
     for nonce in 0..10 {
@@ -796,7 +804,8 @@ fn test_block_tx_size_limit_allows_multiple_transactions() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute 5 transactions - should all succeed
     for nonce in 0..5 {
@@ -857,7 +866,8 @@ fn test_block_tx_size_limit_exceeded_first_transaction() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute transaction (should fail immediately due to tx size limit)
     let result = executor.execute_transaction(&create_transaction(0, 1_000_000));
@@ -926,7 +936,8 @@ fn test_block_tx_size_limit_exceeded_mid_block() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute first 3 transactions (should all succeed)
     for nonce in 0..3 {
@@ -1148,7 +1159,8 @@ fn test_block_tx_size_limit_with_varying_sizes() {
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Execute 2 small transactions
     let result1 = executor.execute_transaction(&create_transaction(0, 100_000));
@@ -1227,10 +1239,11 @@ fn create_race_evm_env() -> EvmEnv<MegaSpecId> {
 ///
 /// This is the API an embedder driving parallel execution uses:
 /// 1. TX 1/2/3: `execute_transaction_without_commit()` → all pass (nothing committed yet)
-/// 2. TX 2, TX 3: `commit_tx_result()` → succeed, filling the block
-/// 3. TX 1: `commit_tx_result()` → returns `Err`; no receipt, no latched error, block still valid
+/// 2. TX 2, TX 3: `commit_transaction_outcome()` → succeed, filling the block
+/// 3. TX 1: `commit_transaction_outcome()` → returns `Err`; no receipt, no latched error, block
+///    still valid
 #[test]
-fn test_commit_tx_result_rejects_tx_that_no_longer_fits() {
+fn test_commit_transaction_outcome_rejects_tx_that_no_longer_fits() {
     let mut db = create_race_database();
     let mut state = State::builder().with_database(&mut db).build();
     let external_envs = TestExternalEnvs::<Infallible>::new();
@@ -1251,12 +1264,18 @@ fn test_commit_tx_result_rejects_tx_that_no_longer_fits() {
     let result3 = executor.execute_transaction_without_commit(&tx3).expect("execute tx3");
 
     // Commit out of order, filling the block.
-    assert!(executor.commit_tx_result(result2).is_ok(), "commit_tx_result(tx2) should succeed");
-    assert!(executor.commit_tx_result(result3).is_ok(), "commit_tx_result(tx3) should succeed");
+    assert!(
+        executor.commit_transaction_outcome(result2).is_ok(),
+        "commit_transaction_outcome(tx2) should succeed"
+    );
+    assert!(
+        executor.commit_transaction_outcome(result3).is_ok(),
+        "commit_transaction_outcome(tx3) should succeed"
+    );
 
     // tx1 was admitted when the block was empty, but no longer fits.
-    let commit1 = executor.commit_tx_result(result1);
-    assert!(commit1.is_err(), "commit_tx_result(tx1) should fail - block at capacity");
+    let commit1 = executor.commit_transaction_outcome(result1);
+    assert!(commit1.is_err(), "commit_transaction_outcome(tx1) should fail - block at capacity");
     let err_msg = format!("{:?}", commit1.unwrap_err());
     assert!(
         err_msg.contains("TransactionGasLimitMoreThanAvailableBlockGas"),

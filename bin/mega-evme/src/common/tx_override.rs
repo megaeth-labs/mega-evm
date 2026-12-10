@@ -3,6 +3,7 @@
 //! This module provides the ability to override transaction fields when replaying
 //! transactions from RPC.
 
+use alloy_consensus::TransactionEnvelope;
 use alloy_eips::{Encodable2718, Typed2718};
 use alloy_primitives::{Address, Bytes, TxHash, U256};
 use clap::Args;
@@ -10,7 +11,7 @@ use mega_evm::{
     alloy_evm::{IntoTxEnv, RecoveredTx},
     MegaTransaction,
 };
-use mega_executor::MegaTransactionExt;
+use mega_executor::{MegaTransactionExt, TxCommitMeta, TxParts};
 
 use super::{load_hex, parse_ether_value, Result};
 
@@ -124,6 +125,13 @@ impl<Tx, T: RecoveredTx<Tx> + Copy> RecoveredTx<Tx> for OverriddenTx<'_, T> {
 
     fn signer(&self) -> &Address {
         self.inner.signer()
+    }
+}
+
+// The commit reads the inner transaction, as the receipt records it, not the overrides.
+impl<E: TransactionEnvelope, T: TxCommitMeta<E> + Copy> TxCommitMeta<E> for OverriddenTx<'_, T> {
+    fn into_commit_parts(self) -> TxParts<E::TxType> {
+        self.inner.into_commit_parts()
     }
 }
 

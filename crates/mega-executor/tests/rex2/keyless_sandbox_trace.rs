@@ -106,11 +106,15 @@ fn test_block_executor_forwards_sandbox_hooks() {
         MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits());
 
     let (outer, sandbox) = paired(all_config());
-    let mut executor =
-        factory.create_executor_with_inspector(&mut state, block_ctx, evm_env, outer.clone());
+    let mut executor = factory.create_executor_with_inspector_unchecked(
+        &mut state,
+        block_ctx,
+        evm_env,
+        outer.clone(),
+    );
     // `apply_pre_execution_changes` needs a configured SequencerRegistry on REX5+, and
     // KeylessDeploy interception does not depend on the predeploy bytecode.
-    executor.evm.ctx.modify_chain(|chain| {
+    executor.evm_mut().ctx.modify_chain(|chain| {
         chain.operator_fee_scalar = Some(U256::ZERO);
         chain.operator_fee_constant = Some(U256::ZERO);
     });

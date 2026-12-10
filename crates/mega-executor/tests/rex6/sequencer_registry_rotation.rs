@@ -246,8 +246,11 @@ fn test_rex6_bootstrap_deploys_v2_and_resolves_system_address() {
     db.set_account_balance(MEGA_SYSTEM_ADDRESS, U256::from(1_000_000_000_000_000u64));
 
     let mut state = State::builder().with_database(&mut db).build();
-    let mut executor =
-        executor_factory().create_executor(&mut state, block_ctx(), evm_env_at_block(1000));
+    let mut executor = executor_factory().create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(1000),
+    );
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
     drop(executor);
 
@@ -276,7 +279,7 @@ fn test_rex6_upgrade_block_applies_v1_scheduled_rotation() {
     seed_v1_registry_with_pending_rotation(&mut db, new_sequencer, activation_block);
 
     let mut state = State::builder().with_database(&mut db).build();
-    let mut executor = executor_factory().create_executor(
+    let mut executor = executor_factory().create_executor_unchecked(
         &mut state,
         block_ctx(),
         evm_env_at_block(activation_block),
@@ -333,7 +336,7 @@ fn test_rex6_v1_scheduled_rotation_activates_after_upgrade_block() {
 
     // Upgrade block: bytecode swaps, but the rotation is not yet due and must stay pending.
     let mut executor =
-        factory.create_executor(&mut state, block_ctx(), evm_env_at_block(upgrade_block));
+        factory.create_executor_unchecked(&mut state, block_ctx(), evm_env_at_block(upgrade_block));
     executor.apply_pre_execution_changes().expect("upgrade block pre-execution should succeed");
     drop(executor);
 
@@ -354,8 +357,11 @@ fn test_rex6_v1_scheduled_rotation_activates_after_upgrade_block() {
     );
 
     // Activation block: the rotation flips under the v2.0.0 bytecode.
-    let mut executor =
-        factory.create_executor(&mut state, block_ctx(), evm_env_at_block(activation_block));
+    let mut executor = factory.create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(activation_block),
+    );
     executor.apply_pre_execution_changes().expect("activation block pre-execution should succeed");
     drop(executor);
 
@@ -384,8 +390,11 @@ fn test_rex6_rotation_with_valid_proof_end_to_end() {
     let factory = executor_factory();
 
     // Block 1000: bootstrap deploy + admin schedules the rotation with a valid proof.
-    let mut executor =
-        factory.create_executor(&mut state, block_ctx(), evm_env_at_block(schedule_block));
+    let mut executor = factory.create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(schedule_block),
+    );
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     let calldata = ISequencerRegistry::scheduleNextSequencerChangeCall {
@@ -409,8 +418,11 @@ fn test_rex6_rotation_with_valid_proof_end_to_end() {
     );
 
     // Activation block: the pre-execution system call applies the rotation.
-    let mut executor =
-        factory.create_executor(&mut state, block_ctx(), evm_env_at_block(activation_block));
+    let mut executor = factory.create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(activation_block),
+    );
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
     drop(executor);
 
@@ -433,8 +445,11 @@ fn test_rex6_schedule_without_proof_reverts() {
     db.set_account_balance(BOOTSTRAP_ADMIN, U256::from(1_000_000_000_000_000u64));
 
     let mut state = State::builder().with_database(&mut db).build();
-    let mut executor =
-        executor_factory().create_executor(&mut state, block_ctx(), evm_env_at_block(1000));
+    let mut executor = executor_factory().create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(1000),
+    );
     executor.apply_pre_execution_changes().expect("pre-execution changes should succeed");
 
     let calldata = ISequencerRegistry::scheduleNextSequencerChangeCall {
@@ -466,8 +481,11 @@ fn test_rex6_eip2935_pre_block_call_failure_aborts_block() {
     plant_reverting_code(&mut db, HISTORY_STORAGE_ADDRESS);
 
     let mut state = State::builder().with_database(&mut db).build();
-    let mut executor =
-        executor_factory().create_executor(&mut state, block_ctx(), evm_env_at_block(1000));
+    let mut executor = executor_factory().create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(1000),
+    );
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("a failed EIP-2935 pre-block call must abort the block");
@@ -490,8 +508,11 @@ fn test_rex6_eip4788_pre_block_call_failure_aborts_block() {
     plant_reverting_code(&mut db, BEACON_ROOTS_ADDRESS);
 
     let mut state = State::builder().with_database(&mut db).build();
-    let mut executor =
-        executor_factory().create_executor(&mut state, block_ctx(), evm_env_at_block(1000));
+    let mut executor = executor_factory().create_executor_unchecked(
+        &mut state,
+        block_ctx(),
+        evm_env_at_block(1000),
+    );
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("a failed EIP-4788 pre-block call must abort the block");
@@ -513,7 +534,7 @@ fn test_rex5_active_without_sequencer_registry_config_aborts_block() {
 
     let mut state = State::builder().with_database(&mut db).build();
     let mut executor = executor_factory_with(rex6_chain_spec_missing_registry_config())
-        .create_executor(&mut state, block_ctx(), evm_env_at_block(1000));
+        .create_executor_unchecked(&mut state, block_ctx(), evm_env_at_block(1000));
     let err = executor
         .apply_pre_execution_changes()
         .expect_err("Rex5 active without SequencerRegistryConfig must fail closed");

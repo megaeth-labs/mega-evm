@@ -1,75 +1,41 @@
-use alloy_evm::{block::TxResult, InvalidTxError};
+use alloc::string::String;
+
+use alloy_consensus::{transaction::Recovered, Transaction, TransactionEnvelope};
+use alloy_evm::{block::TxResult, InvalidTxError, RecoveredTx};
 use alloy_primitives::TxHash;
 use revm::{
     context::result::{InvalidTransaction, ResultAndState},
-    state::{AccountInfo, EvmState},
+    state::EvmState,
 };
 
-use mega_evm::{MegaHaltReason, MegaTransactionOutcome};
+use mega_evm::{MegaHaltReason, MegaSpecId, MegaTransactionOutcome};
 
-/// The execution outcome of a transaction in `MegaETH`.
+use crate::{EnrichedMegaTx, MegaTransactionExt};
+
+/// A transaction's execution outcome inside a block, before it is committed.
 ///
-/// This struct contains additional information about the transaction execution on top of the
-/// standard EVM's execution result and state.
+/// `T` is what the executor keeps of the transaction: the transaction itself on the
+/// [`run_transaction`](crate::MegaBlockExecutor::run_transaction) path, or its [`TxParts`] on the
+/// `alloy_evm` path, whose associated result type cannot name the caller's transaction.
 #[derive(Debug, Clone, derive_more::Deref, derive_more::DerefMut)]
-pub struct BlockMegaTransactionOutcome<T> {
-    /// The transaction.
+pub struct BlockTxOutcome<T> {
+    /// The transaction, or the parts of it the commit reads.
     pub tx: T,
     /// The transaction size in bytes.
     pub tx_size: u64,
     /// The transaction data availability size in bytes.
     pub da_size: u64,
-    /// The depositor's account as it stood before execution, recorded for the deposit receipt's
-    /// nonce.
+    /// The depositor's nonce before execution, for the deposit receipt.
     ///
-    /// Doubles as the deposit signal at commit time: `Some` iff the transaction is a deposit.
-    /// The `run_transaction*` producers uphold that (a deposit with an absent depositor account
-    /// still records `Some(AccountInfo::default())`); a hand-built value must uphold it too.
-    pub depositor: Option<AccountInfo>,
-    /// The transaction execution outcome.
+    /// `Some` iff the transaction is a deposit; a depositor without an account has nonce 0.
+    pub deposit_nonce: Option<u64>,
+    /// The execution result, post-state and resource usage, exactly as execution produced them.
     #[deref]
     #[deref_mut]
     pub inner: MegaTransactionOutcome,
 }
 
-/// Per-transaction execution result handed to `alloy_evm::block::BlockExecutor`.
-///
-/// This is the shape [`BlockExecutor::Result`](alloy_evm::block::BlockExecutor) is instantiated
-/// with, and an associated type cannot carry the transaction: transactions enter
-/// `execute_transaction_without_commit` as a method-level type parameter, which an associated
-/// type — fixed once per impl — cannot name. So this type carries the scalars the commit path
-/// needs instead: the type byte for the receipt builder, and the hash and gas limit for the
-/// commit-time re-run of block-level admission.
-///
-/// Everything execution itself produced travels as the embedded
-/// [`MegaTransactionOutcome`], so a resource dimension added there flows through this type
-/// without being re-declared.
-#[derive(Debug, Clone)]
-pub struct MegaBlockTxResult<T> {
-    /// Transaction type, which is what the receipt builder needs from the transaction.
-    pub tx_type: T,
-    /// The transaction hash, used to attribute a commit-time admission failure to this
-    /// transaction.
-    pub tx_hash: TxHash,
-    /// The transaction's declared gas limit, re-checked against the block's remaining gas at
-    /// commit time.
-    pub gas_limit: u64,
-    /// The transaction size in bytes.
-    pub tx_size: u64,
-    /// The transaction data availability size in bytes.
-    pub da_size: u64,
-    /// The depositor's account as it stood before execution, recorded for the deposit receipt's
-    /// nonce.
-    ///
-    /// Doubles as the deposit signal at commit time: `Some` iff the transaction is a deposit.
-    /// The `run_transaction*` producers uphold that (a deposit with an absent depositor account
-    /// still records `Some(AccountInfo::default())`); a hand-built value must uphold it too.
-    pub depositor: Option<AccountInfo>,
-    /// The execution result, post-state and resource usage, exactly as execution produced them.
-    pub inner: MegaTransactionOutcome,
-}
-
-impl<T: Send + 'static> TxResult for MegaBlockTxResult<T> {
+impl<T: Send + 'static> TxResult for BlockTxOutcome<T> {
     type HaltReason = MegaHaltReason;
 
     fn result(&self) -> &ResultAndState<Self::HaltReason> {
@@ -80,6 +46,112 @@ impl<T: Send + 'static> TxResult for MegaBlockTxResult<T> {
         self.inner.result_and_state
     }
 }
+
+/// The parts of a transaction that committing its outcome reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxParts<Ty> {
+    /// Transaction type, for the receipt builder.
+    pub tx_type: Ty,
+    /// The transaction hash, which a commit-time admission failure reports.
+    pub tx_hash: TxHash,
+    /// The declared gas limit, re-checked against the block's remaining gas at commit time.
+    pub gas_limit: u64,
+}
+
+/// A transaction carrier whose outcome can be committed to a block of `E` transactions.
+///
+/// Implemented for [`TxParts`] and for the carriers `run_transaction` takes: references to
+/// recovered transactions, [`Recovered`] and [`EnrichedMegaTx`].
+pub trait TxCommitMeta<E: TransactionEnvelope> {
+    /// The parts of the transaction the commit reads.
+    fn into_commit_parts(self) -> TxParts<E::TxType>;
+}
+
+impl<E: TransactionEnvelope> TxCommitMeta<E> for TxParts<E::TxType> {
+    fn into_commit_parts(self) -> Self {
+        self
+    }
+}
+
+impl<E, Tx> TxCommitMeta<E> for &Tx
+where
+    E: TransactionEnvelope + Transaction + MegaTransactionExt,
+    Tx: RecoveredTx<E>,
+{
+    fn into_commit_parts(self) -> TxParts<E::TxType> {
+        parts_of(self.tx())
+    }
+}
+
+impl<E, T> TxCommitMeta<E> for Recovered<T>
+where
+    E: TransactionEnvelope + Transaction + MegaTransactionExt,
+    Self: RecoveredTx<E>,
+{
+    fn into_commit_parts(self) -> TxParts<E::TxType> {
+        parts_of(self.tx())
+    }
+}
+
+impl<E, T> TxCommitMeta<E> for EnrichedMegaTx<T>
+where
+    E: TransactionEnvelope + Transaction + MegaTransactionExt,
+    T: RecoveredTx<E>,
+{
+    fn into_commit_parts(self) -> TxParts<E::TxType> {
+        parts_of(self.tx())
+    }
+}
+
+pub(crate) fn parts_of<E>(tx: &E) -> TxParts<E::TxType>
+where
+    E: TransactionEnvelope + Transaction + MegaTransactionExt,
+{
+    TxParts { tx_type: tx.tx_type(), tx_hash: tx.tx_hash(), gas_limit: tx.gas_limit() }
+}
+
+/// A block executor was given a block environment that does not fit its configuration.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ExecutorConfigError {
+    /// Regolith is not active at the block; `MegaETH` assumes it always is.
+    #[error("Regolith is not active at the block")]
+    RegolithInactive,
+    /// Canyon is not active at the block; `MegaETH` assumes it always is.
+    #[error("Canyon is not active at the block")]
+    CanyonInactive,
+    /// Isthmus is not active at the block; `MegaETH` assumes it always is.
+    #[error("Isthmus is not active at the block")]
+    IsthmusInactive,
+    /// The EVM's spec is not the one the hardfork schedule resolves at the block.
+    #[error("spec {cfg} in the EVM config is not the scheduled spec {schedule}")]
+    SpecMismatch {
+        /// Spec in the EVM config.
+        cfg: MegaSpecId,
+        /// Spec the schedule resolves at the block's timestamp.
+        schedule: MegaSpecId,
+    },
+    /// The block limits' gas limit is not the block environment's.
+    #[error("block limits gas limit {limits} is not the block gas limit {env}")]
+    BlockGasLimitMismatch {
+        /// Gas limit in the block limits.
+        limits: u64,
+        /// Gas limit in the block environment.
+        env: u64,
+    },
+    /// The block environment's chain id is not the chain's.
+    #[error("block environment chain id {env} is not the chain id {chain}")]
+    ChainIdMismatch {
+        /// Chain id in the block environment.
+        env: u64,
+        /// Chain id of the chain configuration.
+        chain: u64,
+    },
+}
+
+/// The `SequencerRegistry` rejected a block's setup.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct SequencerRegistryValidationError(pub String);
 
 /// Error type for additional reasons of an invalid transaction. If one transaction is invalid, it
 /// will never be able to be included in a block and should be discarded.
@@ -290,7 +362,7 @@ mod tests {
 
     /// Compile-and-run pin for the deref chain downstream code reads through.
     ///
-    /// `BlockMegaTransactionOutcome` derefs to [`MegaTransactionOutcome`], which derefs to
+    /// `BlockTxOutcome` derefs to [`MegaTransactionOutcome`], which derefs to
     /// [`ResultAndState`] — so `outcome.result` / `outcome.state` resolve through two hops and
     /// the resource dimensions through one. mega-reth reads exactly these shapes (borrows,
     /// clones and `Copy` scalars; it never constructs the type and never moves a non-`Copy`
@@ -328,9 +400,9 @@ mod tests {
         let _cloned: ExecutionResult<MegaHaltReason> = inner.result.clone();
 
         let mut outcome =
-            BlockMegaTransactionOutcome { tx: (), tx_size: 0, da_size: 0, depositor: None, inner };
+            BlockTxOutcome { tx: (), tx_size: 0, da_size: 0, deposit_nonce: None, inner };
 
-        // Two hops: BlockMegaTransactionOutcome -> MegaTransactionOutcome -> ResultAndState.
+        // Two hops: BlockTxOutcome -> MegaTransactionOutcome -> ResultAndState.
         assert!(outcome.result.is_success());
         borrows_state(&outcome.state);
         let _cloned: ExecutionResult<MegaHaltReason> = outcome.result.clone();

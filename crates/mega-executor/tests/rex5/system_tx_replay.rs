@@ -131,9 +131,9 @@ fn create_rex5_block_executor<'a>(
     let mut executor = executor_factory.create_executor(state, block_ctx, rex5_evm_env(cfg));
     // The factory pins `tx_chain_id_check` off; these tests opt into the gate on purpose,
     // so re-apply the requested value on the live context the guards read.
-    executor.evm.ctx.cfg.tx_chain_id_check = cfg.tx_chain_id_check;
-    executor.evm.ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
-    executor.evm.ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
+    executor.evm_mut().ctx.cfg.tx_chain_id_check = cfg.tx_chain_id_check;
+    executor.evm_mut().ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
+    executor.evm_mut().ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
     executor
 }
 
@@ -235,14 +235,15 @@ fn test_legacy_system_address_tx_with_stale_nonce_is_rejected() {
     assert_invalid_tx_contains(&replay_err, "NonceTooLow");
 
     // Oracle slot must still hold the new_value — replay did NOT roll the value back.
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(
         oracle_after,
         U256::from_be_bytes(new_value.0),
         "stale replay must not overwrite the latest oracle value",
     );
     // Sender nonce must stay at 2 (not bumped by the rejected replay).
-    let nonce_after = executor.evm.db_mut().basic(MEGA_SYSTEM_ADDRESS).unwrap().unwrap().nonce;
+    let nonce_after =
+        executor.evm_mut().db_mut().basic(MEGA_SYSTEM_ADDRESS).unwrap().unwrap().nonce;
     assert_eq!(nonce_after, 2, "rejected replay must not bump the system address nonce");
 }
 
@@ -265,10 +266,10 @@ fn test_legacy_system_address_tx_with_future_nonce_is_rejected() {
     assert_invalid_tx_contains(&err, "NonceTooHigh");
 
     // No state mutation: oracle slot untouched, system nonce still at 0.
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(oracle_after, U256::ZERO);
     let nonce_after = executor
-        .evm
+        .evm_mut()
         .db_mut()
         .basic(MEGA_SYSTEM_ADDRESS)
         .expect("db read should succeed")
@@ -309,9 +310,10 @@ fn test_two_legitimate_system_txs_in_same_block_both_succeed() {
     executor.commit_transaction_outcome(outcome1).expect("commit tx1");
 
     // Final state: oracle slot reflects the second update; sender nonce = 2.
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(oracle_after, U256::from_be_bytes(value1.0));
-    let nonce_after = executor.evm.db_mut().basic(MEGA_SYSTEM_ADDRESS).unwrap().unwrap().nonce;
+    let nonce_after =
+        executor.evm_mut().db_mut().basic(MEGA_SYSTEM_ADDRESS).unwrap().unwrap().nonce;
     assert_eq!(nonce_after, 2);
 }
 
@@ -339,7 +341,7 @@ fn test_legacy_system_address_tx_with_wrong_chain_id_is_rejected() {
     // Sender nonce unchanged at 0 — no state mutation. The system address may not even
     // exist in the DB after a pre-promotion rejection, so default to 0.
     let nonce_after = executor
-        .evm
+        .evm_mut()
         .db_mut()
         .basic(MEGA_SYSTEM_ADDRESS)
         .expect("db read should succeed")
@@ -370,7 +372,7 @@ fn test_legacy_system_address_tx_with_chain_id_none_is_rejected() {
     assert_invalid_tx_contains(&err, "MissingChainId");
 
     let nonce_after = executor
-        .evm
+        .evm_mut()
         .db_mut()
         .basic(MEGA_SYSTEM_ADDRESS)
         .expect("db read should succeed")
@@ -410,7 +412,7 @@ fn test_cfg_tx_chain_id_check_disabled_skips_system_tx_chain_id_guard() {
     );
     executor.commit_transaction_outcome(outcome).expect("commit cfg-disabled system tx");
 
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(
         oracle_after,
         U256::from_be_bytes(value.0),
@@ -457,7 +459,7 @@ fn test_cfg_disable_nonce_check_skips_system_tx_nonce_guard() {
     );
     executor.commit_transaction_outcome(outcome_stale).expect("commit stale-nonce tx");
 
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(
         oracle_after,
         U256::from_be_bytes(v_stale.0),
@@ -515,7 +517,7 @@ fn test_cfg_disable_eip3607_true_accepts_system_tx_when_system_address_has_code(
     assert!(outcome.result.is_success());
     executor.commit_transaction_outcome(outcome).expect("commit cfg-disabled-eip3607 tx");
 
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(oracle_after, U256::from_be_bytes(value.0));
 }
 
@@ -538,7 +540,7 @@ fn test_legacy_system_address_tx_with_correct_nonce_and_chain_id_succeeds() {
     assert!(outcome.result.is_success());
     executor.commit_transaction_outcome(outcome).expect("commit happy-path tx");
 
-    let oracle_after = oracle_storage_at(executor.evm.db_mut(), ORACLE_SLOT);
+    let oracle_after = oracle_storage_at(executor.evm_mut().db_mut(), ORACLE_SLOT);
     assert_eq!(oracle_after, U256::from_be_bytes(value.0));
 }
 

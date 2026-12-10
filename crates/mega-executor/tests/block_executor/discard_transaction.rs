@@ -19,7 +19,7 @@ use std::{
 };
 
 use alloy_consensus::{transaction::Recovered, Sealed, Signed, Transaction as _, TxLegacy};
-use alloy_evm::{EvmEnv, EvmFactory, IntoTxEnv};
+use alloy_evm::{block::BlockExecutor as _, EvmEnv, EvmFactory, IntoTxEnv};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
@@ -296,12 +296,16 @@ fn new_executor_with(
     );
     let chain_spec =
         MegaHardforkConfig::default().with_all_activated_through(spec_id_to_hardfork(spec));
-    let mut executor =
-        MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default());
+    let mut executor = MegaBlockExecutor::new_unchecked(
+        evm,
+        block_ctx,
+        chain_spec,
+        OpAlloyReceiptBuilder::default(),
+    );
     // Non-zero L1 fee parameters, pinned to this block so the handler does not reload them from
     // the (empty) L1 block contract: the L1 cost then depends on the transaction's calldata, which
     // makes a cached cost carried over from another transaction visible in the sender's balance.
-    executor.evm.ctx.modify_chain(|chain| {
+    executor.evm_mut().ctx.modify_chain(|chain| {
         chain.l2_block = Some(U256::from(BLOCK_NUMBER));
         chain.l1_base_fee = U256::from(1_000_000_000u64);
         chain.l1_base_fee_scalar = U256::from(1_000_000u64);
@@ -362,9 +366,8 @@ fn deposit_tx(from: Address, to: Address, value: U256, input: Bytes) -> Recovere
 /// Executes `tx` on `executor`, asserting that the injected database panic unwinds out of the
 /// executor. Another panic, such as a handler's debug assertion, fails with its own message.
 fn execute_panicking(executor: &mut Executor<'_>, tx: &Recovered<MegaTxEnvelope>) {
-    let injected = injected_panic_message(executor.evm.db_mut().database.panic_on_account);
-    let Err(payload) = catch_unwind(AssertUnwindSafe(|| executor.execute_mega_transaction(tx)))
-    else {
+    let injected = injected_panic_message(executor.evm_mut().db_mut().database.panic_on_account);
+    let Err(payload) = catch_unwind(AssertUnwindSafe(|| executor.run_transaction(tx))) else {
         panic!("the injected database panic must unwind out of execution");
     };
     let message = payload
@@ -375,7 +378,7 @@ fn execute_panicking(executor: &mut Executor<'_>, tx: &Recovered<MegaTxEnvelope>
     assert_eq!(message, injected, "execution unwound with a panic other than the injected one");
 }
 
-/// How far `execute_mega_transaction` got with a transaction when it unwound, read from the state
+/// How far `run_transaction` got with a transaction when it unwound, read from the state
 /// the unwind left in the executor. For these fixtures the marks tell the sites of `PanicSite`
 /// apart, in every build profile and whatever accounts were read on the way. They do not prove
 /// the handler stage in general: the site docs name the moves that leave a site's marks unchanged.
@@ -407,7 +410,7 @@ impl Progress {
         tx: &Recovered<MegaTxEnvelope>,
         usage_before: LimitUsage,
     ) -> Self {
-        let ctx = &executor.evm.ctx;
+        let ctx = &executor.evm().ctx;
         let journal = ctx.journal_ref();
         let target = tx.to().expect("every panicking transaction is a call");
         let closed = journal.depth == 0;
@@ -430,15 +433,15 @@ impl Progress {
 fn reference_outcome(spec: MegaSpecId, tx: &Recovered<MegaTxEnvelope>) -> MegaTransactionOutcome {
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor(&mut state, spec);
-    executor.execute_mega_transaction(tx).expect("reference tx executes").inner
+    executor.run_transaction(tx).expect("reference tx executes").inner
 }
 
 fn detained_cap(executor: &Executor<'_>) -> u64 {
-    executor.evm.ctx.additional_limit.borrow().detained_compute_gas_limit()
+    executor.evm().ctx.additional_limit.borrow().detained_compute_gas_limit()
 }
 
 fn usage(executor: &Executor<'_>) -> LimitUsage {
-    executor.evm.ctx.additional_limit.borrow().get_usage()
+    executor.evm().ctx.additional_limit.borrow().get_usage()
 }
 
 /// The calldata of every panicking transaction: large enough that the data-size usage its
@@ -470,31 +473,41 @@ fn assert_same_outcome_in(
 fn test_discard_transaction_drops_the_panicked_transactions_state() {
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor(&mut state, MegaSpecId::REX6);
-    let initial_cap = executor.evm.ctx.additional_limit.borrow().detained_compute_gas_limit();
+    let initial_cap = executor.evm_mut().ctx.additional_limit.borrow().detained_compute_gas_limit();
 
     execute_panicking(&mut executor, &panicking_tx(RESIDUE_THEN_PANIC));
     // The residue is really there before the discard.
-    assert!(executor.evm.ctx.volatile_data_tracker.borrow().has_accessed_beneficiary_balance());
-    assert_ne!(executor.evm.ctx.additional_limit.borrow().get_usage().kv_updates, 0);
+    assert!(executor
+        .evm_mut()
+        .ctx
+        .volatile_data_tracker
+        .borrow()
+        .has_accessed_beneficiary_balance());
+    assert_ne!(executor.evm_mut().ctx.additional_limit.borrow().get_usage().kv_updates, 0);
     assert_ne!(
-        executor.evm.ctx.additional_limit.borrow().detained_compute_gas_limit(),
+        executor.evm_mut().ctx.additional_limit.borrow().detained_compute_gas_limit(),
         initial_cap
     );
 
     executor.discard_transaction();
-    assert!(!executor.evm.ctx.volatile_data_tracker.borrow().has_accessed_beneficiary_balance());
-    let usage = executor.evm.ctx.additional_limit.borrow().get_usage();
+    assert!(!executor
+        .evm_mut()
+        .ctx
+        .volatile_data_tracker
+        .borrow()
+        .has_accessed_beneficiary_balance());
+    let usage = executor.evm_mut().ctx.additional_limit.borrow().get_usage();
     assert_eq!(
         (usage.data_size, usage.kv_updates, usage.compute_gas, usage.state_growth),
         (0, 0, 0, 0)
     );
     assert_eq!(
-        executor.evm.ctx.additional_limit.borrow().detained_compute_gas_limit(),
+        executor.evm_mut().ctx.additional_limit.borrow().detained_compute_gas_limit(),
         initial_cap
     );
 
     let next_tx = next_tx(RETURN_MSIZE);
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert_eq!(
         outcome.result_and_state.result.output().map(|output| U256::from_be_slice(output)),
@@ -512,8 +525,8 @@ fn test_discard_transaction_drops_the_panicked_transactions_state() {
     );
     assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
 
-    executor.commit_execution_outcome(outcome).expect("next tx commits");
-    assert_eq!(executor.receipts.len(), 1, "only the next tx produces a receipt");
+    executor.commit_transaction_outcome(outcome).expect("next tx commits");
+    assert_eq!(executor.receipts().len(), 1, "only the next tx produces a receipt");
     drop(executor);
 
     assert_eq!(
@@ -544,7 +557,7 @@ fn test_discard_transaction_closes_the_call_target_resolution_scope() {
     executor.discard_transaction();
 
     let next_tx = next_tx(CALL_RETURN_MSIZE);
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
 }
@@ -561,10 +574,10 @@ fn test_discard_transaction_restores_beneficiary_marking_before_rex6() {
     executor.discard_transaction();
 
     let next_tx = next_tx(READ_BENEFICIARY);
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert!(
-        executor.evm.ctx.volatile_data_tracker.borrow().has_accessed_beneficiary_balance(),
+        executor.evm_mut().ctx.volatile_data_tracker.borrow().has_accessed_beneficiary_balance(),
         "the beneficiary balance read of the next tx was not marked"
     );
 }
@@ -580,12 +593,12 @@ fn test_discard_transaction_clears_a_stashed_context_error() {
         let mut executor = new_executor(&mut state, MegaSpecId::REX6);
 
         let usage_before = usage(&executor);
-        let database = &mut executor.evm.db_mut().database;
+        let database = &mut executor.evm_mut().db_mut().database;
         database.inner.fail_on_account = Some(FAILING_ACCOUNT);
         database.panic_on_account = BENEFICIARY;
         let tx = legacy_tx(PANICKING_SENDER, 0, READ_TIMESTAMP_THEN_FAIL, Bytes::new());
         execute_panicking(&mut executor, &tx);
-        let database = &mut executor.evm.db_mut().database;
+        let database = &mut executor.evm_mut().db_mut().database;
         database.inner.fail_on_account = None;
         database.panic_on_account = PANICKING_ACCOUNT;
         // This contract never reads the beneficiary, so the panic lands in the reward that follows
@@ -596,16 +609,19 @@ fn test_discard_transaction_clears_a_stashed_context_error() {
             PanicSite::BeneficiaryReward.progress(MegaSpecId::REX6),
             "the panic must land in the beneficiary reward after the in-frame error"
         );
-        assert!(executor.evm.ctx.error().is_err(), "premise: the in-frame error is still stashed");
+        assert!(
+            executor.evm_mut().ctx.error().is_err(),
+            "premise: the in-frame error is still stashed"
+        );
 
         let next_tx = next_tx(RETURN_MSIZE);
         if discard {
             executor.discard_transaction();
-            let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+            let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
             assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
         } else {
             executor
-                .execute_mega_transaction(&next_tx)
+                .run_transaction(&next_tx)
                 .expect_err("premise: without the discard the stashed error fails the next tx");
         }
     }
@@ -624,8 +640,8 @@ fn test_discard_transaction_restores_the_detained_limit_before_rex1() {
 
     // A completed transaction's detention is what the panicked one starts under.
     let detaining_tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&detaining_tx).expect("detaining tx executes");
-    executor.commit_execution_outcome(outcome).expect("detaining tx commits");
+    let outcome = executor.run_transaction(&detaining_tx).expect("detaining tx executes");
+    executor.commit_transaction_outcome(outcome).expect("detaining tx commits");
     assert_eq!(detained_cap(&executor), DETENTION_CAP);
 
     execute_panicking(&mut executor, &panicking_tx(CALL_ORACLE_THEN_PANIC));
@@ -639,7 +655,7 @@ fn test_discard_transaction_restores_the_detained_limit_before_rex1() {
     assert_eq!(detained_cap(&executor), DETENTION_CAP, "the cap must be the inherited one");
 
     let next_tx = legacy_tx(NEXT_SENDER, 1, RETURN_MSIZE, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert_eq!(
         detained_cap(&executor),
@@ -658,8 +674,8 @@ fn test_discard_transaction_restores_the_detained_limit_when_the_panic_precedes_
     assert!(detained_cap(&executor) > DETENTION_CAP);
 
     let detaining_tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&detaining_tx).expect("detaining tx executes");
-    executor.commit_execution_outcome(outcome).expect("detaining tx commits");
+    let outcome = executor.run_transaction(&detaining_tx).expect("detaining tx executes");
+    executor.commit_transaction_outcome(outcome).expect("detaining tx commits");
     assert_eq!(detained_cap(&executor), DETENTION_CAP);
 
     execute_panicking(
@@ -676,7 +692,7 @@ fn test_discard_transaction_restores_the_detained_limit_when_the_panic_precedes_
     );
 
     let next_tx = legacy_tx(NEXT_SENDER, 1, RETURN_MSIZE, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert_eq!(
         detained_cap(&executor),
@@ -694,10 +710,10 @@ fn test_discard_transaction_restores_the_detained_limit_a_failed_transaction_lef
     let mut executor = new_executor(&mut state, MegaSpecId::REX);
     assert!(detained_cap(&executor) > DETENTION_CAP);
 
-    executor.evm.db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
+    executor.evm_mut().db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
     let failing_tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP_THEN_FAIL, Bytes::new());
-    executor.execute_mega_transaction(&failing_tx).expect_err("the account read fails");
-    executor.evm.db_mut().database.inner.fail_on_account = None;
+    executor.run_transaction(&failing_tx).expect_err("the account read fails");
+    executor.evm_mut().db_mut().database.inner.fail_on_account = None;
     assert_eq!(
         detained_cap(&executor),
         DETENTION_CAP,
@@ -717,7 +733,7 @@ fn test_discard_transaction_restores_the_detained_limit_a_failed_transaction_lef
 
     // The failed tx was not committed, so its nonce is still free.
     let next_tx = legacy_tx(NEXT_SENDER, 0, RETURN_MSIZE, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     assert!(outcome.result_and_state.result.is_success(), "{:?}", outcome.result_and_state.result);
     assert_eq!(
         detained_cap(&executor),
@@ -726,7 +742,7 @@ fn test_discard_transaction_restores_the_detained_limit_a_failed_transaction_lef
     );
 }
 
-/// Where along `execute_mega_transaction` the injected panic lands, earliest first. Each site is
+/// Where along `run_transaction` the injected panic lands, earliest first. Each site is
 /// a database read the fixture makes panic.
 #[derive(Clone, Copy, Debug)]
 enum PanicSite {
@@ -859,31 +875,30 @@ impl Preceding {
             Self::Nothing => {}
             Self::CommittedDetaining => {
                 let tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP, Bytes::new());
-                let outcome =
-                    executor.execute_mega_transaction(&tx).expect("detaining tx executes");
-                executor.commit_execution_outcome(outcome).expect("detaining tx commits");
+                let outcome = executor.run_transaction(&tx).expect("detaining tx executes");
+                executor.commit_transaction_outcome(outcome).expect("detaining tx commits");
             }
             Self::UncommittedDetaining => {
                 let tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP, Bytes::new());
-                executor.execute_mega_transaction(&tx).expect("detaining tx executes");
+                executor.run_transaction(&tx).expect("detaining tx executes");
             }
             Self::FailedDetaining => {
-                executor.evm.db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
+                executor.evm_mut().db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
                 let tx = legacy_tx(NEXT_SENDER, 0, READ_TIMESTAMP_THEN_FAIL, Bytes::new());
-                executor.execute_mega_transaction(&tx).expect_err("the account read fails");
-                executor.evm.db_mut().database.inner.fail_on_account = None;
+                executor.run_transaction(&tx).expect_err("the account read fails");
+                executor.evm_mut().db_mut().database.inner.fail_on_account = None;
             }
             Self::FailedDeposit => {
                 let tx = deposit_tx(POOR_DEPOSITOR, RETURN_MSIZE, U256::from(1), Bytes::new());
                 let outcome = executor
-                    .execute_mega_transaction(&tx)
+                    .run_transaction(&tx)
                     .expect("a failed deposit halts rather than errors");
                 assert!(
                     matches!(outcome.result_and_state.result, ExecutionResult::Halt { .. }),
                     "{:?}",
                     outcome.result_and_state.result
                 );
-                executor.commit_execution_outcome(outcome).expect("the failed deposit commits");
+                executor.commit_transaction_outcome(outcome).expect("the failed deposit commits");
             }
         }
     }
@@ -911,9 +926,8 @@ fn test_discard_transaction_is_right_for_every_panic_site_and_preceding_outcome(
                 let mut reference = new_executor(&mut reference_state, spec);
                 preceding.apply(&mut reference);
                 let cap_before = detained_cap(&reference);
-                let expected = reference
-                    .execute_mega_transaction(&probe)
-                    .expect("the probe executes on the reference");
+                let expected =
+                    reference.run_transaction(&probe).expect("the probe executes on the reference");
                 let cap_after = detained_cap(&reference);
 
                 let mut state = State::builder().with_database(database()).build();
@@ -921,7 +935,7 @@ fn test_discard_transaction_is_right_for_every_panic_site_and_preceding_outcome(
                 preceding.apply(&mut executor);
                 let usage_before = usage(&executor);
                 let (panic_on, tx) = site.inject();
-                let cached = executor.evm.db_mut().cache.accounts.contains_key(&panic_on);
+                let cached = executor.evm_mut().db_mut().cache.accounts.contains_key(&panic_on);
                 assert_eq!(
                     cached,
                     matches!(site, PanicSite::BeneficiaryReward) &&
@@ -933,9 +947,9 @@ fn test_discard_transaction_is_right_for_every_panic_site_and_preceding_outcome(
                     continue;
                 }
                 rows += 1;
-                executor.evm.db_mut().database.panic_on_account = panic_on;
+                executor.evm_mut().db_mut().database.panic_on_account = panic_on;
                 execute_panicking(&mut executor, &tx);
-                executor.evm.db_mut().database.panic_on_account = PANICKING_ACCOUNT;
+                executor.evm_mut().db_mut().database.panic_on_account = PANICKING_ACCOUNT;
 
                 // The state the panic left carries the site's marks, whether `on_new_tx` ran
                 // among them.
@@ -951,7 +965,7 @@ fn test_discard_transaction_is_right_for_every_panic_site_and_preceding_outcome(
                     // is recorded when the beneficiary is already in the state cache.
                     assert!(
                         executor
-                            .evm
+                            .evm_mut()
                             .ctx
                             .volatile_data_tracker
                             .borrow()
@@ -974,9 +988,8 @@ fn test_discard_transaction_is_right_for_every_panic_site_and_preceding_outcome(
                     "{row}: the usage after the discard"
                 );
 
-                let actual = executor
-                    .execute_mega_transaction(&probe)
-                    .expect("the probe executes after the discard");
+                let actual =
+                    executor.run_transaction(&probe).expect("the probe executes after the discard");
                 assert_same_outcome_in(&actual, &expected, &row);
                 assert_eq!(detained_cap(&executor), cap_after, "{row}: the cap after the probe");
             }
@@ -994,13 +1007,13 @@ fn assert_error_path_leaves_nothing_behind(inspect: bool) {
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor_with(&mut state, MegaSpecId::REX6, inspect);
 
-    executor.evm.db_mut().database.inner.fail_on_account = Some(BASE_FEE_RECIPIENT);
+    executor.evm_mut().db_mut().database.inner.fail_on_account = Some(BASE_FEE_RECIPIENT);
     let failing_tx = legacy_tx(PANICKING_SENDER, 0, WRITE_SLOT, Bytes::new());
-    executor.execute_mega_transaction(&failing_tx).expect_err("the fee recipient read fails");
-    executor.evm.db_mut().database.inner.fail_on_account = None;
+    executor.run_transaction(&failing_tx).expect_err("the fee recipient read fails");
+    executor.evm_mut().db_mut().database.inner.fail_on_account = None;
 
     let next_tx = next_tx(RETURN_MSIZE);
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes");
     let touched = &outcome.result_and_state.state;
     assert!(
         !touched.contains_key(&WRITE_SLOT),
@@ -1015,7 +1028,7 @@ fn assert_error_path_leaves_nothing_behind(inspect: bool) {
     // Nothing was committed, so the same transaction is valid again.
     executor.discard_transaction();
     executor.discard_transaction();
-    let outcome = executor.execute_mega_transaction(&next_tx).expect("next tx executes again");
+    let outcome = executor.run_transaction(&next_tx).expect("next tx executes again");
     assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
 }
 
@@ -1038,18 +1051,18 @@ fn assert_error_path_clears_a_stashed_context_error(inspect: bool) {
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor_with(&mut state, MegaSpecId::REX6, inspect);
 
-    executor.evm.db_mut().database.inner.fail_on_account = Some(BENEFICIARY);
+    executor.evm_mut().db_mut().database.inner.fail_on_account = Some(BENEFICIARY);
     let failing_tx = legacy_tx(PANICKING_SENDER, 0, READ_BENEFICIARY, Bytes::new());
-    executor.execute_mega_transaction(&failing_tx).expect_err("the beneficiary read fails");
-    executor.evm.db_mut().database.inner.fail_on_account = None;
+    executor.run_transaction(&failing_tx).expect_err("the beneficiary read fails");
+    executor.evm_mut().db_mut().database.inner.fail_on_account = None;
     assert!(
-        executor.evm.ctx.error().is_ok(),
+        executor.evm_mut().ctx.error().is_ok(),
         "the in-frame error is left stashed (inspect: {inspect})"
     );
 
     let next_tx = next_tx(RETURN_MSIZE);
     let outcome = executor
-        .execute_mega_transaction(&next_tx)
+        .run_transaction(&next_tx)
         .unwrap_or_else(|err| panic!("next tx fails with {err:?} (inspect: {inspect})"));
     assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
 }
@@ -1072,14 +1085,14 @@ fn assert_error_path_resets_the_frame_stack(inspect: bool) {
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor_with(&mut state, MegaSpecId::REX6, inspect);
 
-    executor.evm.db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
+    executor.evm_mut().db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
     let failing_tx = legacy_tx(PANICKING_SENDER, 0, CALL_WRITE_THEN_FAIL, Bytes::new());
-    executor.execute_mega_transaction(&failing_tx).expect_err("the read in the callee fails");
-    executor.evm.db_mut().database.inner.fail_on_account = None;
+    executor.run_transaction(&failing_tx).expect_err("the read in the callee fails");
+    executor.evm_mut().db_mut().database.inner.fail_on_account = None;
 
     let next_tx = next_tx(RETURN_MSIZE);
     let outcome = executor
-        .execute_mega_transaction(&next_tx)
+        .run_transaction(&next_tx)
         .unwrap_or_else(|err| panic!("next tx fails with {err:?} (inspect: {inspect})"));
     assert_same_outcome(&outcome, &reference_outcome(MegaSpecId::REX6, &next_tx));
 }
@@ -1101,18 +1114,19 @@ fn test_discard_transaction_drops_unfinalized_history_and_preserves_committed_st
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor(&mut state, MegaSpecId::REX6);
     let committed = legacy_tx(NEXT_SENDER, 0, WRITE_SLOT, Bytes::new());
-    let outcome = executor.execute_mega_transaction(&committed).expect("first tx executes");
-    executor.commit_execution_outcome(outcome).expect("first tx commits");
+    let outcome = executor.run_transaction(&committed).expect("first tx executes");
+    executor.commit_transaction_outcome(outcome).expect("first tx commits");
 
     let unfinalized = legacy_tx(PROBE_SENDER, 0, RETURN_MSIZE, Bytes::new());
-    let result = executor.evm.transact_one((&unfinalized).into_tx_env()).expect("tx executes");
+    let result =
+        executor.evm_mut().transact_one((&unfinalized).into_tx_env()).expect("tx executes");
     assert!(result.is_success());
     execute_panicking(&mut executor, &panicking_tx(RESIDUE_THEN_PANIC));
 
     executor.discard_transaction();
     executor.discard_transaction();
-    assert!(executor.evm.finalize().is_empty(), "the whole journal was discarded");
-    let outcome = executor.execute_mega_transaction(&unfinalized).expect("nonce remains free");
+    assert!(executor.evm_mut().finalize().is_empty(), "the whole journal was discarded");
+    let outcome = executor.run_transaction(&unfinalized).expect("nonce remains free");
     assert!(outcome.result_and_state.result.is_success());
     let touched = &outcome.result_and_state.state;
     assert!(!touched.contains_key(&PANICKING_SENDER));
@@ -1149,14 +1163,15 @@ fn test_discard_after_error_preserves_inherited_cap_and_next_outcome() {
                     if !spec.is_enabled(MegaSpecId::REX1) {
                         assert_eq!(detained_cap(target), DETENTION_CAP, "{row}: prior detention");
                     }
-                    target.evm.db_mut().database.inner.fail_on_account = Some(FAILING_ACCOUNT);
-                    let error = target.execute_mega_transaction(&failing).expect_err("tx errors");
+                    target.evm_mut().db_mut().database.inner.fail_on_account =
+                        Some(FAILING_ACCOUNT);
+                    let error = target.run_transaction(&failing).expect_err("tx errors");
                     assert_eq!(
                         error.to_string().contains("callee is not in the whitelist"),
                         before_run,
                         "{row}: error must originate at the intended stage"
                     );
-                    target.evm.db_mut().database.inner.fail_on_account = None;
+                    target.evm_mut().db_mut().database.inner.fail_on_account = None;
                 }
                 let cap = detained_cap(&reference);
                 if !spec.is_enabled(MegaSpecId::REX1) {
@@ -1167,11 +1182,11 @@ fn test_discard_after_error_preserves_inherited_cap_and_next_outcome() {
                 executor.discard_transaction();
                 assert_eq!(detained_cap(&executor), cap, "{row}: discard preserves the cap");
                 let probe = legacy_tx(PROBE_SENDER, 0, RETURN_MSIZE, Bytes::new());
-                let expected = reference.execute_mega_transaction(&probe).expect("reference runs");
-                let actual = executor.execute_mega_transaction(&probe).expect("probe runs");
+                let expected = reference.run_transaction(&probe).expect("reference runs");
+                let actual = executor.run_transaction(&probe).expect("probe runs");
                 assert_same_outcome_in(&actual, &expected, &row);
                 assert_eq!(detained_cap(&executor), detained_cap(&reference), "{row}: next cap");
-                assert_eq!(executor.receipts.len(), 1, "{row}: only the prior tx committed");
+                assert_eq!(executor.receipts().len(), 1, "{row}: only the prior tx committed");
             }
         }
     }
@@ -1400,7 +1415,7 @@ fn assert_failed_call_leaves_no_writes(
     let mut state = State::builder().with_database(database()).build();
     let mut executor = new_executor_with(&mut state, spec, inspect);
 
-    let evm = &mut executor.evm;
+    let evm = executor.evm_mut();
     if !entry.finalizes() {
         // A system call, which has no post-execution, so the fee recipient is not cached yet when
         // the failing call reads it.
@@ -1421,7 +1436,7 @@ fn assert_failed_call_leaves_no_writes(
             "{row}: the journal must be handed back empty"
         );
         let probe = legacy_tx(PROBE_SENDER, 0, RETURN_MSIZE, Bytes::new());
-        let actual = executor.execute_mega_transaction(&probe).expect("the probe executes");
+        let actual = executor.run_transaction(&probe).expect("the probe executes");
         assert_same_outcome_in(&actual, &reference_outcome(spec, &probe), &row);
     } else {
         let journal = ExecuteEvm::finalize(evm);

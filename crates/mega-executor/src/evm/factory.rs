@@ -98,8 +98,7 @@ where
     where
         DB: Database + 'a,
     {
-        let runtime_limits = block_ctx.block_limits.to_evm_tx_runtime_limits();
-        let evm = self.evm_factory.create_evm(db, evm_env).with_tx_runtime_limits(runtime_limits);
+        let evm = self.create_block_evm(db, &block_ctx, evm_env);
         MegaBlockExecutor::new(evm, block_ctx, self.hardforks.clone(), self.receipt_builder.clone())
     }
 
@@ -130,12 +129,90 @@ where
         DB: Database + 'a,
         I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
     {
-        let runtime_limits = block_ctx.block_limits.to_evm_tx_runtime_limits();
-        let evm = self
-            .evm_factory
-            .create_evm_with_inspector(db, evm_env, inspector)
-            .with_tx_runtime_limits(runtime_limits);
+        let evm = self.create_block_evm_with_inspector(db, &block_ctx, evm_env, inspector);
         MegaBlockExecutor::new(evm, block_ctx, self.hardforks.clone(), self.receipt_builder.clone())
+    }
+
+    /// [`Self::create_executor`] without the configuration checks of
+    /// [`MegaBlockExecutor::try_new`]; see [`MegaBlockExecutor::new_unchecked`].
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn create_executor_unchecked<'a, DB>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+    ) -> MegaBlockExecutor<
+        Hardforks,
+        MegaEvm<&'a mut State<DB>, NoOpInspector, ExtEnvFactory::EnvTypes>,
+        ReceiptBuilder,
+    >
+    where
+        DB: Database + 'a,
+    {
+        let evm = self.create_block_evm(db, &block_ctx, evm_env);
+        MegaBlockExecutor::new_unchecked(
+            evm,
+            block_ctx,
+            self.hardforks.clone(),
+            self.receipt_builder.clone(),
+        )
+    }
+
+    /// [`Self::create_executor_with_inspector`] without the configuration checks of
+    /// [`MegaBlockExecutor::try_new`]; see [`MegaBlockExecutor::new_unchecked`].
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn create_executor_with_inspector_unchecked<'a, DB, I>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+        inspector: I,
+    ) -> MegaBlockExecutor<
+        Hardforks,
+        MegaEvm<&'a mut State<DB>, I, ExtEnvFactory::EnvTypes>,
+        ReceiptBuilder,
+    >
+    where
+        DB: Database + 'a,
+        I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
+    {
+        let evm = self.create_block_evm_with_inspector(db, &block_ctx, evm_env, inspector);
+        MegaBlockExecutor::new_unchecked(
+            evm,
+            block_ctx,
+            self.hardforks.clone(),
+            self.receipt_builder.clone(),
+        )
+    }
+
+    fn create_block_evm<'a, DB>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: &MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+    ) -> MegaEvm<&'a mut State<DB>, NoOpInspector, ExtEnvFactory::EnvTypes>
+    where
+        DB: Database + 'a,
+    {
+        let runtime_limits = block_ctx.block_limits.to_evm_tx_runtime_limits();
+        self.evm_factory.create_evm(db, evm_env).with_tx_runtime_limits(runtime_limits)
+    }
+
+    fn create_block_evm_with_inspector<'a, DB, I>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: &MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+        inspector: I,
+    ) -> MegaEvm<&'a mut State<DB>, I, ExtEnvFactory::EnvTypes>
+    where
+        DB: Database + 'a,
+        I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
+    {
+        let runtime_limits = block_ctx.block_limits.to_evm_tx_runtime_limits();
+        self.evm_factory
+            .create_evm_with_inspector(db, evm_env, inspector)
+            .with_tx_runtime_limits(runtime_limits)
     }
 }
 
@@ -151,8 +228,10 @@ where
     Self: 'static,
 {
     type EvmFactory = mega_evm::MegaEvmFactory<ExtEnvFactory>;
-    type TxExecutionResult = crate::MegaBlockTxResult<
-        <ReceiptBuilder::Transaction as alloy_consensus::TransactionEnvelope>::TxType,
+    type TxExecutionResult = crate::BlockTxOutcome<
+        crate::TxParts<
+            <ReceiptBuilder::Transaction as alloy_consensus::TransactionEnvelope>::TxType,
+        >,
     >;
     type ExecutionCtx<'a> = MegaBlockExecutionCtx;
     type Transaction = ReceiptBuilder::Transaction;

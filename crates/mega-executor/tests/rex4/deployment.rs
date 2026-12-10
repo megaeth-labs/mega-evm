@@ -63,7 +63,7 @@ fn with_executor<R>(
         BlockLimits::no_limits(),
     );
     let receipt_builder = OpAlloyReceiptBuilder::default();
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, hardforks, receipt_builder);
+    let mut executor = MegaBlockExecutor::new_unchecked(evm, block_ctx, hardforks, receipt_builder);
 
     f(&mut executor)
 }

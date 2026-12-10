@@ -116,7 +116,12 @@ macro_rules! build_executor {
             MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits());
         let chain_spec =
             MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
-        MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default())
+        MegaBlockExecutor::new_unchecked(
+            evm,
+            block_ctx,
+            chain_spec,
+            OpAlloyReceiptBuilder::default(),
+        )
     }};
 }
 

@@ -122,7 +122,7 @@ fn test_inspector_works_with_block_executor() {
 
     // Create block executor with inspector
     let mut executor = block_executor_factory
-        .create_executor_with_inspector(&mut state, block_ctx, evm_env, inspector);
+        .create_executor_with_inspector_unchecked(&mut state, block_ctx, evm_env, inspector);
 
     // Execute transaction
     let tx = create_transaction(0, 1_000_000);
@@ -282,7 +282,7 @@ fn test_inspector_early_return_with_additional_limits() {
 
     // Create block executor with inspector
     let mut executor = block_executor_factory
-        .create_executor_with_inspector(&mut state, block_ctx, evm_env, inspector);
+        .create_executor_with_inspector_unchecked(&mut state, block_ctx, evm_env, inspector);
 
     // Execute transaction - this triggers a nested CALL that the inspector intercepts
     let tx = create_transaction(0, 1_000_000);
@@ -390,7 +390,7 @@ fn test_inspector_early_return_create_with_additional_limits() {
 
     // Create block executor with inspector
     let mut executor = block_executor_factory
-        .create_executor_with_inspector(&mut state, block_ctx, evm_env, inspector);
+        .create_executor_with_inspector_unchecked(&mut state, block_ctx, evm_env, inspector);
 
     // Execute contract creation transaction - this triggers the CREATE that the inspector
     // intercepts Init code is just STOP (0x00)

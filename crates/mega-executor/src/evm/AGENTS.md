@@ -18,13 +18,13 @@ Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and t
 - Pre-checks reject/skip before execution.
 - Post-checks can drop outcomes before commit.
 - System contract deployments are idempotent state patches, position-gated on the resolved spec.
-- Executor constructor asserts hardfork/spec coherence for non-test builds.
+- `MegaBlockExecutor::try_new` checks hardfork/spec and gas-limit coherence in every build; `new` panics on the same checks, and the `test-utils` constructors `new_unchecked` / `create_executor*_unchecked` skip them.
 - Block limiter state is cumulative and must be updated only on committed outcomes.
-- `discard_transaction` is the counterpart of `execute_mega_transaction` for a transaction whose execution panicked: an embedder that catches the panic calls it before executing the next transaction.
+- `discard_transaction` is the counterpart of `run_transaction` for a transaction whose execution panicked: an embedder that catches the panic calls it before executing the next transaction.
   The executor has nothing of its own to undo (limiter counters and receipts change only on commit), so it forwards to `MegaEvm::discard_tx`.
 - `pre_execution_changes` collects `Option<EvmState>` outcomes from each helper into a vector; `commit_system_call_outcomes` walks them and calls `db.commit(state)` for every entry. The state hook that feeds the stateless witness generator lives on the revm `State` database (`State::set_state_hook`) and fires from inside `DatabaseCommit::commit`, so committing is what records the outcome. Helpers must therefore return all accounts and slots they touched (including reads). See `crates/mega-evm/src/system/AGENTS.md` → `PRE-BLOCK STATE CHANGE CONTRACT` for the helper-side contract.
 - `MegaSystemCallOutcome.source` no longer reaches the hook (which sees only the state diff); it is retained for in-crate use.
-- Commit-time block-limit re-validation: `commit_tx_result` / `commit_transaction_outcome` re-run `BlockLimiter::pre_execution_check` and return `Err` without committing anything, because another transaction may have filled the block between execute and commit. The infallible `BlockExecutor::commit_transaction` cannot return that error, so it latches it into `pending_commit_error` and `finish` fails the block with it.
+- Commit-time block-limit re-validation: `commit_transaction_outcome` re-runs `BlockLimiter::pre_execution_check` and returns `Err` without committing anything, because another transaction may have filled the block between execute and commit. The infallible `BlockExecutor::commit_transaction` cannot return that error, so it latches it into `pending_commit_error` and `finish` fails the block with it.
 
 ## INVARIANT MAP
 The structural invariants of the spec ladder and fork schedule, indexed by where each is enforced and when it fires.

@@ -192,7 +192,7 @@ fn test_rex5_block_rejected_when_blockhashes_pre_block_call_halts() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -237,7 +237,7 @@ fn test_rex5_block_rejected_when_beacon_root_pre_block_call_halts() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -273,7 +273,7 @@ fn test_pre_rex5_preserves_silent_pre_block_call_failure() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX4, BLOCK_GAS_LIMIT),
@@ -319,7 +319,7 @@ fn test_pre_rex5_keeps_upstream_30m_budget_for_pre_block_calls() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX4, BLOCK_GAS_LIMIT),
@@ -383,7 +383,7 @@ fn test_rex5_block_aware_budget_accepts_pre_block_call_above_30m() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -429,7 +429,7 @@ fn test_rex5_successful_pre_block_call_commits_normally() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -488,7 +488,8 @@ fn test_rex5_genesis_block_pre_block_call_skip_unaffected() {
     };
     let evm_env = EvmEnv::new(cfg_env, block_env);
 
-    let mut executor = block_executor_factory.create_executor(&mut state, genesis_ctx, evm_env);
+    let mut executor =
+        block_executor_factory.create_executor_unchecked(&mut state, genesis_ctx, evm_env);
 
     executor.apply_pre_execution_changes().expect(
         "Genesis block must skip pre-block system calls (helpers return None) and the \
@@ -518,7 +519,7 @@ fn test_prague_inactive_skips_blockhashes_pre_block_call() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -555,7 +556,7 @@ fn test_cancun_inactive_skips_beacon_root_pre_block_call() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -599,7 +600,7 @@ fn test_missing_parent_beacon_block_root_rejects_block() {
         Bytes::new(),
         BlockLimits::no_limits(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         ctx_missing,
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -653,7 +654,8 @@ fn test_genesis_non_zero_parent_beacon_block_root_rejects_block() {
     };
     let evm_env = EvmEnv::new(cfg_env, block_env);
 
-    let mut executor = block_executor_factory.create_executor(&mut state, genesis_ctx, evm_env);
+    let mut executor =
+        block_executor_factory.create_executor_unchecked(&mut state, genesis_ctx, evm_env);
 
     let err = executor
         .apply_pre_execution_changes()
@@ -690,7 +692,7 @@ fn test_blockhashes_pre_block_call_db_error_returns_validation_error() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -729,7 +731,7 @@ fn test_beacon_root_pre_block_call_db_error_returns_validation_error() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),

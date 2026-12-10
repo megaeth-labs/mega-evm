@@ -21,9 +21,14 @@ use op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE;
 use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Inspector};
 
 use crate::{
-    BlockLimiter, BlockMegaTransactionOutcome, MegaBlockExecutionCtx, MegaSystemCallOutcome,
-    MegaTransactionExt, StateChangePostBlockSource, StateChangePreBlockSource, StateChangeSource,
+    BlockLimiter, BlockTxOutcome, ExecutorConfigError, MegaBlockExecutionCtx,
+    MegaSystemCallOutcome, MegaTransactionExt, SequencerRegistryValidationError,
+    StateChangePostBlockSource, StateChangePreBlockSource, StateChangeSource, TxCommitMeta,
+    TxParts,
 };
+
+/// The transaction type of the transactions `R` builds receipts for.
+type TxTypeOf<R> = <<R as OpReceiptBuilder>::Transaction as TransactionEnvelope>::TxType;
 
 use super::eips;
 
@@ -63,21 +68,17 @@ pub struct MegaBlockExecutor<H, E, R: OpReceiptBuilder> {
     /// [`alloy_evm::block::BlockExecutor::finish`].
     pending_commit_error: Option<BlockExecutionError>,
 
-    /// The inner evm instance.
-    pub evm: E,
-    /// The block limiter for tracking the limit usage.
-    pub block_limiter: BlockLimiter,
-    /// The receipts for the transactions in the block.
-    ///
+    evm: E,
+    block_limiter: BlockLimiter,
     /// Mid-build contents are only meaningful together with the rejection latch: a commit-time
     /// block-limit rejection commits nothing — no receipt here, no limiter update, no state
     /// change — and on the infallible [`alloy_evm::block::BlockExecutor::commit_transaction`]
     /// path the only records of it are the latched error and the zero gas it returned. A caller
-    /// harvesting this field (or the equivalent trait accessor) directly must consult
+    /// harvesting the receipts mid-build must consult
     /// [`MegaBlockExecutor::pending_commit_error`] first, or let
     /// [`alloy_evm::block::BlockExecutor::finish`] fail the block; otherwise a rejected
     /// transaction silently vanishes from the block it believes it built.
-    pub receipts: Vec<R::Receipt>,
+    receipts: Vec<R::Receipt>,
 }
 
 impl<C, E, R: OpReceiptBuilder> core::fmt::Debug for MegaBlockExecutor<C, E, R> {
@@ -94,56 +95,47 @@ where
     INSP: Inspector<mega_evm::MegaContext<DB, ExtEnvs>>,
     R: OpReceiptBuilder,
 {
-    /// Create a new block executor.
+    /// Creates a block executor, checking that the EVM's environment fits the hardfork schedule.
     ///
-    /// # Parameters
-    ///
-    /// - `evm`: The EVM instance to use for transaction execution
-    /// - `ctx`: The block execution context for tracking access patterns
-    /// - `hardforks`: The hardforks configuration implementing [`MegaHardforks`]
-    /// - `receipt_builder`: The receipt builder for processing transaction receipts
-    ///
-    /// # Returns
-    ///
-    /// A new `BlockExecutor` instance configured with the provided parameters.
-    pub fn new(
+    /// The EVM's spec must be the one `hardforks` resolves at the block's timestamp, the block
+    /// limits must carry the block's gas limit, and Regolith, Canyon and Isthmus must be active.
+    pub fn try_new(
+        evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
+        ctx: MegaBlockExecutionCtx,
+        hardforks: H,
+        receipt_builder: R,
+    ) -> Result<Self, ExecutorConfigError> {
+        let block_timestamp = evm.block().timestamp.saturating_to();
+        let cfg = evm.ctx_ref().mega_spec();
+        let schedule = crate::spec_id_at(&hardforks, block_timestamp);
+        if cfg != schedule {
+            return Err(ExecutorConfigError::SpecMismatch { cfg, schedule });
+        }
+        if !hardforks.is_regolith_active_at_timestamp(block_timestamp) {
+            return Err(ExecutorConfigError::RegolithInactive);
+        }
+        if !hardforks.is_canyon_active_at_timestamp(block_timestamp) {
+            return Err(ExecutorConfigError::CanyonInactive);
+        }
+        if !hardforks.is_isthmus_active_at_timestamp(block_timestamp) {
+            return Err(ExecutorConfigError::IsthmusInactive);
+        }
+        if ctx.block_limits.block_gas_limit != evm.block().gas_limit {
+            return Err(ExecutorConfigError::BlockGasLimitMismatch {
+                limits: ctx.block_limits.block_gas_limit,
+                env: evm.block().gas_limit,
+            });
+        }
+
+        Ok(Self::assemble(evm, ctx, hardforks, receipt_builder))
+    }
+
+    fn assemble(
         evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
         ctx: MegaBlockExecutionCtx,
         hardforks: H,
         receipt_builder: R,
     ) -> Self {
-        // Sanity check: spec id must match hardfork
-        let block_timestamp = evm.block().timestamp.saturating_to();
-        #[cfg(not(any(test, feature = "test-utils")))]
-        {
-            use mega_evm::HostExt;
-            let spec_id = evm.spec_id();
-            let expected_spec_id = crate::spec_id_at(&hardforks, block_timestamp);
-            assert_eq!(
-                spec_id, expected_spec_id,
-                "The spec id {} in cfg env must match the expected spec id {} for timestamp {}",
-                spec_id, expected_spec_id, block_timestamp
-            );
-        }
-        assert!(
-            hardforks.is_regolith_active_at_timestamp(block_timestamp),
-            "mega-evm assumes Regolith hardfork is always active"
-        );
-        assert!(
-            hardforks.is_canyon_active_at_timestamp(block_timestamp),
-            "mega-evm assumes Canyon hardfork is always active"
-        );
-        assert!(
-            hardforks.is_isthmus_active_at_timestamp(block_timestamp),
-            "mega-evm assumes Isthmus hardfork is always active"
-        );
-
-        #[cfg(not(any(test, feature = "test-utils")))]
-        assert!(
-            ctx.block_limits.block_gas_limit == evm.block().gas_limit,
-            "block gas limit must be set to the block env gas limit"
-        );
-
         Self {
             hardforks,
             receipt_builder,
@@ -153,6 +145,55 @@ where
             evm,
             pending_commit_error: None,
         }
+    }
+
+    /// Creates a block executor, as [`MegaBlockExecutor::try_new`] does.
+    ///
+    /// # Panics
+    ///
+    /// If the EVM's environment does not fit the hardfork schedule.
+    pub fn new(
+        evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
+        ctx: MegaBlockExecutionCtx,
+        hardforks: H,
+        receipt_builder: R,
+    ) -> Self {
+        Self::try_new(evm, ctx, hardforks, receipt_builder)
+            .unwrap_or_else(|err| panic!("invalid block executor configuration: {err}"))
+    }
+
+    /// Creates a block executor without the configuration checks of
+    /// [`MegaBlockExecutor::try_new`].
+    ///
+    /// For tests that pair block limits or a spec with a block environment no chain builds.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn new_unchecked(
+        evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
+        ctx: MegaBlockExecutionCtx,
+        hardforks: H,
+        receipt_builder: R,
+    ) -> Self {
+        Self::assemble(evm, ctx, hardforks, receipt_builder)
+    }
+
+    /// The block limiter, with the limits and the block's usage so far.
+    pub const fn block_limiter(&self) -> &BlockLimiter {
+        &self.block_limiter
+    }
+
+    /// The block limiter, for changing the limits mid-block.
+    pub const fn block_limiter_mut(&mut self) -> &mut BlockLimiter {
+        &mut self.block_limiter
+    }
+
+    /// Ends the block without its post-execution changes, returning the EVM and the receipts
+    /// committed so far.
+    ///
+    /// A commit-time rejection latched by
+    /// [`alloy_evm::block::BlockExecutor::commit_transaction`] is dropped; check
+    /// [`MegaBlockExecutor::pending_commit_error`] first.
+    pub fn finish_partial(self) -> (mega_evm::MegaEvm<DB, INSP, ExtEnvs>, Vec<R::Receipt>) {
+        (self.evm, self.receipts)
     }
 
     /// Gets a mutable reference to the inspector in the `MegaEVM`.
@@ -421,21 +462,6 @@ where
         Ok(())
     }
 
-    /// Alias to [`MegaBlockExecutor::run_transaction`].
-    pub fn execute_mega_transaction<Tx>(
-        &mut self,
-        tx: Tx,
-    ) -> Result<BlockMegaTransactionOutcome<Tx>, BlockExecutionError>
-    where
-        Tx: IntoTxEnv<MegaTransaction>
-            + RecoveredTx<R::Transaction>
-            + MegaTransactionExt
-            + Encodable2718
-            + Copy,
-    {
-        self.run_transaction(tx)
-    }
-
     /// Execute a transaction with a commit condition function without committing the execution
     /// result to the block executor's inner state.
     ///
@@ -478,10 +504,7 @@ where
     ///
     /// Returns the execution outcome of the transaction. Note that the execution result is not
     /// committed to the block executor's inner state.
-    pub fn run_transaction<Tx>(
-        &mut self,
-        tx: Tx,
-    ) -> Result<BlockMegaTransactionOutcome<Tx>, BlockExecutionError>
+    pub fn run_transaction<Tx>(&mut self, tx: Tx) -> Result<BlockTxOutcome<Tx>, BlockExecutionError>
     where
         Tx: IntoTxEnv<MegaTransaction>
             + RecoveredTx<R::Transaction>
@@ -519,40 +542,13 @@ where
         tx: Tx,
         tx_size: u64,
         da_size: u64,
-    ) -> Result<BlockMegaTransactionOutcome<Tx>, BlockExecutionError>
+    ) -> Result<BlockTxOutcome<Tx>, BlockExecutionError>
     where
         Tx: IntoTxEnv<MegaTransaction> + RecoveredTx<R::Transaction> + Copy,
     {
-        let is_deposit = tx.tx().ty() == DEPOSIT_TRANSACTION_TYPE;
-
-        // Check transaction-level and block-level limits before transaction execution
-        self.block_limiter.pre_execution_check(
-            tx.tx().tx_hash(),
-            tx.tx().gas_limit(),
-            tx_size,
-            da_size,
-            is_deposit,
-        )?;
-
-        // Cache the depositor account prior to the state transition for the deposit nonce.
-        //
-        // Note that in MegaETH, the Regolith hardfork is always active, so we always have deposit
-        // nonces. In addition, regular transactions don't have deposit
-        // nonces, so we don't need to touch the DB for those.
-        let depositor = is_deposit
-            .then(|| self.evm.db_mut().basic(*tx.signer()).map(|info| info.unwrap_or_default()))
-            .transpose()
-            .map_err(BlockExecutionError::other)?;
-
-        let hash = tx.tx().trie_hash();
-
-        // Execute transaction.
-        let outcome = self
-            .evm
-            .execute_transaction(tx.into_tx_env())
-            .map_err(move |err| BlockExecutionError::evm(alloy_op_evm::map_op_err(err), hash))?;
-
-        Ok(BlockMegaTransactionOutcome { tx, tx_size, da_size, depositor, inner: outcome })
+        let BlockTxOutcome { deposit_nonce, inner, .. } =
+            self.run_tx_env_with_sizes(tx.into_tx_env(), tx, tx_size, da_size)?;
+        Ok(BlockTxOutcome { tx, tx_size, da_size, deposit_nonce, inner })
     }
 
     /// Runs a transaction that has already been split into its EVM environment and its recovered
@@ -567,48 +563,53 @@ where
         recovered: Rec,
         tx_size: u64,
         da_size: u64,
-    ) -> Result<(Option<revm::state::AccountInfo>, MegaTransactionOutcome), BlockExecutionError>
+    ) -> Result<BlockTxOutcome<TxParts<TxTypeOf<R>>>, BlockExecutionError>
     where
         Rec: RecoveredTx<R::Transaction>,
     {
+        let tx = super::result::parts_of(recovered.tx());
         let is_deposit = recovered.tx().ty() == DEPOSIT_TRANSACTION_TYPE;
 
+        // Check transaction-level and block-level limits before transaction execution.
         self.block_limiter.pre_execution_check(
-            recovered.tx().tx_hash(),
-            recovered.tx().gas_limit(),
+            tx.tx_hash,
+            tx.gas_limit,
             tx_size,
             da_size,
             is_deposit,
         )?;
 
-        let depositor = is_deposit
-            .then(|| self.evm.db_mut().basic(*recovered.signer()).map(|i| i.unwrap_or_default()))
+        // Read the depositor's nonce before the state transition, for the deposit receipt.
+        // Regolith is always active on `MegaETH`, so every deposit has one; other transactions
+        // leave the database untouched.
+        let deposit_nonce = is_deposit
+            .then(|| {
+                self.evm
+                    .db_mut()
+                    .basic(*recovered.signer())
+                    .map(|info| info.map_or(0, |info| info.nonce))
+            })
             .transpose()
             .map_err(BlockExecutionError::other)?;
 
         let hash = recovered.tx().trie_hash();
-        let outcome = self
+        let inner = self
             .evm
             .execute_transaction(tx_env)
             .map_err(move |err| BlockExecutionError::evm(alloy_op_evm::map_op_err(err), hash))?;
 
-        Ok((depositor, outcome))
+        Ok(BlockTxOutcome { tx, tx_size, da_size, deposit_nonce, inner })
     }
 
-    /// Commits a [`crate::MegaBlockTxResult`] produced by
-    /// [`MegaBlockExecutor::run_tx_env_with_sizes`].
+    /// Commits a transaction's outcome: its receipt, its block-limit usage and its state.
     ///
-    /// This is the single commit body: every other commit entry —
-    /// [`MegaBlockExecutor::commit_transaction_outcome`], its alias, and the infallible
-    /// `BlockExecutor::commit_transaction` — funnels into it. Receipts feed the receipts root, so
-    /// their construction must not exist twice. All identity fields (hash, gas limit, deposit
-    /// signal) are read from the already-recorded result; the deposit signal is the `depositor`
-    /// record (`Some` iff the transaction is a deposit).
+    /// This is the single commit body: the infallible `BlockExecutor::commit_transaction`
+    /// funnels into it too. Receipts feed the receipts root, so their construction must not exist
+    /// twice. The deposit signal is [`BlockTxOutcome::deposit_nonce`] (`Some` iff the
+    /// transaction is a deposit); the `run_*` methods uphold that, and a hand-built outcome must
+    /// too.
     ///
     /// # Contract
-    ///
-    /// This is the fallible commit entry point for a result, and the one an embedder that drives
-    /// execution and commit as two separate steps should use.
     ///
     /// Block-level admission is re-validated here against the limiter state as it stands *now*,
     /// not as it stood when the transaction executed. Execution and commit are separate steps, so
@@ -622,20 +623,22 @@ where
     ///
     /// Rejection is not a block-level failure — a block that ends without the rejected
     /// transaction is perfectly valid — which is why the error is returned rather than latched.
-    pub fn commit_tx_result(
+    ///
+    /// # Returns
+    ///
+    /// The gas used by the transaction.
+    pub fn commit_transaction_outcome<T>(
         &mut self,
-        result: crate::MegaBlockTxResult<<R::Transaction as TransactionEnvelope>::TxType>,
+        outcome: BlockTxOutcome<T>,
     ) -> Result<u64, BlockExecutionError>
     where
-        R::Transaction: TransactionEnvelope,
+        T: TxCommitMeta<R::Transaction>,
     {
-        let crate::MegaBlockTxResult {
-            tx_type,
-            tx_hash,
-            gas_limit,
+        let BlockTxOutcome {
+            tx,
             tx_size,
             da_size,
-            depositor,
+            deposit_nonce,
             inner:
                 MegaTransactionOutcome {
                     result_and_state: ResultAndState { result, state },
@@ -644,22 +647,18 @@ where
                     compute_gas_used,
                     state_growth_used,
                 },
-        } = result;
+        } = outcome;
+        let TxParts { tx_type, tx_hash, gas_limit } = tx.into_commit_parts();
+        let is_deposit = deposit_nonce.is_some();
 
         // Re-validate limits at commit time to handle parallel execution race conditions.
         // Between execution and commit, other transactions may have been committed, potentially
         // exhausting the block's remaining capacity.
-        self.block_limiter.pre_execution_check(
-            tx_hash,
-            gas_limit,
-            tx_size,
-            da_size,
-            depositor.is_some(),
-        )?;
+        self.block_limiter.pre_execution_check(tx_hash, gas_limit, tx_size, da_size, is_deposit)?;
 
         // Accumulate post-execution resource usage into block-level counters. This does not
         // validate limits; over-limit enforcement happens in `pre_execution_check` before the
-        // next transaction. The deposit-nonce record doubles as the deposit signal here.
+        // next transaction.
         self.block_limiter.post_execution_update_raw(
             result.tx_gas_used(),
             tx_size,
@@ -668,7 +667,7 @@ where
             kv_updates,
             compute_gas_used,
             state_growth_used,
-            depositor.is_some(),
+            is_deposit,
         );
 
         let gas_used = result.tx_gas_used();
@@ -690,8 +689,8 @@ where
                     };
                     self.receipt_builder.build_deposit_receipt(OpDepositReceipt {
                         inner: receipt,
-                        deposit_receipt_version: depositor.is_some().then_some(1),
-                        deposit_nonce: depositor.map(|account| account.nonce),
+                        deposit_receipt_version: is_deposit.then_some(1),
+                        deposit_nonce,
                     })
                 }
             },
@@ -700,56 +699,6 @@ where
         self.evm.db_mut().commit(state);
 
         Ok(gas_used)
-    }
-
-    /// Alias to [`MegaBlockExecutor::commit_transaction_outcome`].
-    pub fn commit_execution_outcome<Tx>(
-        &mut self,
-        outcome: BlockMegaTransactionOutcome<Tx>,
-    ) -> Result<u64, BlockExecutionError>
-    where
-        Tx: RecoveredTx<R::Transaction>,
-    {
-        self.commit_transaction_outcome(outcome)
-    }
-
-    /// Commit the execution outcome of a transaction.
-    ///
-    /// This is [`MegaBlockExecutor::commit_tx_result`] for callers still holding the transaction
-    /// object: it derives the identity fields the commit needs (`tx_type`, `tx_hash`,
-    /// `gas_limit`) and forwards. There is deliberately no separate commit body — receipts feed
-    /// the receipts root, so every path must build them through the same code.
-    ///
-    /// The `depositor` record doubles as the deposit signal downstream (`Some` iff the
-    /// transaction is a deposit); the `run_transaction*` methods that produce outcomes uphold
-    /// that, and a hand-built outcome must too.
-    ///
-    /// Block-level admission is re-validated at commit time: a transaction whose block capacity
-    /// was consumed by another transaction committed in between is rejected with `Err`, before
-    /// any receipt, limiter counter or state change is applied. The executor stays usable and
-    /// the caller decides what to do with the rejected transaction.
-    ///
-    /// # Returns
-    ///
-    /// Returns the gas used by the transaction.
-    pub fn commit_transaction_outcome<Tx>(
-        &mut self,
-        outcome: BlockMegaTransactionOutcome<Tx>,
-    ) -> Result<u64, BlockExecutionError>
-    where
-        Tx: RecoveredTx<R::Transaction>,
-    {
-        let BlockMegaTransactionOutcome { tx, tx_size, da_size, depositor, inner } = outcome;
-
-        self.commit_tx_result(crate::MegaBlockTxResult {
-            tx_type: tx.tx().tx_type(),
-            tx_hash: tx.tx().tx_hash(),
-            gas_limit: tx.tx().gas_limit(),
-            tx_size,
-            da_size,
-            depositor,
-            inner,
-        })
     }
 
     /// Get the bucket IDs used during transaction execution.
@@ -768,8 +717,8 @@ where
     /// records the failure here instead of committing, and
     /// [`alloy_evm::block::BlockExecutor::finish`] fails the block with it. Callers that want to
     /// react before then (e.g. to drop the transaction and keep building) can poll this after
-    /// every commit, or use the fallible [`MegaBlockExecutor::commit_tx_result`] instead, which
-    /// never latches.
+    /// every commit, or use the fallible [`MegaBlockExecutor::commit_transaction_outcome`]
+    /// instead, which never latches.
     ///
     /// Only the first failure is kept: once the block has an inadmissible transaction, it is the
     /// one that explains the failure, and later commits do not overwrite it.
@@ -795,8 +744,8 @@ where
     /// the database cache. Everything that needs discarding is inside the EVM, so this forwards to
     /// [`MegaEvm::discard_tx`](mega_evm::MegaEvm::discard_tx); see there for what is dropped and
     /// for the embedder's contract. A panic in the depositor pre-read, before the EVM has
-    /// started the transaction, is covered the same way. An `execute_mega_transaction` call
-    /// that returned an error already finalizes its journal and needs no discard.
+    /// started the transaction, is covered the same way. A `run_transaction` call that returned
+    /// an error already finalizes its journal and needs no discard.
     ///
     /// This clears the entire EVM journal, including any state accumulated through direct
     /// `transact_one` or `transact_many` calls without finalizing. Use the executor's transaction
@@ -819,7 +768,7 @@ where
             BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
         }
         SequencerRegistryError::Validation(message) => {
-            BlockValidationError::BlockHashContractCall { message }.into()
+            BlockValidationError::other(SequencerRegistryValidationError(message)).into()
         }
     }
 }
@@ -884,9 +833,9 @@ where
     type Evm = mega_evm::MegaEvm<DB, INSP, ExtEnvs>;
 
     /// `BlockExecutor::Result` must be a single concrete type, so it cannot borrow the caller's
-    /// transaction. The receipt builder only needs the transaction type, so that is all this
+    /// transaction. The commit only needs the transaction's [`TxParts`], so that is all this
     /// carries — no clone of the envelope.
-    type Result = crate::MegaBlockTxResult<<R::Transaction as TransactionEnvelope>::TxType>;
+    type Result = BlockTxOutcome<TxParts<TxTypeOf<R>>>;
 
     /// NOTE: this function resembles the one in
     /// `alloy_op_evm::OpBlockExecutor::apply_pre_execution_changes`. Changes there should be
@@ -912,7 +861,8 @@ where
     }
 
     /// Executes and commits in one step, so no other transaction can be committed in between and
-    /// the commit-time re-validation performed by [`MegaBlockExecutor::commit_tx_result`] cannot
+    /// the commit-time re-validation performed by
+    /// [`MegaBlockExecutor::commit_transaction_outcome`] cannot
     /// observe a different block state than the admission check already passed by
     /// [`alloy_evm::block::BlockExecutor::execute_transaction_without_commit`]. Any rejection is
     /// still returned as `Err` rather than latched, because this method can report it.
@@ -931,7 +881,7 @@ where
         }
         // Commit through the fallible path rather than `commit_transaction`, so a rejection
         // surfaces to this caller directly instead of being latched for `finish`.
-        self.commit_tx_result(output).map(|gas_used| Some(GasOutput::new(gas_used)))
+        self.commit_transaction_outcome(output).map(|gas_used| Some(GasOutput::new(gas_used)))
     }
 
     /// Runs the block-level admission check for `tx` and executes it, without committing.
@@ -949,19 +899,7 @@ where
         // `run_transaction` (which reads them via the trait). See `run_transaction`'s docs.
         let tx_size = recovered.tx().encode_2718_len() as u64;
         let da_size = recovered.tx().estimated_da_size();
-        let tx_type = recovered.tx().tx_type();
-        let tx_hash = recovered.tx().tx_hash();
-        let gas_limit = recovered.tx().gas_limit();
-        let (depositor, inner) = self.run_tx_env_with_sizes(tx_env, recovered, tx_size, da_size)?;
-        Ok(crate::MegaBlockTxResult {
-            tx_type,
-            tx_hash,
-            gas_limit,
-            tx_size,
-            da_size,
-            depositor,
-            inner,
-        })
+        self.run_tx_env_with_sizes(tx_env, recovered, tx_size, da_size)
     }
 
     /// # Contract
@@ -980,11 +918,12 @@ where
     /// react before `finish`. Zero is unambiguous: a committed transaction always uses at least
     /// intrinsic gas, so a zero return from this method always means the rejection latch is set.
     ///
-    /// Prefer [`MegaBlockExecutor::commit_tx_result`] when the caller can act on a rejection: it
+    /// Prefer [`MegaBlockExecutor::commit_transaction_outcome`] when the caller can act on a
+    /// rejection: it
     /// is the same commit, returns the error instead of latching it, and leaves the executor
     /// free to continue building the block without the rejected transaction.
     fn commit_transaction(&mut self, output: Self::Result) -> GasOutput {
-        match self.commit_tx_result(output) {
+        match self.commit_transaction_outcome(output) {
             Ok(gas_used) => GasOutput::new(gas_used),
             Err(err) => {
                 // Keep the first rejection: it is the one that explains why the block is invalid.

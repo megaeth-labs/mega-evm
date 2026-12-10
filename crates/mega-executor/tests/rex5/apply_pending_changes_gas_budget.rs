@@ -190,7 +190,7 @@ fn test_rex5_apply_pending_changes_succeeds_under_heavy_storage_gas() {
         BlockLimits::no_limits(),
     );
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx,
         create_evm_env(BLOCK_GAS_LIMIT),

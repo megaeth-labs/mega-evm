@@ -159,7 +159,7 @@ fn test_partial_ladder_runs_lower_fork_setup() {
         MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX6, 0),
@@ -219,7 +219,7 @@ fn test_partial_ladder_enforces_pre_block_fail_closed() {
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX6, 0),
@@ -269,7 +269,7 @@ fn test_rex6_without_any_rex5_entry_fails_closed() {
         MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::REX6, 0),
@@ -314,7 +314,7 @@ fn test_missing_params_fail_at_load_time_and_pre_block_alike() {
             evm_factory,
             OpAlloyReceiptBuilder::default(),
         );
-        let mut executor = block_executor_factory.create_executor(
+        let mut executor = block_executor_factory.create_executor_unchecked(
             &mut state,
             block_ctx(),
             create_evm_env(spec, 0),
@@ -388,7 +388,7 @@ fn test_rollback_window_still_emits_predeploy_witness_entries() {
         MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx(),
         create_evm_env(MegaSpecId::MINI_REX_1, timestamp),

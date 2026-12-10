@@ -78,8 +78,12 @@ fn test_accessed_block_hashes_track_and_clear_per_transaction() {
     use mega_hardforks::MegaHardfork;
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
-    let mut executor =
-        MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default());
+    let mut executor = MegaBlockExecutor::new_unchecked(
+        evm,
+        block_ctx,
+        chain_spec,
+        OpAlloyReceiptBuilder::default(),
+    );
 
     // A transaction that reads BLOCKHASH leaves its access in the record.
     executor

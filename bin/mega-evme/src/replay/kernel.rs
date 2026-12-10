@@ -77,7 +77,9 @@ use mega_evm::{
     sandbox::trace::SandboxTracer,
     MegaContext, MegaEvmFactory, MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope,
 };
-use mega_executor::{MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaTransactionExt};
+use mega_executor::{
+    MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaTransactionExt, TxCommitMeta,
+};
 use mega_hardforks::MegaHardforks;
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::Transaction;
@@ -213,6 +215,7 @@ pub(super) trait TargetLifecycle {
     /// it. The transaction borrows the endpoint's answer, hence the lifetime.
     type Tx<'a>: IntoTxEnv<MegaTransaction>
         + RecoveredTx<MegaTxEnvelope>
+        + TxCommitMeta<MegaTxEnvelope>
         + MegaTransactionExt
         + Encodable2718
         + Copy;

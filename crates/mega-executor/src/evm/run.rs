@@ -291,13 +291,13 @@ where
         .with_inspector(inspector)
         .with_tx_runtime_limits(options.block_limits.to_evm_tx_runtime_limits());
     let mut executor = MegaBlockExecutor::new(evm, ctx, chain, OpAlloyReceiptBuilder::default());
-    executor.evm.set_inspector_enabled(false);
+    executor.evm_mut().set_inspector_enabled(false);
 
     executor.apply_pre_execution_changes()?;
     let mut transactions = Vec::new();
     for (index, tx) in txs.into_iter().take(options.stop_at.unwrap_or(usize::MAX)).enumerate() {
         if inspect_from == Some(index) {
-            executor.evm.set_inspector_enabled(true);
+            executor.evm_mut().set_inspector_enabled(true);
         }
         let (tx_env, recovered) = tx.into_parts();
         transactions.push(recovered.tx().encoded_2718());
@@ -305,8 +305,8 @@ where
     }
 
     let (evm, receipts, gas_used) = if options.stop_at.is_some() {
-        let gas_used = executor.receipts.last().map_or(0, TxReceipt::cumulative_gas_used);
-        let MegaBlockExecutor { evm, receipts, .. } = executor;
+        let gas_used = executor.receipts().last().map_or(0, TxReceipt::cumulative_gas_used);
+        let (evm, receipts) = executor.finish_partial();
         (evm, receipts, gas_used)
     } else {
         let (evm, result) = executor.finish()?;

@@ -39,6 +39,8 @@ use revm::{context::BlockEnv, database::State, handler::EvmTr};
 /// same recognizable value across specs.
 const NON_DEFAULT_TX_COMPUTE_GAS_LIMIT: u64 = 1_234_567;
 
+const BLOCK_GAS_LIMIT: u64 = 30_000_000;
+
 fn evm_env_for_spec(spec: MegaSpecId) -> EvmEnv<MegaSpecId> {
     let mut cfg_env = revm::context::CfgEnv::default();
     cfg_env.spec = spec;
@@ -46,7 +48,7 @@ fn evm_env_for_spec(spec: MegaSpecId) -> EvmEnv<MegaSpecId> {
     let block_env = BlockEnv {
         number: U256::from(1000),
         timestamp: U256::from(1_800_000_000),
-        gas_limit: 30_000_000,
+        gas_limit: BLOCK_GAS_LIMIT,
         ..Default::default()
     };
     EvmEnv::new(cfg_env, block_env)
@@ -61,7 +63,9 @@ fn block_ctx_with_compute_gas_limit(limit: u64) -> MegaBlockExecutionCtx {
         B256::ZERO,
         None,
         Bytes::new(),
-        BlockLimits::no_limits().with_tx_compute_gas_limit(limit),
+        BlockLimits::no_limits()
+            .with_tx_compute_gas_limit(limit)
+            .with_block_gas_limit(BLOCK_GAS_LIMIT),
     )
 }
 
@@ -201,8 +205,9 @@ fn test_trait_path_idempotent_when_caller_pre_applied_runtime_limits() {
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let factory = MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
 
-    let block_limits =
-        BlockLimits::no_limits().with_tx_compute_gas_limit(NON_DEFAULT_TX_COMPUTE_GAS_LIMIT);
+    let block_limits = BlockLimits::no_limits()
+        .with_tx_compute_gas_limit(NON_DEFAULT_TX_COMPUTE_GAS_LIMIT)
+        .with_block_gas_limit(BLOCK_GAS_LIMIT);
     let pre_applied: EvmTxRuntimeLimits = block_limits.to_evm_tx_runtime_limits();
 
     // Caller pre-applies the same limits derived from block_limits — the

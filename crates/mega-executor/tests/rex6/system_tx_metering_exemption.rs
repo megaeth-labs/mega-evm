@@ -210,7 +210,7 @@ fn test_rex6_pre_block_calls_accepted_under_heavy_salt() {
     let events = recorder.events.clone();
     state.set_state_hook(Some(Box::new(recorder)));
 
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx,
         rex6_evm_env(BLOCK_GAS_LIMIT),
@@ -250,7 +250,7 @@ fn test_rex5_pre_block_calls_rejected_under_heavy_salt() {
         Bytes::new(),
         BlockLimits::no_limits(),
     );
-    let mut executor = block_executor_factory.create_executor(
+    let mut executor = block_executor_factory.create_executor_unchecked(
         &mut state,
         block_ctx,
         evm_env(MegaSpecId::REX5, BLOCK_GAS_LIMIT),
@@ -294,10 +294,13 @@ fn test_rex6_sequencer_oracle_tx_succeeds_under_heavy_salt() {
         Bytes::new(),
         BlockLimits::no_limits(),
     );
-    let mut executor =
-        executor_factory.create_executor(&mut state, block_ctx, rex6_evm_env(BLOCK_GAS_LIMIT));
-    executor.evm.ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
-    executor.evm.ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
+    let mut executor = executor_factory.create_executor_unchecked(
+        &mut state,
+        block_ctx,
+        rex6_evm_env(BLOCK_GAS_LIMIT),
+    );
+    executor.evm_mut().ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
+    executor.evm_mut().ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
 
     executor
         .apply_pre_execution_changes()
@@ -311,7 +314,7 @@ fn test_rex6_sequencer_oracle_tx_succeeds_under_heavy_salt() {
     executor.commit_transaction_outcome(outcome).expect("commit oracle system tx");
 
     let oracle_after = executor
-        .evm
+        .evm_mut()
         .db_mut()
         .storage(ORACLE_CONTRACT_ADDRESS, ORACLE_SLOT)
         .expect("oracle storage read");
@@ -346,10 +349,13 @@ fn test_rex6_system_tx_storage_gas_independent_of_bucket_capacity() {
             Bytes::new(),
             BlockLimits::no_limits(),
         );
-        let mut executor =
-            executor_factory.create_executor(&mut state, block_ctx, rex6_evm_env(BLOCK_GAS_LIMIT));
-        executor.evm.ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
-        executor.evm.ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
+        let mut executor = executor_factory.create_executor_unchecked(
+            &mut state,
+            block_ctx,
+            rex6_evm_env(BLOCK_GAS_LIMIT),
+        );
+        executor.evm_mut().ctx.chain_mut().operator_fee_scalar = Some(U256::ZERO);
+        executor.evm_mut().ctx.chain_mut().operator_fee_constant = Some(U256::ZERO);
         executor.apply_pre_execution_changes().expect("pre-execution");
 
         let value = B256::with_last_byte(0xCD);
@@ -359,7 +365,7 @@ fn test_rex6_system_tx_storage_gas_independent_of_bucket_capacity() {
         let gas_used = outcome.result.tx_gas_used();
         executor.commit_transaction_outcome(outcome).expect("commit");
         let slot = executor
-            .evm
+            .evm_mut()
             .db_mut()
             .storage(ORACLE_CONTRACT_ADDRESS, ORACLE_SLOT)
             .expect("oracle storage read");

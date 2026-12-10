@@ -121,7 +121,7 @@
 //!    - If tx-level violation → Reject permanently
 //!    - If block-level violation → Skip, try next transaction
 //!
-//! 2. **Execute transaction** - [`crate::MegaBlockExecutor::execute_mega_transaction`]
+//! 2. **Execute transaction** - [`crate::MegaBlockExecutor::run_transaction`]
 //!    - During execution, tx-level limits (4-6) are enforced in EVM
 //!    - If exceeded → Transaction fails but continues to step 3
 //!
@@ -130,7 +130,7 @@
 //!    - Does not validate post-execution limits; over-limit enforcement happens before admitting
 //!      the next transaction in [`BlockLimiter::pre_execution_check`]
 //!
-//! 4. **Commit transaction** - [`crate::MegaBlockExecutor::commit_execution_outcome`]
+//! 4. **Commit transaction** - [`crate::MegaBlockExecutor::commit_transaction_outcome`]
 //!    - Include in block (with success or failed receipt)
 //!    - Update block usage counters
 //!

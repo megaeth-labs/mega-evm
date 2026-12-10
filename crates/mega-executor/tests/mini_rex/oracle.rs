@@ -609,7 +609,8 @@ fn test_oracle_contract_deployed_on_mini_rex_activation() {
     let receipt_builder = OpAlloyReceiptBuilder::default();
 
     // Create block executor
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
+    let mut executor =
+        MegaBlockExecutor::new_unchecked(evm, block_ctx, chain_spec, receipt_builder);
 
     // Call apply_pre_execution_changes which triggers oracle deployment in block.rs:284-292
     executor.apply_pre_execution_changes().expect("Pre-execution changes should succeed");
