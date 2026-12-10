@@ -1,24 +1,35 @@
 //! The block-level entry points against driving `MegaBlockExecutor` by hand.
 
-use std::{convert::Infallible, fmt};
+use std::{
+    convert::Infallible,
+    fmt,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
 
 use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy};
 use alloy_eips::eip2718::Encodable2718;
 use alloy_evm::{block::BlockExecutor, Evm, EvmEnv, FromRecoveredTx};
+use alloy_hardforks::ForkCondition;
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    EmptyExternalEnv, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory, MegaHaltReason, MegaSpecId,
-    MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE, SEQUENCER_REGISTRY_ADDRESS,
-    SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
+    EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory,
+    MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE,
+    SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
 };
 use mega_executor::{
-    assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
-    replay_block, roots, BlockCommitments, BlockLimits, ChainConfig, CommitmentEngine,
-    CommitmentOutput, DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError,
-    MegaBlockExecutionCtx, MegaBlockExecutorFactory,
+    assemble_header, build_block, build_block_on_state, build_evm_env,
+    derive_block_env_from_header, execute_single_tx, replay_block, replay_block_on_state, roots,
+    BlockCommitments, BlockLimits, BuildBlockError, BuildOptions, ChainConfig, CommitmentEngine,
+    CommitmentOutput, DerivedBlockEnv, ExecutorConfigError, HeaderAssemblyError,
+    MegaBlockExecutionCtx, MegaBlockExecutorFactory, ReplayBlockError, ReplayOptions,
+    SingleTxError,
 };
+use mega_hardforks::alloy_op_hardforks::OpHardfork;
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -28,7 +39,7 @@ use revm::{
     inspector::NoOpInspector,
     interpreter::{CallInputs, CallOutcome, InstructionResult, Interpreter},
     primitives::eip4844::BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN,
-    state::{AccountInfo, Bytecode},
+    state::{AccountInfo, Bytecode, EvmState},
     Inspector,
 };
 
@@ -59,14 +70,23 @@ fn env() -> DerivedBlockEnv {
     derive_block_env_from_header(&header(), &chain())
 }
 
-fn options(stop_at: Option<usize>) -> ExecutionOptions {
+fn block_limits() -> BlockLimits {
     let env = env();
-    let mut options = ExecutionOptions::new(BlockLimits::from_hardfork_and_block_gas_limit(
-        env.active_hardfork.unwrap(),
-        env.gas_limit,
-    ));
+    BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit)
+}
+
+fn options(stop_at: Option<usize>) -> ReplayOptions {
+    let mut options = ReplayOptions::new(block_limits());
     options.stop_at = stop_at;
     options
+}
+
+fn build_options() -> BuildOptions {
+    BuildOptions::new(block_limits())
+}
+
+fn single_tx_limits(env: &DerivedBlockEnv) -> EvmTxRuntimeLimits {
+    EvmTxRuntimeLimits::from_spec(build_evm_env(env).cfg_env.spec)
 }
 
 /// A contract that increments slot 0 and logs the new value, so each call changes state, emits a
@@ -191,7 +211,7 @@ where
         env.parent_hash,
         env.parent_beacon_block_root,
         env.extra_data.clone(),
-        options(None).block_limits,
+        block_limits(),
     );
     let mut executor = factory.create_executor_with_inspector(
         &mut state,
@@ -283,7 +303,7 @@ fn test_replay_block_matches_stepwise_execution() {
     let txs = transactions();
     let expected = stepwise(envs(), &txs, true, StepCounter::default());
 
-    let mut replayed = replay_block(
+    let (replayed, mut state) = replay_block(
         &env(),
         &chain(),
         database(),
@@ -297,7 +317,7 @@ fn test_replay_block_matches_stepwise_execution() {
     assert_eq!(replayed.receipts.len(), 3);
     assert_eq!(replayed.receipts, expected.receipts);
     assert_eq!(replayed.gas_used, expected.gas_used);
-    assert_eq!(replayed.state.take_bundle(), expected.bundle);
+    assert_eq!(state.take_bundle(), expected.bundle);
     assert_ne!(replayed.inspector, StepCounter(0));
     assert_eq!(replayed.inspector, expected.inspector);
 }
@@ -307,10 +327,10 @@ fn test_replay_block_runs_under_the_given_external_envs() {
     let txs = transactions();
     let empty = ExternalEnvs::<EmptyExternalEnv>::default();
 
-    let with_envs =
+    let (with_envs, _) =
         replay_block(&env(), &chain(), database(), ext_envs(), &txs, &options(None), NoOpInspector)
             .unwrap();
-    let without =
+    let (without, _) =
         replay_block(&env(), &chain(), database(), empty, &txs, &options(None), NoOpInspector)
             .unwrap();
 
@@ -322,7 +342,7 @@ fn test_replay_block_stops_before_the_given_transaction() {
     let txs = transactions();
     let expected = stepwise(envs(), &txs[..2], false, NoOpInspector);
 
-    let mut replayed = replay_block(
+    let (replayed, mut state) = replay_block(
         &env(),
         &chain(),
         database(),
@@ -336,7 +356,7 @@ fn test_replay_block_stops_before_the_given_transaction() {
     assert_eq!(replayed.receipts.len(), 2);
     assert_eq!(replayed.receipts, expected.receipts);
     assert_eq!(replayed.gas_used, expected.gas_used);
-    assert_eq!(replayed.state.take_bundle(), expected.bundle);
+    assert_eq!(state.take_bundle(), expected.bundle);
 }
 
 #[test]
@@ -412,10 +432,10 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         "{in_block:?}"
     );
 
-    let mut options = ExecutionOptions::new(block_limits);
+    let mut options = ReplayOptions::new(block_limits);
     options.stop_at = Some(2);
     options.inspect_from = 1;
-    let replayed = replay_block(
+    let (replayed, _) = replay_block(
         &env,
         &chain,
         db,
@@ -442,7 +462,7 @@ fn test_replay_block_leaves_the_inspector_untouched_from_the_executed_count() {
     let mut options = options(Some(2));
     options.inspect_from = 2;
 
-    let replayed = replay_block(
+    let (replayed, _) = replay_block(
         &env(),
         &chain(),
         database(),
@@ -461,7 +481,7 @@ fn test_replay_block_leaves_the_inspector_untouched_from_the_executed_count() {
 fn test_replay_block_reports_a_block_limit_rejection() {
     // The second transaction asks for more gas than the per-transaction limit allows.
     let txs = vec![transaction(0, 1_000_000), transaction(1, 2_000_000)];
-    let limits = options(None).block_limits.with_tx_gas_limit(1_500_000);
+    let limits = block_limits().with_tx_gas_limit(1_500_000);
 
     let mut state = State::builder().with_database(database()).with_bundle_update().build();
     let env = env();
@@ -482,11 +502,13 @@ fn test_replay_block_reports_a_block_limit_rejection() {
     executor.execute_transaction(&txs[0]).unwrap();
     let expected = executor.execute_transaction(&txs[1]).unwrap_err();
 
-    let options = ExecutionOptions::new(limits);
+    let options = ReplayOptions::new(limits);
     let err = replay_block(&env, &chain(), database(), ext_envs(), &txs, &options, NoOpInspector)
         .unwrap_err();
 
-    let ExecutorError::Execution(err) = err else { panic!("expected an execution error: {err}") };
+    let ReplayBlockError::Execution(err) = err else {
+        panic!("expected an execution error: {err}")
+    };
     assert_eq!(err.to_string(), expected.to_string());
     assert!(err.to_string().contains("1500000"), "{err}");
 }
@@ -498,13 +520,13 @@ fn test_build_block_matches_stepwise_execution_and_header_assembly() {
     let mut commitment =
         FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
 
-    let mut built = build_block(
+    let (built, mut state) = build_block(
         &env(),
         &chain(),
         database(),
         ext_envs(),
         &txs,
-        &options(None),
+        &build_options(),
         &mut commitment,
     )
     .unwrap();
@@ -514,30 +536,7 @@ fn test_build_block_matches_stepwise_execution_and_header_assembly() {
     assert_eq!(built.header.state_root, STATE_ROOT);
     assert_eq!(built.header.gas_used, expected.gas_used);
     assert_eq!(commitment.seen.as_ref(), Some(&expected.bundle));
-    assert_eq!(built.state.take_bundle(), expected.bundle);
-}
-
-#[test]
-fn test_build_block_with_stop_at_assembles_the_truncated_run() {
-    let txs = transactions();
-    let expected = stepwise(envs(), &txs[..1], false, NoOpInspector);
-    let mut commitment =
-        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
-
-    let built = build_block(
-        &env(),
-        &chain(),
-        database(),
-        ext_envs(),
-        &txs,
-        &options(Some(1)),
-        &mut commitment,
-    )
-    .unwrap();
-
-    assert_eq!(built.receipts.len(), 1);
-    assert_eq!(built.header, expected_header(&expected));
-    assert_eq!(commitment.seen.as_ref(), Some(&expected.bundle));
+    assert_eq!(state.take_bundle(), expected.bundle);
 }
 
 #[test]
@@ -550,15 +549,208 @@ fn test_build_block_requires_the_message_passer_root_from_isthmus() {
         database(),
         ext_envs(),
         transactions(),
-        &options(None),
+        &build_options(),
         &mut commitment,
     )
     .unwrap_err();
 
     assert!(
-        matches!(err, ExecutorError::Header(HeaderAssemblyError::MissingWithdrawalsRoot)),
+        matches!(err, BuildBlockError::Header(HeaderAssemblyError::MissingWithdrawalsRoot)),
         "{err}"
     );
+}
+
+#[test]
+fn test_build_block_on_state_matches_the_wrapper_and_feeds_the_callers_hook() {
+    let txs = transactions();
+    let mut commitment =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+    let (expected, mut expected_state) = build_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &build_options(),
+        &mut commitment,
+    )
+    .unwrap();
+
+    let commits = Arc::new(AtomicUsize::new(0));
+    let hook_commits = Arc::clone(&commits);
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    state.set_state_hook(Some(Box::new(move |_: &EvmState| {
+        hook_commits.fetch_add(1, Ordering::Relaxed);
+    })));
+    let mut commitment =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+    let built = build_block_on_state(
+        &env(),
+        &chain(),
+        &mut state,
+        BundleRetention::Reverts,
+        ext_envs(),
+        &txs,
+        &build_options(),
+        &mut commitment,
+    )
+    .unwrap();
+
+    assert_eq!(built, expected);
+    assert_eq!(state.take_bundle(), expected_state.take_bundle());
+    assert!(commits.load(Ordering::Relaxed) > txs.len(), "every commit reaches the hook");
+}
+
+#[test]
+fn test_build_block_on_state_rejects_a_state_without_bundle_updates() {
+    let mut state = State::builder().with_database(database()).build();
+
+    let err = build_block_on_state(
+        &env(),
+        &chain(),
+        &mut state,
+        BundleRetention::Reverts,
+        ext_envs(),
+        transactions(),
+        &build_options(),
+        &mut FixedCommitment::default(),
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, BuildBlockError::StateWithoutBundleUpdate), "{err}");
+}
+
+#[test]
+fn test_build_block_on_state_rejects_a_state_that_already_holds_changes() {
+    let build_on = |state: &mut State<MemoryDatabase>| {
+        build_block_on_state(
+            &env(),
+            &chain(),
+            state,
+            BundleRetention::Reverts,
+            ext_envs(),
+            transactions(),
+            &build_options(),
+            &mut FixedCommitment {
+                withdrawals_root: Some(MESSAGE_PASSER_ROOT),
+                ..Default::default()
+            },
+        )
+    };
+
+    let mut merged = State::builder().with_database(database()).with_bundle_update().build();
+    build_on(&mut merged).unwrap();
+    let err = build_on(&mut merged).unwrap_err();
+    assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
+
+    let mut unmerged = State::builder().with_database(database()).with_bundle_update().build();
+    replay_block_on_state(
+        &env(),
+        &chain(),
+        &mut unmerged,
+        None,
+        ext_envs(),
+        transactions(),
+        &options(None),
+        NoOpInspector,
+    )
+    .unwrap();
+    let err = build_on(&mut unmerged).unwrap_err();
+    assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
+}
+
+#[test]
+fn test_replay_block_on_state_without_retention_leaves_the_transitions_to_the_caller() {
+    let txs = transactions();
+    let (expected, mut expected_state) =
+        replay_block(&env(), &chain(), database(), ext_envs(), &txs, &options(None), NoOpInspector)
+            .unwrap();
+
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    let replayed = replay_block_on_state(
+        &env(),
+        &chain(),
+        &mut state,
+        None,
+        ext_envs(),
+        &txs,
+        &options(None),
+        NoOpInspector,
+    )
+    .unwrap();
+
+    assert_eq!(replayed.receipts, expected.receipts);
+    assert!(state.bundle_state.is_empty());
+    state.merge_transitions(BundleRetention::Reverts);
+    assert_eq!(state.take_bundle(), expected_state.take_bundle());
+}
+
+#[test]
+fn test_entry_points_reject_an_environment_for_another_chain() {
+    let mut env = env();
+    env.chain_id = CHAIN_ID + 1;
+    let expected = ExecutorConfigError::ChainIdMismatch { env: CHAIN_ID + 1, chain: CHAIN_ID };
+
+    let replayed = replay_block(
+        &env,
+        &chain(),
+        database(),
+        ext_envs(),
+        transactions(),
+        &options(None),
+        NoOpInspector,
+    );
+    let built = build_block(
+        &env,
+        &chain(),
+        database(),
+        ext_envs(),
+        transactions(),
+        &build_options(),
+        &mut FixedCommitment::default(),
+    );
+
+    assert!(matches!(replayed, Err(ReplayBlockError::Config(ref err)) if *err == expected));
+    assert!(matches!(built, Err(BuildBlockError::Config(ref err)) if *err == expected));
+}
+
+#[test]
+fn test_entry_points_reject_limits_for_another_gas_limit() {
+    let options = ReplayOptions::new(block_limits().with_block_gas_limit(1));
+
+    let err = replay_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        transactions(),
+        &options,
+        NoOpInspector,
+    )
+    .unwrap_err();
+
+    let expected = ExecutorConfigError::BlockGasLimitMismatch { limits: 1, env: 30_000_000 };
+    assert!(matches!(err, ReplayBlockError::Config(ref err) if *err == expected), "{err}");
+}
+
+#[test]
+fn test_build_block_rejects_a_chain_without_isthmus_instead_of_panicking() {
+    let mut chain = chain();
+    chain.hardforks = chain.hardforks.with(OpHardfork::Isthmus, ForkCondition::Never);
+    let env = derive_block_env_from_header(&header(), &chain);
+
+    let err = build_block(
+        &env,
+        &chain,
+        database(),
+        ext_envs(),
+        transactions(),
+        &build_options(),
+        &mut FixedCommitment::default(),
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, BuildBlockError::Config(ExecutorConfigError::IsthmusInactive)), "{err}");
 }
 
 #[derive(Debug)]
@@ -595,12 +787,12 @@ fn test_build_block_reports_a_commitment_failure() {
         database(),
         ext_envs(),
         transactions(),
-        &options(None),
+        &build_options(),
         &mut FailingCommitment,
     )
     .unwrap_err();
 
-    assert!(matches!(err, ExecutorError::Commitment(TrieUnavailable)), "{err}");
+    assert!(matches!(err, BuildBlockError::Commitment(TrieUnavailable)), "{err}");
 }
 
 #[test]
@@ -618,7 +810,7 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
         env.parent_hash,
         env.parent_beacon_block_root,
         env.extra_data.clone(),
-        options(None).block_limits,
+        block_limits(),
     );
     let mut executor =
         factory.create_executor(&mut state, ctx, reference_evm_env(&env, MegaSpecId::REX6));
@@ -626,7 +818,7 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
     executor.execute_transaction(&txs[0]).unwrap();
     let expected = executor.run_transaction(&txs[1]).unwrap().inner;
 
-    let mut replayed = replay_block(
+    let (_, mut state) = replay_block(
         &env,
         &chain(),
         database(),
@@ -637,9 +829,15 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
     )
     .unwrap();
     let tx = MegaTransaction::from_recovered_tx(txs[1].inner(), txs[1].signer());
-    let single =
-        execute_single_tx(&env, &mut replayed.state, ext_envs(), tx, StepCounter::default())
-            .unwrap();
+    let single = execute_single_tx(
+        &env,
+        &mut state,
+        ext_envs(),
+        single_tx_limits(&env),
+        tx,
+        StepCounter::default(),
+    )
+    .unwrap();
 
     assert!(single.outcome.result_and_state.result.is_success());
     assert_eq!(single.outcome.result_and_state, expected.result_and_state);
@@ -648,6 +846,32 @@ fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
     assert_eq!(single.outcome.compute_gas_used, expected.compute_gas_used);
     assert_eq!(single.outcome.state_growth_used, expected.state_growth_used);
     assert_ne!(single.inspector, StepCounter(0));
+}
+
+#[test]
+fn test_execute_single_tx_runs_under_the_given_limits() {
+    let txs = transactions();
+    let env = env();
+    let (_, mut state) = replay_block(
+        &env,
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(Some(1)),
+        NoOpInspector,
+    )
+    .unwrap();
+    let run = |state: &mut State<MemoryDatabase>, limits| {
+        let tx = MegaTransaction::from_recovered_tx(txs[1].inner(), txs[1].signer());
+        execute_single_tx(&env, state, ext_envs(), limits, tx, NoOpInspector).unwrap().outcome
+    };
+
+    let unlimited = run(&mut state, single_tx_limits(&env));
+    let limited = run(&mut state, single_tx_limits(&env).with_tx_kv_updates_limit(0));
+
+    assert!(unlimited.result_and_state.result.is_success());
+    assert!(!limited.result_and_state.result.is_success(), "{:?}", limited.result_and_state.result);
 }
 
 #[test]
@@ -687,14 +911,14 @@ fn test_execute_single_tx_resolves_the_system_address_from_the_registry() {
         env.parent_hash,
         env.parent_beacon_block_root,
         env.extra_data.clone(),
-        options(None).block_limits,
+        block_limits(),
     );
     let mut executor =
         factory.create_executor(&mut state, ctx, reference_evm_env(&env, MegaSpecId::REX6));
     executor.apply_pre_execution_changes().unwrap();
     let expected = executor.run_transaction(&tx).unwrap_err();
 
-    let mut replayed = replay_block(
+    let (_, mut state) = replay_block(
         &env,
         &chain(),
         database(),
@@ -706,14 +930,28 @@ fn test_execute_single_tx_resolves_the_system_address_from_the_registry() {
     .unwrap();
     let single = execute_single_tx(
         &env,
-        &mut replayed.state,
+        &mut state,
         ext_envs(),
+        single_tx_limits(&env),
         MegaTransaction::from_recovered_tx(tx.inner(), tx.signer()),
         NoOpInspector,
     )
     .unwrap_err();
 
     assert!(expected.to_string().contains("not in the whitelist"), "{expected}");
-    let ExecutorError::Transaction(err) = single else { panic!("expected a rejection: {single}") };
+    let SingleTxError::Transaction(err) = single else { panic!("expected a rejection: {single}") };
     assert!(err.to_string().contains("not in the whitelist"), "{err}");
+
+    // The caller keeps the database through the error and can run the next transaction on it.
+    let next = transaction(0, 1_000_000);
+    let after = execute_single_tx(
+        &env,
+        &mut state,
+        ext_envs(),
+        single_tx_limits(&env),
+        MegaTransaction::from_recovered_tx(next.inner(), next.signer()),
+        NoOpInspector,
+    )
+    .unwrap();
+    assert!(after.outcome.result_and_state.result.is_success());
 }

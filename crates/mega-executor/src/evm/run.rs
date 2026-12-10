@@ -1,7 +1,6 @@
 //! Block-level entry points over the stepwise [`MegaBlockExecutor`].
 
 use alloc::vec::Vec;
-use core::convert::Infallible;
 
 use alloy_consensus::{Header, TxReceipt};
 use alloy_eips::eip2718::Encodable2718;
@@ -12,9 +11,9 @@ use alloy_evm::{
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::U256;
 use mega_evm::{
-    resolve_system_address, ExternalEnvTypes, ExternalEnvs, MegaContext, MegaEvmFactory,
-    MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome, MegaTxEnvelope,
-    SequencerRegistryError,
+    resolve_system_address, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs, MegaContext,
+    MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome,
+    MegaTxEnvelope, SequencerRegistryError,
 };
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -25,7 +24,9 @@ use revm::{
     Inspector,
 };
 
-use super::{hardfork_to_spec_id, BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
+use super::{
+    hardfork_to_spec_id, BlockLimits, ExecutorConfigError, MegaBlockExecutionCtx, MegaBlockExecutor,
+};
 use crate::{
     assemble_header, roots, BlockCommitments, ChainConfig, CommitmentEngine, DerivedBlockEnv,
     HeaderAssemblyError,
@@ -57,16 +58,30 @@ pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     EvmEnv::new(cfg_env, block_env)
 }
 
-/// Limits, truncation and inspection scope for [`build_block`] and [`replay_block`].
+/// Limits for [`build_block_on_state`] and [`build_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct ExecutionOptions {
+pub struct BuildOptions {
+    /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
+    pub block_limits: BlockLimits,
+}
+
+impl BuildOptions {
+    /// Builds under `block_limits`.
+    pub const fn new(block_limits: BlockLimits) -> Self {
+        Self { block_limits }
+    }
+}
+
+/// Limits, truncation and inspection scope for [`replay_block_on_state`] and [`replay_block`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReplayOptions {
     /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
     pub block_limits: BlockLimits,
     /// Runs only the transactions before this index and skips post-execution changes.
     pub stop_at: Option<usize>,
-    /// Index of the first transaction [`replay_block`]'s inspector observes; `0` observes every
-    /// transaction.
+    /// Index of the first transaction the inspector observes; `0` observes every transaction.
     ///
     /// The inspector sees transactions only, never a pre- or post-block system call. At or past
     /// the number of executed transactions it is left untouched, so tracing transaction `k` as it
@@ -74,99 +89,146 @@ pub struct ExecutionOptions {
     pub inspect_from: usize,
 }
 
-impl ExecutionOptions {
+impl ReplayOptions {
     /// Runs and inspects every transaction under `block_limits`.
     pub const fn new(block_limits: BlockLimits) -> Self {
         Self { block_limits, stop_at: None, inspect_from: 0 }
     }
 }
 
-/// A block built by [`build_block`].
-#[derive(Debug)]
-pub struct BlockBuildOutcome<DB> {
+/// A block built by [`build_block_on_state`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockBuildOutcome {
     /// Header over the executed transactions.
     pub header: Header,
     /// Receipts of the executed transactions, with their blooms.
     pub receipts: Vec<OpReceiptEnvelope>,
-    /// Post-state, with the block's changes merged into its bundle.
-    pub state: State<DB>,
 }
 
-/// A block replayed by [`replay_block`].
+/// A block replayed by [`replay_block_on_state`].
 #[derive(Debug)]
-pub struct BlockReplayOutcome<DB, I> {
+pub struct BlockReplayOutcome<I> {
     /// Receipts of the executed transactions, with their blooms.
     pub receipts: Vec<OpReceiptEnvelope>,
     /// Gas used by the executed transactions.
     pub gas_used: u64,
-    /// Post-state, with the block's changes merged into its bundle.
-    pub state: State<DB>,
     /// The inspector after execution.
     pub inspector: I,
 }
 
 /// A transaction run by [`execute_single_tx`].
 #[derive(Debug)]
-pub struct SingleTxOutcome<DB, I> {
+pub struct SingleTxOutcome<I> {
     /// Result, uncommitted state changes, and resource usage.
     pub outcome: MegaTransactionOutcome,
-    /// The database, without the transaction's changes.
-    pub db: DB,
     /// The inspector after execution.
     pub inspector: I,
 }
 
-/// Failure of a block-level entry point.
+/// Failure of [`build_block_on_state`] or [`build_block`].
 #[derive(Debug, thiserror::Error)]
-pub enum ExecutorError<DbError, CommitmentError> {
+pub enum BuildBlockError<CommitmentError> {
+    /// The block environment does not fit the chain.
+    #[error(transparent)]
+    Config(#[from] ExecutorConfigError),
     /// Block execution failed.
     #[error(transparent)]
     Execution(#[from] BlockExecutionError),
-    /// The transaction was invalid or the database failed.
-    #[error("transaction execution failed: {0}")]
-    Transaction(EVMError<DbError, MegaTransactionError>),
-    /// The system address could not be resolved.
-    #[error("system address resolution failed: {0}")]
-    SystemAddress(SequencerRegistryError<DbError>),
     /// The commitment engine failed.
     #[error(transparent)]
     Commitment(CommitmentError),
     /// The header could not be assembled.
     #[error(transparent)]
     Header(#[from] HeaderAssemblyError),
+    /// The state was built without bundle updates, so it cannot report the block's changes.
+    #[error("the state was built without bundle updates")]
+    StateWithoutBundleUpdate,
+    /// The state already holds changes, which the commitment engine would take for the block's.
+    #[error("the state already holds changes; take its bundle before building a block")]
+    StateNotEmpty,
 }
 
-/// Executes a block and assembles its header over the commitment engine's roots.
+impl<C> From<ReplayBlockError> for BuildBlockError<C> {
+    fn from(err: ReplayBlockError) -> Self {
+        match err {
+            ReplayBlockError::Config(err) => Self::Config(err),
+            ReplayBlockError::Execution(err) => Self::Execution(err),
+        }
+    }
+}
+
+/// Failure of [`replay_block_on_state`] or [`replay_block`].
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayBlockError {
+    /// The block environment does not fit the chain.
+    #[error(transparent)]
+    Config(#[from] ExecutorConfigError),
+    /// Block execution failed.
+    #[error(transparent)]
+    Execution(#[from] BlockExecutionError),
+}
+
+/// Failure of [`execute_single_tx`].
+#[derive(Debug, thiserror::Error)]
+pub enum SingleTxError<DbError> {
+    /// The transaction was invalid or the database failed.
+    #[error("transaction execution failed: {0}")]
+    Transaction(EVMError<DbError, MegaTransactionError>),
+    /// The system address could not be resolved.
+    #[error("system address resolution failed: {0}")]
+    SystemAddress(SequencerRegistryError<DbError>),
+}
+
+/// Executes a block on `state` and assembles its header over the commitment engine's roots.
 ///
-/// # Panics
-///
-/// If Regolith, Canyon or Isthmus is not active at the block, or, without the `test-utils`
-/// feature, if `options.block_limits.block_gas_limit` differs from `env.gas_limit`.
-pub fn build_block<DB, Ext, C, Tx>(
+/// `state` must have bundle updates enabled and hold no changes yet: the block's transitions are
+/// merged with `retention`, and the resulting bundle is what the commitment engine receives. On
+/// success the bundle holds exactly the block's changes. On error the state holds whatever part
+/// of the block ran, and should be discarded.
+#[allow(clippy::too_many_arguments)]
+pub fn build_block_on_state<DB, Ext, C, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
-    db: DB,
+    state: &mut State<DB>,
+    retention: BundleRetention,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
-    options: &ExecutionOptions,
+    options: &BuildOptions,
     commitment: &mut C,
-) -> Result<BlockBuildOutcome<DB>, ExecutorError<DB::Error, C::Error>>
+) -> Result<BlockBuildOutcome, BuildBlockError<C::Error>>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
     C: CommitmentEngine<StateDiff = BundleState>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let mut state = State::builder().with_database(db).with_bundle_update().build();
-    let executed =
-        execute_block(env, chain, &mut state, ext_envs, txs, options, NoOpInspector, None)?;
-    state.merge_transitions(BundleRetention::Reverts);
+    let Some(transitions) = &state.transition_state else {
+        return Err(BuildBlockError::StateWithoutBundleUpdate);
+    };
+    if !transitions.transitions.is_empty() || !state.bundle_state.is_empty() {
+        return Err(BuildBlockError::StateNotEmpty);
+    }
+
+    let mut transactions = Vec::new();
+    let executed = execute_block(
+        env,
+        chain,
+        state,
+        ext_envs,
+        txs,
+        options.block_limits,
+        None,
+        NoOpInspector,
+        None,
+        Some(&mut transactions),
+    )?;
+    state.merge_transitions(retention);
 
     let output =
-        commitment.compute_roots(env, &state.bundle_state).map_err(ExecutorError::Commitment)?;
+        commitment.compute_roots(env, &state.bundle_state).map_err(BuildBlockError::Commitment)?;
     let commitments = BlockCommitments {
         state_root: output.state_root,
-        transactions_root: roots::calculate_raw_transactions_root(&executed.transactions),
+        transactions_root: roots::calculate_raw_transactions_root(&transactions),
         receipts_root: roots::calculate_receipt_root(&executed.receipts, chain, env.timestamp),
         logs_bloom: roots::calculate_logs_bloom(&executed.receipts),
         gas_used: executed.gas_used,
@@ -174,24 +236,96 @@ where
     };
     let header = assemble_header(env, &commitments, chain)?;
 
-    Ok(BlockBuildOutcome { header, receipts: executed.receipts, state })
+    Ok(BlockBuildOutcome { header, receipts: executed.receipts })
 }
 
-/// Executes a block's transactions with `inspector` attached from `options.inspect_from`.
+/// [`build_block_on_state`] over a fresh bundle-updating state on `db`, merged with
+/// [`BundleRetention::Reverts`]; returns the post-state with the outcome.
+pub fn build_block<DB, Ext, C, Tx>(
+    env: &DerivedBlockEnv,
+    chain: &ChainConfig,
+    db: DB,
+    ext_envs: ExternalEnvs<Ext>,
+    txs: impl IntoIterator<Item = Tx>,
+    options: &BuildOptions,
+    commitment: &mut C,
+) -> Result<(BlockBuildOutcome, State<DB>), BuildBlockError<C::Error>>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    C: CommitmentEngine<StateDiff = BundleState>,
+    Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
+{
+    let mut state = State::builder().with_database(db).with_bundle_update().build();
+    let outcome = build_block_on_state(
+        env,
+        chain,
+        &mut state,
+        BundleRetention::Reverts,
+        ext_envs,
+        txs,
+        options,
+        commitment,
+    )?;
+    Ok((outcome, state))
+}
+
+/// Executes a block's transactions on `state`, with `inspector` attached from
+/// `options.inspect_from`.
 ///
-/// # Panics
-///
-/// If Regolith, Canyon or Isthmus is not active at the block, or, without the `test-utils`
-/// feature, if `options.block_limits.block_gas_limit` differs from `env.gas_limit`.
+/// With `retention`, the block's transitions are merged into the state's bundle; without it they
+/// are left for the caller, as on a state without bundle updates, where merging does nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_block_on_state<DB, Ext, I, Tx>(
+    env: &DerivedBlockEnv,
+    chain: &ChainConfig,
+    state: &mut State<DB>,
+    retention: Option<BundleRetention>,
+    ext_envs: ExternalEnvs<Ext>,
+    txs: impl IntoIterator<Item = Tx>,
+    options: &ReplayOptions,
+    inspector: I,
+) -> Result<BlockReplayOutcome<I>, ReplayBlockError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+    Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
+{
+    let executed = execute_block(
+        env,
+        chain,
+        state,
+        ext_envs,
+        txs,
+        options.block_limits,
+        options.stop_at,
+        inspector,
+        Some(options.inspect_from),
+        None,
+    )?;
+    if let Some(retention) = retention {
+        state.merge_transitions(retention);
+    }
+
+    Ok(BlockReplayOutcome {
+        receipts: executed.receipts,
+        gas_used: executed.gas_used,
+        inspector: executed.inspector,
+    })
+}
+
+/// [`replay_block_on_state`] over a fresh bundle-updating state on `db`, merged with
+/// [`BundleRetention::Reverts`]; returns the post-state with the outcome.
 pub fn replay_block<DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
     db: DB,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
-    options: &ExecutionOptions,
+    options: &ReplayOptions,
     inspector: I,
-) -> Result<BlockReplayOutcome<DB, I>, ExecutorError<DB::Error, Infallible>>
+) -> Result<(BlockReplayOutcome<I>, State<DB>), ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
@@ -199,67 +333,57 @@ where
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
-    let executed = execute_block(
+    let outcome = replay_block_on_state(
         env,
         chain,
         &mut state,
+        Some(BundleRetention::Reverts),
         ext_envs,
         txs,
         options,
         inspector,
-        Some(options.inspect_from),
     )?;
-    state.merge_transitions(BundleRetention::Reverts);
-
-    Ok(BlockReplayOutcome {
-        receipts: executed.receipts,
-        gas_used: executed.gas_used,
-        state,
-        inspector: executed.inspector,
-    })
+    Ok((outcome, state))
 }
 
 /// Executes one transaction in the block's environment, in a fresh EVM, without committing it.
 ///
 /// The system address is read from `db`, so `db` should already hold the block's pre-execution
-/// changes, as a [`replay_block`] state stopped before the transaction does. The result can
+/// changes, as a [`replay_block`] state stopped before the transaction does. The transaction runs
+/// under `limits`; `EvmTxRuntimeLimits::from_spec` gives the spec's defaults. The result can
 /// differ from the transaction's run in its block: before REX1 it does not inherit the
-/// compute-gas cap that earlier transactions lowered, the per-transaction limits are the spec's
-/// defaults rather than the block's, and the block's admission checks do not run. To observe a
-/// transaction as it ran in its block, use [`replay_block`] with `inspect_from`.
-pub fn execute_single_tx<DB, Ext, I>(
+/// compute-gas cap that earlier transactions lowered, and the block's admission checks do not
+/// run. To observe a transaction as it ran in its block, use [`replay_block`] with
+/// `inspect_from`.
+pub fn execute_single_tx<'db, DB, Ext, I>(
     env: &DerivedBlockEnv,
-    mut db: DB,
+    db: &'db mut DB,
     ext_envs: ExternalEnvs<Ext>,
+    limits: EvmTxRuntimeLimits,
     tx: MegaTransaction,
     inspector: I,
-) -> Result<SingleTxOutcome<DB, I>, ExecutorError<DB::Error, Infallible>>
+) -> Result<SingleTxOutcome<I>, SingleTxError<DB::Error>>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
-    I: Inspector<MegaContext<DB, Ext>>,
+    I: Inspector<MegaContext<&'db mut DB, Ext>>,
 {
     let evm_env = build_evm_env(env);
-    let (system_address, _) = resolve_system_address(evm_env.cfg_env.spec, &mut db)
-        .map_err(ExecutorError::SystemAddress)?;
+    let (system_address, _) = resolve_system_address(evm_env.cfg_env.spec, &mut *db)
+        .map_err(SingleTxError::SystemAddress)?;
     let mut evm = MegaEvmFactory::new()
         .create_evm_with_external_envs(db, evm_env, ext_envs)
-        .with_inspector(inspector);
+        .with_inspector(inspector)
+        .with_tx_runtime_limits(limits);
     evm.set_system_address(system_address);
-    let outcome = evm.execute_transaction(tx).map_err(ExecutorError::Transaction)?;
+    let outcome = evm.execute_transaction(tx).map_err(SingleTxError::Transaction)?;
 
-    let evm = evm.into_inner();
-    Ok(SingleTxOutcome {
-        outcome,
-        db: evm.ctx.into_inner().journaled_state.database,
-        inspector: evm.inspector,
-    })
+    Ok(SingleTxOutcome { outcome, inspector: evm.into_inner().inspector })
 }
 
 struct Executed<I> {
     receipts: Vec<OpReceiptEnvelope>,
     gas_used: u64,
-    transactions: Vec<Vec<u8>>,
     inspector: I,
 }
 
@@ -270,41 +394,52 @@ fn execute_block<DB, Ext, I, Tx>(
     state: &mut State<DB>,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
-    options: &ExecutionOptions,
+    block_limits: BlockLimits,
+    stop_at: Option<usize>,
     inspector: I,
     inspect_from: Option<usize>,
-) -> Result<Executed<I>, BlockExecutionError>
+    mut raw_transactions: Option<&mut Vec<Vec<u8>>>,
+) -> Result<Executed<I>, ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
     I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
+    if env.chain_id != chain.chain_id {
+        return Err(ExecutorConfigError::ChainIdMismatch {
+            env: env.chain_id,
+            chain: chain.chain_id,
+        }
+        .into());
+    }
     let ctx = MegaBlockExecutionCtx::new(
         env.parent_hash,
         env.parent_beacon_block_root,
         env.extra_data.clone(),
-        options.block_limits,
+        block_limits,
     );
     let evm = MegaEvmFactory::new()
         .create_evm_with_external_envs(state, build_evm_env(env), ext_envs)
         .with_inspector(inspector)
-        .with_tx_runtime_limits(options.block_limits.to_evm_tx_runtime_limits());
-    let mut executor = MegaBlockExecutor::new(evm, ctx, chain, OpAlloyReceiptBuilder::default());
+        .with_tx_runtime_limits(block_limits.to_evm_tx_runtime_limits());
+    let mut executor =
+        MegaBlockExecutor::try_new(evm, ctx, chain, OpAlloyReceiptBuilder::default())?;
     executor.evm_mut().set_inspector_enabled(false);
 
     executor.apply_pre_execution_changes()?;
-    let mut transactions = Vec::new();
-    for (index, tx) in txs.into_iter().take(options.stop_at.unwrap_or(usize::MAX)).enumerate() {
+    for (index, tx) in txs.into_iter().take(stop_at.unwrap_or(usize::MAX)).enumerate() {
         if inspect_from == Some(index) {
             executor.evm_mut().set_inspector_enabled(true);
         }
         let (tx_env, recovered) = tx.into_parts();
-        transactions.push(recovered.tx().encoded_2718());
+        if let Some(raw) = raw_transactions.as_deref_mut() {
+            raw.push(recovered.tx().encoded_2718());
+        }
         executor.execute_transaction((tx_env, recovered))?;
     }
 
-    let (evm, receipts, gas_used) = if options.stop_at.is_some() {
+    let (evm, receipts, gas_used) = if stop_at.is_some() {
         let gas_used = executor.receipts().last().map_or(0, TxReceipt::cumulative_gas_used);
         let (evm, receipts) = executor.finish_partial();
         (evm, receipts, gas_used)
@@ -313,5 +448,5 @@ where
         (evm, result.receipts, result.gas_used)
     };
 
-    Ok(Executed { receipts, gas_used, transactions, inspector: evm.into_inner().inspector })
+    Ok(Executed { receipts, gas_used, inspector: evm.into_inner().inspector })
 }
