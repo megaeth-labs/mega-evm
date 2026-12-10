@@ -302,3 +302,69 @@ fn test_empty_block_header_matches_upstream_across_withdrawals_forks() {
         assert_eq!(env.blob_gasprice, parse(&expected["blob_env"]["blob_gasprice"]), "{name}");
     }
 }
+
+const FORK_BOUNDARIES: &str = include_str!("../../tests/fixtures/golden/fork-boundaries.json");
+
+#[test]
+fn test_parent_format_and_child_fork_select_the_next_base_fee() {
+    let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
+    let mut chain = parse_chain(&fixture["genesis"]);
+    chain.hardforks.insert(
+        OpHardfork::Jovian,
+        ForkCondition::Timestamp(parse(&fixture["synthetic_jovian_time"])),
+    );
+
+    for case in fixture["base_fee_cases"].as_array().unwrap() {
+        let name = &case["name"];
+        let parent = Header::from(parse::<HeaderFields>(&case["parent"]));
+        let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
+
+        let env = derive_block_env(&parent, &attrs, &chain).unwrap();
+
+        assert_eq!(
+            env.base_fee_per_gas,
+            parse::<u64>(&case["expected_base_fee_per_gas"]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn test_payload_minimum_base_fee_is_rejected_even_before_holocene() {
+    let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
+    let case = &fixture["pre_holocene_min_base_fee"];
+    let chain = parse_chain(&fixture["genesis"]);
+    let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
+
+    let error = derive_extra_data(&attrs, &chain).unwrap_err();
+
+    assert!(matches!(error, EnvDerivationError::UnsupportedMinBaseFee));
+    let upstream_field =
+        case["upstream_error"].as_str().unwrap().split_ascii_whitespace().next().unwrap();
+    assert!(error.to_string().contains(upstream_field));
+}
+
+#[test]
+fn test_payload_extra_data_is_forwarded_before_holocene() {
+    let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
+    let case = &fixture["pre_holocene_extra_data"];
+    let chain = parse_chain(&fixture["genesis"]);
+    let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
+
+    let extra_data = derive_extra_data(&attrs, &chain).unwrap();
+
+    assert_eq!(extra_data, parse::<Bytes>(&case["expected_extra_data"]));
+}
+
+#[test]
+fn test_regolith_nonce_strip_preserves_the_other_deposit_receipt_fields() {
+    let fixture: Value = serde_json::from_str(FORK_BOUNDARIES).unwrap();
+    let case = &fixture["regolith_receipt"];
+    let chain = parse_chain(&fixture["genesis"]);
+    let timestamp = parse(&case["timestamp"]);
+    let receipts = [receipt(&case["receipt"])];
+
+    let root = roots::calculate_receipt_root(&receipts, &chain, timestamp);
+
+    assert_eq!(root, parse::<B256>(&case["expected_receipts_root"]));
+}

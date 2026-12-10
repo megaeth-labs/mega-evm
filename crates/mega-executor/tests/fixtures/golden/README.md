@@ -3,14 +3,17 @@
 `environment.json` records block environment cases.
 `receipt-root.json` holds a mixed deposit and EIP-1559 receipt set evaluated across the Regolith and Canyon boundaries.
 `header-assembly.json` holds synthetic empty blocks covering withdrawals, requests, blob fields, and complete header RLP.
-`mainnet.json` selects reusable entries in the mega-evme corpus.
+`fork-boundaries.json` covers above-floor fee transitions, pre-Holocene attributes, and a versioned Regolith deposit with logs.
+`mainnet.json` includes 6 of the 63 blocks in the mega-evme corpus, covering blocks 853802, 1708174, 2052680, 2053779, 6780842, and 29604510.
 
 Genesis objects use Geth field names.
 For synthetic headers, fill fields missing from the parent or header input with `Header::default()` and set the supplied overrides.
 The above-floor base fee case reuses the binding case with the listed parent base fee override.
 The rejection case applies its genesis config overrides to the environment fixture.
 Select the fork in each extra-data case explicitly when constructing the test schedule.
-Jovian encoding was captured from the helper called by the sequencer's dormant Jovian branch, and a genesis that schedules Jovian is rejected independently.
+Jovian encoding was captured from the helper called by the sequencer's dormant Jovian branch.
+The fork-boundary oracle and test insert the synthetic Jovian activation directly into a valid schedule.
+Genesis loading still rejects a scheduled Jovian fork.
 
 The assembly cases share the transaction, receipt, gas and state-root inputs under `inputs`.
 For Isthmus, pass the parent withdrawals root when there is no storage change.
@@ -112,7 +115,9 @@ Paths under `crates/` in the table refer to mega-reth `c426b89c`; paths under `r
 # From the worktree.
 zstd -dc ../ro-sv/test_data/mainnet.tar.zst | python3 ../../scratch/j0/corpus.py
 # From the scratch directory.
-cargo +nightly-2026-04-23 run --offline --locked -- ../../repos/wt-b/crates/mega-executor/tests/fixtures/genesis/mainnet.json
+cargo +nightly-2026-04-23 run --offline --locked --bin j0-upstream-oracle -- ../../repos/wt-b/crates/mega-executor/tests/fixtures/genesis/mainnet.json
+cargo +nightly-2026-04-23 run --offline --locked --bin round3 > round3-oracle.json
+cmp round3-oracle.json ../../repos/wt-b/crates/mega-executor/tests/fixtures/golden/fork-boundaries.json
 ```
 
 | Fixture and expected fields | Upstream source |
@@ -125,3 +130,7 @@ cargo +nightly-2026-04-23 run --offline --locked -- ../../repos/wt-b/crates/mega
 | `environment.json`, four `expected_extra_data` values | Scratch output of `get_holocene_extra_data` and `get_jovian_extra_data` at `rust/op-alloy/crates/rpc-types-engine/src/attributes.rs:112–149`, called by `crates/megaeth/engine/src/mini_block/context.rs:305–318`. Each fork has an explicit params case and a zero params case using the supplied defaults. |
 | `environment.json`, pre-Jovian `outcome` and `field` | The mega-reth test supplies `Some(0)` and asserts rejection names `minBaseFee` at `crates/megaeth/node/src/add_ons.rs:975–990`. |
 | `header-assembly.json`, `expected` for all four cases | Scratch output of `MegaethBlockAssembler::assemble` at `crates/megaeth/primitives/src/evm/block.rs:218–314`, including header hash and RLP encoded using the locked Alloy header. The `blob_env` comes from `MegaethEvmConfig::next_evm_env` (`crates/megaeth/primitives/src/evm/config.rs:243–250)). The updated case uses the upstream provider stand-in at `crates/storage/storage-api/src/noop.rs:569–576`. |
+| `fork-boundaries.json`, child base fees | `MegaethEvmConfig::next_evm_env` in `crates/megaeth/primitives/src/evm/config.rs:243–250` with the synthetic fork schedule. Jovian fee calculation is in `rust/op-reth/crates/chainspec/src/basefee.rs:42–75`. |
+| `fork-boundaries.json`, pre-Holocene fee rejection | The oracle compiles and runs the guard extracted verbatim from `crates/megaeth/node/src/add_ons.rs:770–774` with the upstream `EngineObjectValidationError` type. |
+| `fork-boundaries.json`, pre-Holocene extra data | `MegaethEvmConfig::context_for_next_block` in `crates/megaeth/primitives/src/evm/config.rs:168–187` forwards the supplied bytes into the block execution context. |
+| `fork-boundaries.json`, Regolith receipt root | `calculate_receipt_root_no_memo_optimism` in `rust/op-reth/crates/consensus/src/proof.rs:45–77` with a failed deposit, log bloom, nonce, and version. |
