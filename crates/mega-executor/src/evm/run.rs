@@ -11,9 +11,9 @@ use alloy_evm::{
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::U256;
 use mega_evm::{
-    resolve_system_address, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs, MegaContext,
-    MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError, MegaTransactionOutcome,
-    MegaTxEnvelope, SequencerRegistryError,
+    resolve_system_address, BucketId, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs,
+    MegaContext, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError,
+    MegaTransactionOutcome, MegaTxEnvelope, SequencerRegistryError,
 };
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -118,6 +118,8 @@ pub struct BlockReplayOutcome<I> {
     pub receipts: Vec<OpReceiptEnvelope>,
     /// Gas used by the executed transactions.
     pub gas_used: u64,
+    /// The SALT buckets whose capacity the block's execution read, in ascending order.
+    pub accessed_bucket_ids: Vec<BucketId>,
     /// The inspector after execution.
     pub inspector: I,
 }
@@ -317,6 +319,7 @@ where
     Ok(BlockReplayOutcome {
         receipts: executed.receipts,
         gas_used: executed.gas_used,
+        accessed_bucket_ids: executed.accessed_bucket_ids,
         inspector: executed.inspector,
     })
 }
@@ -390,6 +393,7 @@ where
 struct Executed<I> {
     receipts: Vec<OpReceiptEnvelope>,
     gas_used: u64,
+    accessed_bucket_ids: Vec<BucketId>,
     inspector: I,
 }
 
@@ -456,5 +460,7 @@ where
         (evm, result.receipts, result.gas_used)
     };
 
-    Ok(Executed { receipts, gas_used, inspector: evm.into_inner().inspector })
+    let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
+    accessed_bucket_ids.sort_unstable();
+    Ok(Executed { receipts, gas_used, accessed_bucket_ids, inspector: evm.into_inner().inspector })
 }

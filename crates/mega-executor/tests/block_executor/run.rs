@@ -17,10 +17,10 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory,
-    MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE,
-    ORACLE_CONTRACT_ADDRESS, SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6,
-    SEQUENCER_REGISTRY_CODE_REX6,
+    BucketId, EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory, ExternalEnvs,
+    MegaEvmFactory, MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope, TestExternalEnvs,
+    MIN_BUCKET_SIZE, ORACLE_CONTRACT_ADDRESS, SEQUENCER_REGISTRY_ADDRESS,
+    SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
 };
 use mega_executor::{
     assemble_header, build_block, build_block_on_state, build_evm_env,
@@ -184,6 +184,7 @@ impl<CTX: ContextTr> Inspector<CTX> for CallLog {
 struct Stepwise<I> {
     receipts: Vec<OpReceiptEnvelope>,
     gas_used: u64,
+    accessed_bucket_ids: Vec<BucketId>,
     bundle: BundleState,
     transactions: Vec<Vec<u8>>,
     inspector: I,
@@ -225,18 +226,21 @@ where
     for tx in txs {
         executor.execute_transaction(tx).unwrap();
     }
-    let (receipts, gas_used, inspector) = if finish {
+    let (evm, receipts, gas_used) = if finish {
         let (evm, result) = executor.finish().unwrap();
-        (result.receipts, result.gas_used, evm.into_inner().inspector)
+        (evm, result.receipts, result.gas_used)
     } else {
         let gas_used = executor.receipts().last().map_or(0, |r| r.cumulative_gas_used());
         let (evm, receipts) = executor.finish_partial();
-        (receipts, gas_used, evm.into_inner().inspector)
+        (evm, receipts, gas_used)
     };
+    let accessed_bucket_ids = evm.get_accessed_bucket_ids();
+    let inspector = evm.into_inner().inspector;
     state.merge_transitions(BundleRetention::Reverts);
     Stepwise {
         receipts,
         gas_used,
+        accessed_bucket_ids,
         bundle: state.take_bundle(),
         transactions: txs.iter().map(|tx| tx.inner().encoded_2718()).collect(),
         inspector,
@@ -319,6 +323,10 @@ fn test_replay_block_matches_stepwise_execution() {
     assert_eq!(replayed.receipts.len(), 3);
     assert_eq!(replayed.receipts, expected.receipts);
     assert_eq!(replayed.gas_used, expected.gas_used);
+    assert!(!replayed.accessed_bucket_ids.is_empty());
+    let mut expected_bucket_ids = expected.accessed_bucket_ids;
+    expected_bucket_ids.sort_unstable();
+    assert_eq!(replayed.accessed_bucket_ids, expected_bucket_ids);
     assert_eq!(state.take_bundle(), expected.bundle);
     assert_ne!(replayed.inspector, StepCounter(0));
     assert_eq!(replayed.inspector, expected.inspector);
@@ -713,6 +721,45 @@ fn test_build_block_on_state_rejects_a_state_that_already_holds_changes() {
     .unwrap();
     let err = build_on(&mut unmerged).unwrap_err();
     assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
+}
+
+#[test]
+fn test_build_block_on_state_builds_consecutive_blocks_on_one_state() {
+    let first = env();
+    let mut second = env();
+    second.number += 1;
+    second.timestamp += 1;
+    let build_on = |state: &mut State<MemoryDatabase>, env: &DerivedBlockEnv, first_nonce: u64| {
+        let txs: Vec<_> =
+            (first_nonce..first_nonce + 3).map(|n| transaction(n, 1_000_000)).collect();
+        build_block_on_state(
+            env,
+            &chain(),
+            state,
+            BundleRetention::Reverts,
+            envs().external_envs(env.number),
+            &txs,
+            &build_options(),
+            &mut FixedCommitment {
+                withdrawals_root: Some(MESSAGE_PASSER_ROOT),
+                ..Default::default()
+            },
+        )
+    };
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+
+    let first_block = build_on(&mut state, &first, 0).unwrap();
+    state.take_bundle();
+    second.parent_hash = first_block.header.hash_slow();
+    let second_block = build_on(&mut state, &second, 3).unwrap();
+    let bundle = state.take_bundle();
+
+    assert_eq!(second_block.receipts.len(), 3);
+    assert!(second_block.receipts.iter().all(|receipt| receipt.status()));
+    let counter = bundle.account(&CONTRACT).unwrap().storage.get(&U256::ZERO).unwrap();
+    assert_eq!(counter.previous_or_original_value, U256::from(3));
+    assert_eq!(counter.present_value, U256::from(6));
+    assert_eq!(bundle.account(&CALLER).unwrap().info.as_ref().unwrap().nonce, 6);
 }
 
 #[test]
