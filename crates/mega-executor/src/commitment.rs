@@ -24,6 +24,6 @@ pub trait CommitmentEngine {
 pub struct CommitmentOutput {
     /// Post-state root.
     pub state_root: B256,
-    /// Updated `L2ToL1MessagePasser` storage root, when its storage changed.
+    /// `L2ToL1MessagePasser` storage root after the block, required from Isthmus on.
     pub withdrawals_root: Option<B256>,
 }

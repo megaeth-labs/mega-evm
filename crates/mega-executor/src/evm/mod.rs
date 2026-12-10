@@ -106,6 +106,7 @@ mod factory;
 mod helpers;
 mod limit;
 mod result;
+mod run;
 mod spec;
 
 pub use executor::*;
@@ -113,4 +114,5 @@ pub use factory::*;
 pub use helpers::*;
 pub use limit::*;
 pub use result::*;
+pub use run::*;
 pub use spec::*;

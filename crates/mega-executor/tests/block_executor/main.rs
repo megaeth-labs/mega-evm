@@ -7,5 +7,6 @@ mod deposit_da_exemption;
 mod discard_transaction;
 mod inspector;
 mod partial_ladder;
+mod run;
 mod sequencer_registry;
 mod trait_factory_runtime_limits;

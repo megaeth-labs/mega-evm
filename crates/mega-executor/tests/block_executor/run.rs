@@ -1,0 +1,524 @@
+//! The block-level entry points against driving `MegaBlockExecutor` by hand.
+
+use std::{convert::Infallible, fmt};
+
+use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy, TxReceipt};
+use alloy_eips::eip2718::Encodable2718;
+use alloy_evm::{block::BlockExecutor, EvmEnv, FromRecoveredTx};
+use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
+use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
+use mega_evm::{
+    test_utils::{BytecodeBuilder, MemoryDatabase},
+    EmptyExternalEnv, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory, MegaSpecId,
+    MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE,
+};
+use mega_executor::{
+    assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
+    replay_block, roots, BlockLimits, ChainConfig, CommitmentEngine, CommitmentOutput,
+    DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError, MegaBlockExecutionCtx,
+    MegaBlockExecutor, MegaBlockExecutorFactory, PrecomputedRoots,
+};
+use op_alloy_consensus::OpReceipt;
+use revm::{
+    bytecode::opcode::{ADD, LOG1, PUSH0, SLOAD, SSTORE},
+    context::{BlockEnv, CfgEnv, ContextTr},
+    database::{states::bundle_state::BundleRetention, BundleState, State},
+    inspector::NoOpInspector,
+    interpreter::Interpreter,
+    primitives::eip4844::BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN,
+    Inspector,
+};
+
+/// An unknown chain, so the schedule is the pinned all-activated fallback (through `Rex6`).
+const CHAIN_ID: u64 = 1337;
+const CALLER: Address = address!("2000000000000000000000000000000000000002");
+const CONTRACT: Address = address!("1000000000000000000000000000000000000001");
+
+fn chain() -> ChainConfig {
+    ChainConfig::from_chain_id(CHAIN_ID)
+}
+
+fn header() -> Header {
+    Header {
+        parent_hash: B256::repeat_byte(0x11),
+        beneficiary: address!("4200000000000000000000000000000000000011"),
+        number: 1_000,
+        gas_limit: 30_000_000,
+        timestamp: 1_800_000_000,
+        mix_hash: B256::repeat_byte(0x22),
+        base_fee_per_gas: Some(1_000_000),
+        parent_beacon_block_root: Some(B256::repeat_byte(0x33)),
+        ..Default::default()
+    }
+}
+
+fn env() -> DerivedBlockEnv {
+    derive_block_env_from_header(&header(), &chain()).unwrap()
+}
+
+fn options(stop_at: Option<usize>) -> ExecutionOptions {
+    let env = env();
+    ExecutionOptions {
+        block_limits: BlockLimits::from_hardfork_and_block_gas_limit(
+            env.active_hardfork.unwrap(),
+            env.gas_limit,
+        ),
+        stop_at,
+    }
+}
+
+/// A contract that increments slot 0 and logs the new value, so each call changes state, emits a
+/// log, and pays storage gas that depends on the SALT bucket capacity.
+fn database() -> MemoryDatabase {
+    let code = BytecodeBuilder::default()
+        .append(PUSH0)
+        .append(SLOAD)
+        .push_number(1u8)
+        .append(ADD)
+        .append(PUSH0)
+        .append(SSTORE)
+        .push_number(7u8)
+        .append(PUSH0)
+        .append(PUSH0)
+        .append(LOG1)
+        .stop()
+        .build();
+    let mut db = MemoryDatabase::default();
+    db.set_account_code(CONTRACT, code);
+    db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
+    db
+}
+
+/// Every bucket at four times the minimum capacity, so storage gas differs from the empty envs.
+fn envs() -> TestExternalEnvs<Infallible> {
+    TestExternalEnvs::new().with_default_bucket_capacity(4 * MIN_BUCKET_SIZE as u64)
+}
+
+fn transaction(nonce: u64, gas_limit: u64) -> Recovered<MegaTxEnvelope> {
+    let tx = TxLegacy {
+        chain_id: Some(CHAIN_ID),
+        nonce,
+        gas_price: 2_000_000,
+        gas_limit,
+        to: TxKind::Call(CONTRACT),
+        value: U256::ZERO,
+        input: Bytes::new(),
+    };
+    let signed = Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
+    Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
+}
+
+fn transactions() -> Vec<Recovered<MegaTxEnvelope>> {
+    (0..3).map(|nonce| transaction(nonce, 1_000_000)).collect()
+}
+
+/// The environment the way mega-evme and op-reth assemble it from a header.
+fn reference_evm_env(env: &DerivedBlockEnv, spec: MegaSpecId) -> EvmEnv<MegaSpecId> {
+    let mut cfg_env = CfgEnv::default();
+    cfg_env.chain_id = env.chain_id;
+    cfg_env.set_spec_and_mainnet_gas_params(spec);
+    let mut block_env = BlockEnv {
+        number: U256::from(env.number),
+        beneficiary: env.beneficiary,
+        timestamp: U256::from(env.timestamp),
+        gas_limit: env.gas_limit,
+        basefee: env.base_fee_per_gas,
+        difficulty: U256::ZERO,
+        prevrandao: Some(env.prev_randao),
+        blob_excess_gas_and_price: None,
+        slot_num: 0,
+    };
+    block_env.set_blob_excess_gas_and_price(0, BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN);
+    EvmEnv::new(cfg_env, block_env)
+}
+
+/// Counts interpreter steps, so an inspector that was not wired in shows up as zero.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StepCounter(u64);
+
+impl<CTX: ContextTr> Inspector<CTX> for StepCounter {
+    fn step(&mut self, _interp: &mut Interpreter, _context: &mut CTX) {
+        self.0 += 1;
+    }
+}
+
+/// What a by-hand run of the stepwise executor produced.
+struct Stepwise<I> {
+    receipts: Vec<OpReceipt>,
+    gas_used: u64,
+    bundle: BundleState,
+    transactions: Vec<Vec<u8>>,
+    inspector: I,
+}
+
+/// Runs pre-execution changes and `txs`, then post-execution changes only when `finish` is set.
+fn stepwise<I>(
+    ext: TestExternalEnvs<Infallible>,
+    txs: &[Recovered<MegaTxEnvelope>],
+    finish: bool,
+    inspector: I,
+) -> Stepwise<I>
+where
+    I: for<'a> Inspector<
+        mega_evm::MegaContext<&'a mut State<MemoryDatabase>, TestExternalEnvs<Infallible>>,
+    >,
+{
+    let chain = chain();
+    let env = env();
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    let factory = MegaBlockExecutorFactory::new(
+        chain,
+        MegaEvmFactory::new().with_external_env_factory(ext),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        options(None).block_limits,
+    );
+    let mut executor = factory.create_executor_with_inspector(
+        &mut state,
+        ctx,
+        reference_evm_env(&env, MegaSpecId::REX6),
+        inspector,
+    );
+    executor.apply_pre_execution_changes().unwrap();
+    for tx in txs {
+        executor.execute_transaction(tx).unwrap();
+    }
+    let (receipts, gas_used, inspector) = if finish {
+        let (evm, result) = executor.finish().unwrap();
+        (result.receipts, result.gas_used, evm.into_inner().inspector)
+    } else {
+        let gas_used = executor.receipts.last().map_or(0, |r| r.cumulative_gas_used());
+        let MegaBlockExecutor { evm, receipts, .. } = executor;
+        (receipts, gas_used, evm.into_inner().inspector)
+    };
+    state.merge_transitions(BundleRetention::Reverts);
+    Stepwise {
+        receipts: receipts.into_iter().map(OpReceipt::from).collect(),
+        gas_used,
+        bundle: state.take_bundle(),
+        transactions: txs.iter().map(|tx| tx.inner().encoded_2718()).collect(),
+        inspector,
+    }
+}
+
+fn ext_envs() -> ExternalEnvs<TestExternalEnvs<Infallible>> {
+    envs().external_envs(env().number)
+}
+
+/// Reports fixed roots and keeps the state changes it was handed.
+#[derive(Default)]
+struct FixedCommitment {
+    withdrawals_root: Option<B256>,
+    seen: Option<BundleState>,
+}
+
+const STATE_ROOT: B256 = B256::repeat_byte(0x44);
+const MESSAGE_PASSER_ROOT: B256 = B256::repeat_byte(0x55);
+
+impl CommitmentEngine for FixedCommitment {
+    type StateDiff = BundleState;
+    type Error = Infallible;
+
+    fn compute_roots(
+        &mut self,
+        _env: &DerivedBlockEnv,
+        state_diff: &BundleState,
+    ) -> Result<CommitmentOutput, Infallible> {
+        self.seen = Some(state_diff.clone());
+        Ok(CommitmentOutput { state_root: STATE_ROOT, withdrawals_root: self.withdrawals_root })
+    }
+}
+
+/// The header the PR's engine-neutral functions assemble from a stepwise run.
+fn expected_header(run: &Stepwise<NoOpInspector>) -> Header {
+    let chain = chain();
+    let env = env();
+    let precomputed = PrecomputedRoots {
+        state_root: STATE_ROOT,
+        transactions_root: roots::calculate_raw_transactions_root(&run.transactions),
+        receipts_root: roots::calculate_receipt_root(&run.receipts, &chain, env.timestamp),
+        logs_bloom: roots::calculate_logs_bloom(run.receipts.iter().flat_map(|r| r.logs())),
+        gas_used: run.gas_used,
+        withdrawals_root: Some(MESSAGE_PASSER_ROOT),
+        requests_hash: roots::calculate_requests_hash(&chain, env.timestamp),
+    };
+    assemble_header(&env, &precomputed, &chain).unwrap()
+}
+
+#[test]
+fn test_build_evm_env_matches_the_header_environment() {
+    let env = env();
+    let built = build_evm_env(&env, &chain());
+
+    assert_eq!(built.cfg_env.spec, MegaSpecId::REX6);
+    assert_eq!(built.cfg_env.chain_id, CHAIN_ID);
+    assert_eq!(built.block_env.number, U256::from(1_000));
+    assert_eq!(built.block_env.basefee, 1_000_000);
+    assert_eq!(built.block_env.prevrandao, Some(B256::repeat_byte(0x22)));
+    assert_eq!(built.block_env.blob_excess_gas_and_price.map(|blob| blob.blob_gasprice), Some(1));
+    assert_eq!(built, reference_evm_env(&env, MegaSpecId::REX6));
+}
+
+#[test]
+fn test_replay_block_matches_stepwise_execution() {
+    let txs = transactions();
+    let expected = stepwise(envs(), &txs, true, StepCounter::default());
+
+    let mut replayed = replay_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(None),
+        StepCounter::default(),
+    )
+    .unwrap();
+
+    assert_eq!(replayed.receipts.len(), 3);
+    assert_eq!(replayed.receipts, expected.receipts);
+    assert_eq!(replayed.gas_used, expected.gas_used);
+    assert_eq!(replayed.state.take_bundle(), expected.bundle);
+    assert_ne!(replayed.inspector, StepCounter(0));
+    assert_eq!(replayed.inspector, expected.inspector);
+}
+
+#[test]
+fn test_replay_block_runs_under_the_given_external_envs() {
+    let txs = transactions();
+    let empty = ExternalEnvs::<EmptyExternalEnv>::default();
+
+    let with_envs =
+        replay_block(&env(), &chain(), database(), ext_envs(), &txs, &options(None), NoOpInspector)
+            .unwrap();
+    let without =
+        replay_block(&env(), &chain(), database(), empty, &txs, &options(None), NoOpInspector)
+            .unwrap();
+
+    assert!(with_envs.gas_used > without.gas_used);
+}
+
+#[test]
+fn test_replay_block_stops_before_the_given_transaction() {
+    let txs = transactions();
+    let expected = stepwise(envs(), &txs[..2], false, NoOpInspector);
+
+    let mut replayed = replay_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(Some(2)),
+        NoOpInspector,
+    )
+    .unwrap();
+
+    assert_eq!(replayed.receipts.len(), 2);
+    assert_eq!(replayed.receipts, expected.receipts);
+    assert_eq!(replayed.gas_used, expected.gas_used);
+    assert_eq!(replayed.state.take_bundle(), expected.bundle);
+}
+
+#[test]
+fn test_replay_block_reports_a_block_limit_rejection() {
+    // The second transaction asks for more gas than the per-transaction limit allows.
+    let txs = vec![transaction(0, 1_000_000), transaction(1, 2_000_000)];
+    let limits = options(None).block_limits.with_tx_gas_limit(1_500_000);
+
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    let env = env();
+    let factory = MegaBlockExecutorFactory::new(
+        chain(),
+        MegaEvmFactory::new().with_external_env_factory(envs()),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        limits,
+    );
+    let mut executor =
+        factory.create_executor(&mut state, ctx, reference_evm_env(&env, MegaSpecId::REX6));
+    executor.apply_pre_execution_changes().unwrap();
+    executor.execute_transaction(&txs[0]).unwrap();
+    let expected = executor.execute_transaction(&txs[1]).unwrap_err();
+
+    let options = ExecutionOptions { block_limits: limits, stop_at: None };
+    let err = replay_block(&env, &chain(), database(), ext_envs(), &txs, &options, NoOpInspector)
+        .unwrap_err();
+
+    let ExecutorError::Execution(err) = err else { panic!("expected an execution error: {err}") };
+    assert_eq!(err.to_string(), expected.to_string());
+    assert!(err.to_string().contains("1500000"), "{err}");
+}
+
+#[test]
+fn test_build_block_matches_stepwise_execution_and_header_assembly() {
+    let txs = transactions();
+    let expected = stepwise(envs(), &txs, true, NoOpInspector);
+    let mut commitment =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+
+    let mut built = build_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(None),
+        &mut commitment,
+    )
+    .unwrap();
+
+    assert_eq!(built.receipts, expected.receipts);
+    assert_eq!(built.header, expected_header(&expected));
+    assert_eq!(built.header.state_root, STATE_ROOT);
+    assert_eq!(built.header.gas_used, expected.gas_used);
+    assert_eq!(commitment.seen.as_ref(), Some(&expected.bundle));
+    assert_eq!(built.state.take_bundle(), expected.bundle);
+}
+
+#[test]
+fn test_build_block_with_stop_at_assembles_the_truncated_run() {
+    let txs = transactions();
+    let expected = stepwise(envs(), &txs[..1], false, NoOpInspector);
+    let mut commitment =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+
+    let built = build_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(Some(1)),
+        &mut commitment,
+    )
+    .unwrap();
+
+    assert_eq!(built.receipts.len(), 1);
+    assert_eq!(built.header, expected_header(&expected));
+    assert_eq!(commitment.seen.as_ref(), Some(&expected.bundle));
+}
+
+#[test]
+fn test_build_block_requires_the_message_passer_root_from_isthmus() {
+    let mut commitment = FixedCommitment::default();
+
+    let err = build_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        transactions(),
+        &options(None),
+        &mut commitment,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(err, ExecutorError::Header(HeaderAssemblyError::MissingWithdrawalsRoot)),
+        "{err}"
+    );
+}
+
+#[derive(Debug)]
+struct TrieUnavailable;
+
+impl fmt::Display for TrieUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("trie unavailable")
+    }
+}
+
+impl std::error::Error for TrieUnavailable {}
+
+struct FailingCommitment;
+
+impl CommitmentEngine for FailingCommitment {
+    type StateDiff = BundleState;
+    type Error = TrieUnavailable;
+
+    fn compute_roots(
+        &mut self,
+        _env: &DerivedBlockEnv,
+        _state_diff: &BundleState,
+    ) -> Result<CommitmentOutput, TrieUnavailable> {
+        Err(TrieUnavailable)
+    }
+}
+
+#[test]
+fn test_build_block_reports_a_commitment_failure() {
+    let err = build_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        transactions(),
+        &options(None),
+        &mut FailingCommitment,
+    )
+    .unwrap_err();
+
+    assert!(matches!(err, ExecutorError::Commitment(TrieUnavailable)), "{err}");
+}
+
+#[test]
+fn test_execute_single_tx_after_replay_matches_the_in_block_run() {
+    let txs = transactions();
+    let env = env();
+
+    let mut state = State::builder().with_database(database()).with_bundle_update().build();
+    let factory = MegaBlockExecutorFactory::new(
+        chain(),
+        MegaEvmFactory::new().with_external_env_factory(envs()),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        options(None).block_limits,
+    );
+    let mut executor =
+        factory.create_executor(&mut state, ctx, reference_evm_env(&env, MegaSpecId::REX6));
+    executor.apply_pre_execution_changes().unwrap();
+    executor.execute_transaction(&txs[0]).unwrap();
+    let expected = executor.run_transaction(&txs[1]).unwrap().inner;
+
+    let mut replayed = replay_block(
+        &env,
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options(Some(1)),
+        NoOpInspector,
+    )
+    .unwrap();
+    let tx = MegaTransaction::from_recovered_tx(txs[1].inner(), txs[1].signer());
+    let single = execute_single_tx(
+        &env,
+        &chain(),
+        &mut replayed.state,
+        ext_envs(),
+        tx,
+        StepCounter::default(),
+    )
+    .unwrap();
+
+    assert!(single.outcome.result_and_state.result.is_success());
+    assert_eq!(single.outcome.result_and_state, expected.result_and_state);
+    assert_eq!(single.outcome.data_size, expected.data_size);
+    assert_eq!(single.outcome.kv_updates, expected.kv_updates);
+    assert_eq!(single.outcome.compute_gas_used, expected.compute_gas_used);
+    assert_eq!(single.outcome.state_growth_used, expected.state_growth_used);
+    assert_ne!(single.inspector, StepCounter(0));
+}
