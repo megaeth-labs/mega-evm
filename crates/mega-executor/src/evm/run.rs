@@ -57,14 +57,26 @@ pub fn build_evm_env(env: &DerivedBlockEnv, chain: &ChainConfig) -> EvmEnv<MegaS
 
 /// Limits, truncation and inspection scope for [`build_block`] and [`replay_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExecutionOptions {
     /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
     pub block_limits: BlockLimits,
     /// Runs only the transactions before this index and skips post-execution changes.
     pub stop_at: Option<usize>,
-    /// Index of the first transaction [`replay_block`]'s inspector observes; the pre-execution
-    /// changes and earlier transactions run uninspected. `None` inspects the whole block.
-    pub inspect_from: Option<usize>,
+    /// Index of the first transaction [`replay_block`]'s inspector observes; `0` observes every
+    /// transaction.
+    ///
+    /// The inspector sees transactions only, never a pre- or post-block system call. At or past
+    /// the number of executed transactions it is left untouched, so tracing transaction `k` as it
+    /// ran in its block takes `inspect_from: k` with `stop_at: Some(k + 1)`.
+    pub inspect_from: usize,
+}
+
+impl ExecutionOptions {
+    /// Runs and inspects every transaction under `block_limits`.
+    pub const fn new(block_limits: BlockLimits) -> Self {
+        Self { block_limits, stop_at: None, inspect_from: 0 }
+    }
 }
 
 /// A block built by [`build_block`].
@@ -144,16 +156,8 @@ where
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
-    let executed = execute_block(
-        env,
-        chain,
-        &mut state,
-        ext_envs,
-        txs,
-        options,
-        NoOpInspector,
-        Inspection::Off,
-    )?;
+    let executed =
+        execute_block(env, chain, &mut state, ext_envs, txs, options, NoOpInspector, None)?;
     state.merge_transitions(BundleRetention::Reverts);
 
     let output =
@@ -196,9 +200,16 @@ where
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
-    let inspection = options.inspect_from.map_or(Inspection::Block, Inspection::From);
-    let executed =
-        execute_block(env, chain, &mut state, ext_envs, txs, options, inspector, inspection)?;
+    let executed = execute_block(
+        env,
+        chain,
+        &mut state,
+        ext_envs,
+        txs,
+        options,
+        inspector,
+        Some(options.inspect_from),
+    )?;
     state.merge_transitions(BundleRetention::Reverts);
 
     Ok(BlockReplayOutcome {
@@ -245,13 +256,6 @@ where
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Inspection {
-    Off,
-    Block,
-    From(usize),
-}
-
 struct Executed<I> {
     receipts: Vec<OpReceipt>,
     gas_used: u64,
@@ -268,7 +272,7 @@ fn execute_block<DB, Ext, I, Tx>(
     txs: impl IntoIterator<Item = Tx>,
     options: &ExecutionOptions,
     inspector: I,
-    inspection: Inspection,
+    inspect_from: Option<usize>,
 ) -> Result<Executed<I>, BlockExecutionError>
 where
     DB: Database,
@@ -289,12 +293,12 @@ where
     );
     let mut executor =
         factory.create_executor_with_inspector(state, ctx, build_evm_env(env, chain), inspector);
-    executor.evm.set_inspector_enabled(inspection == Inspection::Block);
+    executor.evm.set_inspector_enabled(false);
 
     executor.apply_pre_execution_changes()?;
     let mut transactions = Vec::new();
     for (index, tx) in txs.into_iter().take(options.stop_at.unwrap_or(usize::MAX)).enumerate() {
-        if inspection == Inspection::From(index) {
+        if inspect_from == Some(index) {
             executor.evm.set_inspector_enabled(true);
         }
         let (tx_env, recovered) = tx.into_parts();

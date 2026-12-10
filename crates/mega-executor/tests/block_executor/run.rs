@@ -61,14 +61,12 @@ fn env() -> DerivedBlockEnv {
 
 fn options(stop_at: Option<usize>) -> ExecutionOptions {
     let env = env();
-    ExecutionOptions {
-        block_limits: BlockLimits::from_hardfork_and_block_gas_limit(
-            env.active_hardfork.unwrap(),
-            env.gas_limit,
-        ),
-        stop_at,
-        inspect_from: None,
-    }
+    let mut options = ExecutionOptions::new(BlockLimits::from_hardfork_and_block_gas_limit(
+        env.active_hardfork.unwrap(),
+        env.gas_limit,
+    ));
+    options.stop_at = stop_at;
+    options
 }
 
 /// A contract that increments slot 0 and logs the new value, so each call changes state, emits a
@@ -416,7 +414,9 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         "{in_block:?}"
     );
 
-    let options = ExecutionOptions { block_limits, stop_at: Some(2), inspect_from: Some(1) };
+    let mut options = ExecutionOptions::new(block_limits);
+    options.stop_at = Some(2);
+    options.inspect_from = 1;
     let replayed = replay_block(
         &env,
         &chain,
@@ -435,6 +435,28 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         replayed.receipts[1].cumulative_gas_used() - replayed.receipts[0].cumulative_gas_used(),
         in_block.tx_gas_used()
     );
+}
+
+#[test]
+fn test_replay_block_leaves_the_inspector_untouched_from_the_executed_count() {
+    let txs = transactions();
+    let expected = stepwise(envs(), &txs[..2], false, NoOpInspector);
+    let mut options = options(Some(2));
+    options.inspect_from = 2;
+
+    let replayed = replay_block(
+        &env(),
+        &chain(),
+        database(),
+        ext_envs(),
+        &txs,
+        &options,
+        StepCounter::default(),
+    )
+    .unwrap();
+
+    assert_eq!(replayed.receipts, expected.receipts);
+    assert_eq!(replayed.inspector, StepCounter(0));
 }
 
 #[test]
@@ -462,7 +484,7 @@ fn test_replay_block_reports_a_block_limit_rejection() {
     executor.execute_transaction(&txs[0]).unwrap();
     let expected = executor.execute_transaction(&txs[1]).unwrap_err();
 
-    let options = ExecutionOptions { block_limits: limits, stop_at: None, inspect_from: None };
+    let options = ExecutionOptions::new(limits);
     let err = replay_block(&env, &chain(), database(), ext_envs(), &txs, &options, NoOpInspector)
         .unwrap_err();
 
