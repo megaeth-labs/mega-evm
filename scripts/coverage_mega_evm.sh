@@ -22,6 +22,8 @@ cargo llvm-cov clean --workspace
 cargo llvm-cov \
     --locked \
     --package mega-evm \
+    --package mega-executor \
+    --package mega-hardforks \
     --all-features \
     --branch \
     --lib \
@@ -31,6 +33,8 @@ cargo llvm-cov \
 
 cargo llvm-cov report \
     --package mega-evm \
+    --package mega-executor \
+    --package mega-hardforks \
     --branch \
     --ignore-filename-regex "$IGNORE_FILENAME_REGEX" \
     --lcov \
@@ -38,6 +42,8 @@ cargo llvm-cov report \
 
 cargo llvm-cov report \
     --package mega-evm \
+    --package mega-executor \
+    --package mega-hardforks \
     --branch \
     --ignore-filename-regex "$IGNORE_FILENAME_REGEX" \
     --html \
@@ -45,6 +51,8 @@ cargo llvm-cov report \
 
 cargo llvm-cov report \
     --package mega-evm \
+    --package mega-executor \
+    --package mega-hardforks \
     --branch \
     --ignore-filename-regex "$IGNORE_FILENAME_REGEX" > "$REPORT"
 
