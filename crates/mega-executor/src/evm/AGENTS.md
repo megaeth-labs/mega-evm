@@ -11,7 +11,8 @@ Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and t
 - `limit.rs`: `BlockLimits` config and `BlockLimiter` pre/post checks.
 - `eips.rs`: EIP system calls (blockhashes, beacon root, balance increments).
 - `helpers.rs`: utility helpers for block execution.
-- `result.rs`: block execution result types.
+- `result.rs`: per-transaction outcome (`BlockTxOutcome`, `TxParts`, `TxCommitMeta`), limit and configuration error types.
+- `run.rs`: block-level entry points (`build_block_on_state`, `replay_block_on_state`, their owned-database wrappers, `execute_single_tx`) over the stepwise executor.
 
 ## KEY PATTERNS
 - Pre-execution and post-execution limits are intentionally separated.
