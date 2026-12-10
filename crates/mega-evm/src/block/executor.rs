@@ -21,13 +21,12 @@ use op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE;
 use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Inspector};
 
 use crate::{
-    block::eips, flat_system_contract_specs_for, is_apply_pending_changes_due,
-    resolve_system_address, transact_apply_pending_changes, transact_deploy,
-    transact_deploy_sequencer_registry_for, BlockLimiter, BlockMegaTransactionOutcome, BucketId,
-    MegaBlockExecutionCtx, MegaHardforks, MegaSpecId, MegaSystemCallOutcome, MegaTransaction,
-    MegaTransactionExt, MegaTransactionOutcome, SequencerRegistryConfig,
-    SequencerRegistryRex6Config, StateChangePostBlockSource, StateChangePreBlockSource,
-    StateChangeSource,
+    block::eips, flat_system_contract_specs, is_apply_pending_changes_due, resolve_system_address,
+    transact_apply_pending_changes, transact_deploy, transact_deploy_sequencer_registry_for,
+    BlockLimiter, BlockMegaTransactionOutcome, BucketId, MegaBlockExecutionCtx, MegaHardforks,
+    MegaSpecId, MegaSystemCallOutcome, MegaTransaction, MegaTransactionExt, MegaTransactionOutcome,
+    SequencerRegistryConfig, SequencerRegistryRex6Config, StateChangePostBlockSource,
+    StateChangePreBlockSource, StateChangeSource,
 };
 
 /// Block executor for the `MegaETH` chain.
@@ -271,7 +270,7 @@ where
         // MegaAccessControl, MegaLimitControl) share one deploy path via the canonical
         // registry. We tentatively use `StateChangeSource::Transaction(0)` as the state
         // change source, as alloy defines no specific source for these predeploys.
-        for spec in flat_system_contract_specs_for(setup_spec) {
+        for spec in flat_system_contract_specs(setup_spec) {
             let state =
                 transact_deploy(self.evm.db_mut(), &spec).map_err(BlockExecutionError::other)?;
             outcomes

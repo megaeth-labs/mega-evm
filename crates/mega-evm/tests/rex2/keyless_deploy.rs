@@ -1190,7 +1190,7 @@ fn test_keyless_deploy_contract_deployed_on_rex2_activation() {
     let receipt_builder = OpAlloyReceiptBuilder::default();
 
     // Create block executor
-    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec.clone(), receipt_builder);
+    let mut executor = MegaBlockExecutor::new(evm, block_ctx, chain_spec, receipt_builder);
 
     // Call apply_pre_execution_changes which triggers keyless deploy contract deployment
     executor.apply_pre_execution_changes().expect("Pre-execution changes should succeed");
@@ -1221,7 +1221,7 @@ fn test_keyless_deploy_contract_deployed_on_rex2_activation() {
     // Verify that calling transact_deploy_keyless_deploy_contract again returns state
     // with account marked as read (proving the contract is already deployed)
     use mega_evm::transact_deploy_keyless_deploy_contract;
-    let result = transact_deploy_keyless_deploy_contract(&chain_spec, 0, db_ref)
+    let result = transact_deploy_keyless_deploy_contract(MegaSpecId::REX2, db_ref)
         .expect("Should not error")
         .unwrap();
     assert_eq!(

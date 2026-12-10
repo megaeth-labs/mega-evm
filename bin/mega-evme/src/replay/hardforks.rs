@@ -217,7 +217,7 @@ mod tests {
         let downgraded = ReplayHardforks::resolve(&chain, Some(MegaSpecId::MINI_REX));
 
         let at = |world: &ReplayHardforks<'_>, timestamp| {
-            flat_system_contract_specs(world, timestamp)
+            flat_system_contract_specs(world.spec_id(timestamp))
                 .into_iter()
                 .map(|spec| spec.address)
                 .collect::<Vec<_>>()
