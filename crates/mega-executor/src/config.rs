@@ -83,6 +83,26 @@ impl ChainConfig {
         crate::evm::spec_id_at(self, timestamp)
     }
 
+    /// Returns this chain with its fork schedule replaced by one that executes `spec` at every
+    /// timestamp, keeping the chain ID, the fee policy and the per-fork parameters.
+    ///
+    /// Every `MegaHardfork` up to the one that schedules `spec` activates at genesis and later
+    /// ones never do; the Ethereum and OP forks are those of [`MegaHardforkConfig::new`]. The
+    /// parameters are chain data rather than spec data, so a forced Rex5+ chain still seeds the
+    /// chain's own `SequencerRegistry` roles.
+    #[cfg(feature = "evm")]
+    pub fn with_fixed_spec(self, spec: mega_evm::MegaSpecId) -> Self {
+        let mut hardforks = MegaHardforkConfig::new()
+            .with_all_activated_through(crate::evm::spec_id_to_hardfork(spec));
+        if let Some(params) = self.hardforks.sequencer_registry_config() {
+            hardforks = hardforks.with_sequencer_registry(*params);
+        }
+        if let Some(params) = self.hardforks.sequencer_registry_rex6_config() {
+            hardforks = hardforks.with_sequencer_registry_rex6(*params);
+        }
+        Self { hardforks, ..self }
+    }
+
     /// Reads and validates a Geth-style genesis chain configuration.
     #[cfg(feature = "genesis")]
     pub fn from_genesis_json(json: &[u8]) -> Result<Self, GenesisError> {
