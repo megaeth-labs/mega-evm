@@ -44,7 +44,7 @@
 //! **Purpose**: Enforce limits based on actual execution results
 //!
 //! ### Transaction-level Enforcement (During Execution)
-//! - **Location**: Enforced in [`mega_evm::evm::limit::AdditionalLimit`]
+//! - **Location**: Enforced in [`mega_evm::AdditionalLimit`]
 //! - **Behavior**: Transaction halts with `OutOfGas`, remaining gas preserved
 //! - **Result**: Transaction fails (status=0) but is **still included in block**
 //! - **Reason**: Failed transactions consume resources and must be recorded on-chain
@@ -181,7 +181,7 @@
 //!
 //! # See Also
 //!
-//! - [`mega_evm::evm::limit`] - Transaction-level limit enforcement during execution
+//! - [`mega_evm::EvmTxRuntimeLimits`] - Transaction-level limits enforced during execution
 //! - [`crate::MegaBlockExecutor`] - Block executor that orchestrates limit checks
 
 #[cfg(not(feature = "std"))]
