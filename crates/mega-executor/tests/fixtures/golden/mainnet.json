@@ -1,0 +1,42 @@
+{
+  "manifest": "bin/mega-evme/tests/fixtures/corpus/manifest.json",
+  "cases": [
+    {
+      "number": 853802,
+      "member": "853802.cache.json"
+    },
+    {
+      "number": 1708174,
+      "member": "1708174.cache.json"
+    },
+    {
+      "number": 2052680,
+      "member": "2052680.cache.json"
+    },
+    {
+      "number": 2053779,
+      "member": "2053779.cache.json"
+    },
+    {
+      "number": 6780842,
+      "member": "6780842.cache.json"
+    },
+    {
+      "number": 29604510,
+      "member": "29604510.cache.json"
+    }
+  ],
+  "expected_header_fields": [
+    "baseFeePerGas",
+    "extraData",
+    "excessBlobGas",
+    "blobGasUsed",
+    "parentBeaconBlockRoot",
+    "transactionsRoot",
+    "receiptsRoot",
+    "logsBloom",
+    "withdrawalsRoot",
+    "requestsHash",
+    "hash"
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "genesis": {
+    "config": {
+      "chainId": 123,
+      "bedrockBlock": 0,
+      "regolithTime": 0,
+      "canyonTime": 0,
+      "ecotoneTime": 0,
+      "holoceneTime": 0,
+      "optimism": {
+        "eip1559Elasticity": 6,
+        "eip1559Denominator": 50,
+        "eip1559DenominatorCanyon": 250
+      }
+    }
+  },
+  "base_fee_floor": {
+    "parent": {
+      "number": 10,
+      "timestamp": 100,
+      "gasLimit": 30000000,
+      "gasUsed": 0,
+      "baseFeePerGas": 1000000,
+      "extraData": "0x00000000fa00000006"
+    },
+    "attributes": {
+      "timestamp": 101,
+      "gas_limit": 30000000,
+      "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+      "eip1559_params": "0x0000000000000000",
+      "min_base_fee": null,
+      "parent_beacon_block_root": null,
+      "extra_data": null
+    },
+    "expected_unfloored_base_fee_per_gas": 996000,
+    "expected_base_fee_per_gas": 1000000
+  },
+  "base_fee_above_floor": {
+    "parent_base_fee_per_gas": 2000000,
+    "expected_base_fee_per_gas": 1992000
+  },
+  "header_mode_ecotone": {
+    "header": {
+      "number": 10,
+      "timestamp": 101,
+      "gasLimit": 30000000,
+      "gasUsed": 0,
+      "baseFeePerGas": 1000000,
+      "extraData": "0x00000000fa00000006",
+      "excessBlobGas": 5000000,
+      "blobGasUsed": 0
+    },
+    "expected": {
+      "excess_blob_gas": 0,
+      "blob_gasprice": 1
+    }
+  },
+  "extra_data": {
+    "default_base_fee_params": {
+      "max_change_denominator": 250,
+      "elasticity_multiplier": 6
+    },
+    "cases": [
+      {
+        "fork": "Holocene",
+        "eip1559_params": "0x0000003200000002",
+        "min_base_fee": null,
+        "expected_extra_data": "0x000000003200000002"
+      },
+      {
+        "fork": "Holocene",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": null,
+        "expected_extra_data": "0x00000000fa00000006"
+      },
+      {
+        "fork": "Jovian",
+        "eip1559_params": "0x0000003200000002",
+        "min_base_fee": 1000000,
+        "expected_extra_data": "0x01000000320000000200000000000f4240"
+      },
+      {
+        "fork": "Jovian",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": 1000000,
+        "expected_extra_data": "0x01000000fa0000000600000000000f4240"
+      }
+    ]
+  },
+  "reject_min_base_fee_pre_jovian": {
+    "genesis_config_overrides": {
+      "isthmusTime": 0
+    },
+    "attributes": {
+      "timestamp": 200,
+      "gas_limit": 30000000,
+      "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+      "eip1559_params": "0x000000fa00000006",
+      "min_base_fee": 0,
+      "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "extra_data": null
+    },
+    "expected": {
+      "outcome": "reject",
+      "field": "minBaseFee"
+    }
+  }
+}
