@@ -65,14 +65,13 @@ impl ChainConfig {
     }
 
     /// Returns the chain configuration, using the pinned local schedule for unknown chains.
-    #[cfg(feature = "evm")]
     pub fn from_chain_id(chain_id: u64) -> Self {
         match chain_id {
             MAINNET_CHAIN_ID => Self::mainnet(),
             TESTNET_CHAIN_ID => Self::testnet(),
             _ => Self::with_schedule(
                 chain_id,
-                crate::evm::hardfork_schedule(chain_id),
+                mega_hardforks::hardfork_schedule(chain_id),
                 BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
             ),
         }

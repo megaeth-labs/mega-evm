@@ -54,7 +54,7 @@ fn configurations() -> Vec<(String, Result<MegaHardforkConfig, ()>)> {
         ("empty", MegaHardforkConfig::empty()),
         ("mainnet", mainnet_hardforks()),
         ("testnet", testnet_hardforks()),
-        ("all_activated", crate::all_activated_hardforks()),
+        ("all_activated", mega_hardforks::all_activated_hardforks()),
         ("with_all_activated", new().with_all_activated()),
         (
             "override",

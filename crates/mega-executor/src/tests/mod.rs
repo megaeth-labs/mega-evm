@@ -2,10 +2,9 @@
 mod genesis;
 mod golden;
 mod mainnet;
-#[cfg(all(feature = "genesis", feature = "evm"))]
+#[cfg(feature = "genesis")]
 mod schedule;
 
-#[cfg(feature = "evm")]
 #[test]
 fn test_unknown_chains_use_ethereum_fees() {
     use alloy_eips::eip1559::BaseFeeParams;

@@ -1,14 +1,9 @@
-//! The fork → spec mapping, the unknown-chain fallback schedule, and the compile-time checks that
-//! tie the hardfork ladder to the spec ladder.
-
-use core::num::NonZeroU64;
+//! The fork → spec mapping and the compile-time checks that tie the hardfork ladder to the spec
+//! ladder.
 
 use alloy_primitives::BlockTimestamp;
-use mega_evm::{MegaSpecId, MEGA_SYSTEM_ADDRESS};
-use mega_hardforks::{
-    known_hardfork_schedule, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    SequencerRegistryConfig, SequencerRegistryRex6Config,
-};
+use mega_evm::MegaSpecId;
+use mega_hardforks::{MegaHardfork, MegaHardforks};
 
 /// Gets the `MegaSpecId` associated with a hardfork.
 #[allow(clippy::match_same_arms)]
@@ -98,62 +93,16 @@ const _: () = assert!(
     "MegaHardfork::is_alias must agree with MegaSpecId::is_alias for every hardfork"
 );
 
-/// All `MegaETH` hardforks activated at genesis.
-///
-/// Used for unknown chains and local/standalone execution where the chain has no
-/// published schedule. Rex5 requires a [`SequencerRegistryConfig`] (block
-/// execution fails pre-block without one), and an unknown chain has no published
-/// roles, so both roles are seeded with [`MEGA_SYSTEM_ADDRESS`] as a
-/// placeholder. The placeholder only matters when bootstrapping a fresh
-/// registry: on a chain whose registry is already deployed, the live roles are
-/// read from the registry's storage.
-///
-/// Rex6 (active at genesis here too) likewise requires a
-/// [`SequencerRegistryRex6Config`] for the v2.0.0 registry deploy. The fallback
-/// seeds the smallest valid rotation delay (1 block) so local and dev chains can
-/// exercise rotations without friction; a real network must attach a
-/// governance-approved value in its published schedule when it schedules Rex6.
-///
-/// The rung is named explicitly rather than inherited from [`MegaSpecId::default`].
-/// These chains run at genesis, so the rung *is* their semantics from block zero,
-/// with no fork boundary to separate an old rule from a new one. Introducing a spec
-/// must therefore not move them: a devnet that produced history under this fallback
-/// would otherwise replay differently — through [`hardfork_schedule`], which is what
-/// `mega-evme replay` resolves an unknown chain ID with — against the same binary
-/// that produced it. Advancing this rung is a deliberate edit; it currently names
-/// `Rex6`, whose spec `REX6` is the latest.
-pub fn all_activated_hardforks() -> MegaHardforkConfig {
-    MegaHardforkConfig::new()
-        .with_all_activated_through(Some(MegaHardfork::Rex6))
-        .with_sequencer_registry(
-            const {
-                match SequencerRegistryConfig::new(MEGA_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS) {
-                    Ok(params) => params,
-                    Err(_) => panic!("MEGA_SYSTEM_ADDRESS is non-zero"),
-                }
-            },
-        )
-        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(NonZeroU64::MIN))
-}
-
-/// Returns the canonical hardfork schedule for a chain ID.
-///
-/// Mainnet (`4326`) and testnet v2 (`6343`) use their published schedules; any
-/// other chain gets [`all_activated_hardforks`].
-pub fn hardfork_schedule(chain_id: u64) -> MegaHardforkConfig {
-    let schedule = known_hardfork_schedule(chain_id).unwrap_or_else(all_activated_hardforks);
-    // The canonical schedules are edited by hand; a malformed edit must fail at the first
-    // resolution, not at the first block that happens to expose it.
-    debug_assert_eq!(schedule.validate_schedule(), Ok(()));
-    schedule
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloy_hardforks::ForkCondition;
+    use core::num::NonZeroU64;
+    use mega_evm::MEGA_SYSTEM_ADDRESS;
     use mega_hardforks::{
-        mainnet_hardforks, testnet_hardforks, ScheduleError, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+        all_activated_hardforks, hardfork_schedule, mainnet_hardforks, testnet_hardforks,
+        MegaHardforkConfig, ScheduleError, SequencerRegistryConfig, SequencerRegistryRex6Config,
+        MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
     };
 
     /// `spec_id_to_hardfork` inverts `hardfork_to_spec_id`; `EQUIVALENCE`, the one spec no fork

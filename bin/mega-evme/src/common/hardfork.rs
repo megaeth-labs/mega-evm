@@ -77,8 +77,8 @@ impl MegaHardforks for FixedHardfork<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mega_executor::{hardfork_schedule, spec_id_at};
-    use mega_hardforks::MAINNET_CHAIN_ID;
+    use mega_executor::spec_id_at;
+    use mega_hardforks::{hardfork_schedule, MAINNET_CHAIN_ID};
 
     /// A chain configuration carrying both parameter types, so the delegation can be checked for a
     /// type the published schedules do not (yet) attach.

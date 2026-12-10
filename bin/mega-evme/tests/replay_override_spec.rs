@@ -387,7 +387,7 @@ async fn test_override_needs_the_chain_params_of_every_fork_it_activates() {
     use mega_hardforks::MegaHardforks;
 
     let configured =
-        mega_executor::hardfork_schedule(CHAIN_ID).sequencer_registry_rex6_config().is_some();
+        mega_hardforks::hardfork_schedule(CHAIN_ID).sequencer_registry_rex6_config().is_some();
 
     let server = mock_chain(SEQUENCER_REGISTRY, VERSION_SELECTOR, MINI_REX_TIMESTAMP).await;
     let run = replay(&server, &["--override.spec", "Rex6"]);
