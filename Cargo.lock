@@ -3140,6 +3140,7 @@ dependencies = [
  "alloy-hardforks",
  "alloy-op-evm",
  "alloy-primitives",
+ "alloy-rlp",
  "alloy-sol-types",
  "auto_impl",
  "codspeed-criterion-compat",
@@ -3155,6 +3156,8 @@ dependencies = [
  "rand 0.10.2",
  "revm",
  "revm-inspectors",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

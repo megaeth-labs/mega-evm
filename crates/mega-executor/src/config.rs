@@ -1,1 +1,127 @@
+//! Chain identity, fork activations, and base-fee policy.
 
+use core::any::Any;
+
+use alloy_eips::eip1559::BaseFeeParams;
+use mega_hardforks::{
+    alloy_hardforks::{EthereumHardfork, EthereumHardforks, ForkCondition},
+    alloy_op_hardforks::{OpHardfork, OpHardforks},
+};
+
+use mega_hardforks::{
+    mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
+    MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+};
+
+#[cfg(feature = "genesis")]
+mod genesis;
+#[cfg(feature = "genesis")]
+pub use genesis::GenesisError;
+
+/// Fee parameters selected by the child block's Canyon activation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseFeeParamsKind {
+    /// One set of parameters for the entire chain.
+    Constant(BaseFeeParams),
+    /// A change at the Canyon activation timestamp.
+    Canyon {
+        /// Parameters before Canyon.
+        before: BaseFeeParams,
+        /// Parameters from Canyon onward.
+        after: BaseFeeParams,
+    },
+}
+
+/// Fork schedule and fee policy for a `MegaETH` chain.
+#[derive(Debug, Clone)]
+pub struct ChainConfig {
+    /// EIP-155 chain identifier.
+    pub chain_id: u64,
+    /// Ethereum, OP, and `MegaETH` fork activations and bootstrap parameters.
+    pub hardforks: MegaHardforkConfig,
+    /// Fee policy used when the parent predates Holocene.
+    pub base_fee_params: BaseFeeParamsKind,
+    /// Lower bound on the base fee in wei.
+    pub min_base_fee: u64,
+}
+
+const MIN_BASE_FEE: u64 = 1_000_000;
+const MEGAETH_FEE_PARAMS: BaseFeeParamsKind = BaseFeeParamsKind::Canyon {
+    before: BaseFeeParams::new(1_000, 1),
+    after: BaseFeeParams::new(250, 1),
+};
+
+impl ChainConfig {
+    /// Returns the mainnet configuration.
+    pub fn mainnet() -> Self {
+        Self::with_schedule(MAINNET_CHAIN_ID, mainnet_hardforks())
+    }
+
+    /// Returns the testnet v2 configuration.
+    pub fn testnet() -> Self {
+        Self::with_schedule(TESTNET_CHAIN_ID, testnet_hardforks())
+    }
+
+    /// Returns the chain configuration, using the pinned local schedule for unknown chains.
+    #[cfg(feature = "evm")]
+    pub fn from_chain_id(chain_id: u64) -> Self {
+        Self::with_schedule(chain_id, crate::evm::hardfork_schedule(chain_id))
+    }
+
+    /// Returns the execution spec active at the given timestamp.
+    #[cfg(feature = "evm")]
+    pub fn spec_id(&self, timestamp: alloy_primitives::BlockTimestamp) -> mega_evm::MegaSpecId {
+        crate::evm::spec_id_at(self, timestamp)
+    }
+
+    /// Reads and validates a Geth-style genesis chain configuration.
+    #[cfg(feature = "genesis")]
+    pub fn from_genesis_json(json: &[u8]) -> Result<Self, GenesisError> {
+        genesis::parse(json)
+    }
+
+    /// Selects the chain's configured fee parameters at the given timestamp.
+    pub fn base_fee_params_at_timestamp(&self, timestamp: u64) -> BaseFeeParams {
+        match self.base_fee_params {
+            BaseFeeParamsKind::Constant(params) => params,
+            BaseFeeParamsKind::Canyon { before, after } => {
+                if self.is_canyon_active_at_timestamp(timestamp) {
+                    after
+                } else {
+                    before
+                }
+            }
+        }
+    }
+
+    fn with_schedule(chain_id: u64, hardforks: MegaHardforkConfig) -> Self {
+        Self {
+            chain_id,
+            hardforks,
+            base_fee_params: MEGAETH_FEE_PARAMS,
+            min_base_fee: MIN_BASE_FEE,
+        }
+    }
+}
+
+impl EthereumHardforks for ChainConfig {
+    fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
+        self.hardforks.ethereum_fork_activation(fork)
+    }
+}
+
+impl OpHardforks for ChainConfig {
+    fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
+        self.hardforks.op_fork_activation(fork)
+    }
+}
+
+impl MegaHardforks for ChainConfig {
+    fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition {
+        self.hardforks.mega_fork_activation(fork)
+    }
+
+    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
+        self.hardforks.fork_params_any(fork)
+    }
+}

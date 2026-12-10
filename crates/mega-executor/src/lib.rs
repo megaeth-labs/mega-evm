@@ -5,7 +5,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg, doc_auto_cfg))]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
-#[cfg(all(feature = "evm", not(feature = "std")))]
 extern crate alloc;
 
 /// State commitment.
@@ -26,3 +25,16 @@ pub use evm::*;
 
 #[cfg(feature = "evm")]
 pub use op_alloy_flz;
+
+pub use commitment::{CommitmentEngine, CommitmentOutput};
+#[cfg(feature = "genesis")]
+pub use config::GenesisError;
+pub use config::{BaseFeeParamsKind, ChainConfig};
+pub use env::{
+    derive_block_env, derive_block_env_from_header, derive_extra_data, BlockAttributes,
+    DerivedBlockEnv, EnvDerivationError,
+};
+pub use header::{assemble_header, HeaderAssemblyError, PrecomputedRoots};
+
+#[cfg(test)]
+mod tests;

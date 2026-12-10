@@ -13,12 +13,13 @@ workspace = true
 
 [dependencies]
 # alloy
-alloy-consensus = { workspace = true, optional = true }
-alloy-eips = { workspace = true, optional = true }
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
 alloy-evm = { workspace = true, optional = true }
 alloy-op-evm = { workspace = true, optional = true }
-alloy-primitives = { workspace = true, optional = true }
-op-alloy-consensus = { workspace = true, optional = true }
+alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+op-alloy-consensus.workspace = true
 op-alloy-flz = { workspace = true, optional = true }
 op-revm = { workspace = true, optional = true }
 
@@ -33,10 +34,14 @@ mega-hardforks.workspace = true
 auto_impl = { workspace = true, optional = true }
 delegate = { workspace = true, optional = true }
 derive_more = { workspace = true, features = ["as_ref", "deref", "deref_mut"], optional = true }
-thiserror = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, features = ["alloc"], optional = true }
+thiserror.workspace = true
 
 [dev-dependencies]
+alloy-consensus = { workspace = true, features = ["serde"] }
 alloy-hardforks.workspace = true
+alloy-primitives = { workspace = true, features = ["serde"] }
 alloy-sol-types.workspace = true
 # CodSpeed drop-in: `codspeed-criterion-compat` re-exports criterion's API, so
 # `use criterion::...` in the benches is unchanged. Under a normal `cargo bench`
@@ -46,28 +51,39 @@ criterion = { package = "codspeed-criterion-compat", version = "5.0.1", default-
 mega-evm = { workspace = true, features = ["default", "inspectors", "test-utils"] }
 mega-executor = { path = ".", features = ["test-utils"] }
 mega-system-contracts.workspace = true
+op-alloy-consensus = { workspace = true, features = ["serde"] }
 rand = { workspace = true, features = ["thread_rng"] }
 revm-inspectors = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["alloc"] }
 
 [features]
 default = ["evm"]
-std = ["mega-hardforks/std", "mega-evm?/std"]
+std = [
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-primitives/std",
+    "alloy-rlp/std",
+    "mega-evm?/std",
+    "mega-hardforks/std",
+    "op-alloy-consensus/std",
+    "serde?/std",
+    "serde_json?/std",
+    "thiserror/std",
+]
+serde = ["dep:serde", "alloy-primitives/serde"]
+genesis = ["serde", "dep:serde_json"]
 test-utils = []
 evm = [
-    "dep:alloy-consensus",
-    "dep:alloy-eips",
     "dep:alloy-evm",
     "dep:alloy-op-evm",
-    "dep:alloy-primitives",
     "dep:auto_impl",
     "dep:delegate",
     "dep:derive_more",
     "dep:mega-evm",
-    "dep:op-alloy-consensus",
     "dep:op-alloy-flz",
     "dep:op-revm",
     "dep:revm",
-    "dep:thiserror",
 ]
 
 [[bench]]
