@@ -4,12 +4,12 @@ use std::{convert::Infallible, fmt};
 
 use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy, TxReceipt};
 use alloy_eips::eip2718::Encodable2718;
-use alloy_evm::{block::BlockExecutor, EvmEnv, FromRecoveredTx};
+use alloy_evm::{block::BlockExecutor, Evm, EvmEnv, FromRecoveredTx};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    EmptyExternalEnv, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory, MegaSpecId,
+    EmptyExternalEnv, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory, MegaHaltReason, MegaSpecId,
     MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE, SEQUENCER_REGISTRY_ADDRESS,
     SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
 };
@@ -22,11 +22,11 @@ use mega_executor::{
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceipt;
 use revm::{
-    bytecode::opcode::{ADD, LOG1, PUSH0, SLOAD, SSTORE},
-    context::{BlockEnv, CfgEnv, ContextTr},
+    bytecode::opcode::{ADD, LOG1, POP, PUSH0, SLOAD, SSTORE, TIMESTAMP},
+    context::{result::ExecutionResult, BlockEnv, CfgEnv, ContextTr},
     database::{states::bundle_state::BundleRetention, BundleState, State},
     inspector::NoOpInspector,
-    interpreter::Interpreter,
+    interpreter::{CallInputs, CallOutcome, InstructionResult, Interpreter},
     primitives::eip4844::BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN,
     state::{AccountInfo, Bytecode},
     Inspector,
@@ -67,6 +67,7 @@ fn options(stop_at: Option<usize>) -> ExecutionOptions {
             env.gas_limit,
         ),
         stop_at,
+        inspect_from: None,
     }
 }
 
@@ -146,6 +147,16 @@ struct StepCounter(u64);
 impl<CTX: ContextTr> Inspector<CTX> for StepCounter {
     fn step(&mut self, _interp: &mut Interpreter, _context: &mut CTX) {
         self.0 += 1;
+    }
+}
+
+/// Records each call's target and how it ended.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CallLog(Vec<(Address, InstructionResult)>);
+
+impl<CTX: ContextTr> Inspector<CTX> for CallLog {
+    fn call_end(&mut self, _context: &mut CTX, inputs: &CallInputs, outcome: &mut CallOutcome) {
+        self.0.push((inputs.target_address, *outcome.instruction_result()));
     }
 }
 
@@ -332,6 +343,101 @@ fn test_replay_block_stops_before_the_given_transaction() {
 }
 
 #[test]
+fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block() {
+    // Mainnet's Rex window: before REX1, the compute-gas cap that reading the timestamp lowers
+    // carries over to the next transaction of the block.
+    let chain = ChainConfig::mainnet();
+    let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
+    let env = derive_block_env_from_header(&header, &chain).unwrap();
+    assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
+    let block_limits =
+        BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit);
+
+    let reads_timestamp = address!("1000000000000000000000000000000000000003");
+    let burns_compute = address!("1000000000000000000000000000000000000004");
+    let mut db = MemoryDatabase::default();
+    db.set_account_code(
+        reads_timestamp,
+        BytecodeBuilder::default().append(TIMESTAMP).append(POP).stop().build(),
+    );
+    // About 26M compute gas: PUSH3 1000000; JUMPDEST; PUSH1 1; SWAP1; SUB; DUP1; PUSH1 4; JUMPI.
+    db.set_account_code(
+        burns_compute,
+        Bytes::from_static(&[
+            0x62, 0x0f, 0x42, 0x40, 0x5b, 0x60, 0x01, 0x90, 0x03, 0x80, 0x60, 0x04, 0x57, 0x00,
+        ]),
+    );
+    db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
+    let call = |nonce, to, gas_limit| {
+        let tx = TxLegacy {
+            chain_id: Some(chain.chain_id),
+            nonce,
+            gas_price: 2_000_000,
+            gas_limit,
+            to: TxKind::Call(to),
+            value: U256::ZERO,
+            input: Bytes::new(),
+        };
+        let signed = Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
+        Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
+    };
+    let txs = vec![call(0, reads_timestamp, 100_000), call(1, burns_compute, 40_000_000)];
+
+    let mut state = State::builder().with_database(db.clone()).with_bundle_update().build();
+    let factory = MegaBlockExecutorFactory::new(
+        chain.clone(),
+        MegaEvmFactory::new().with_external_env_factory(envs()),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        block_limits,
+    );
+    let mut executor = factory.create_executor_with_inspector(
+        &mut state,
+        ctx,
+        reference_evm_env(&env, MegaSpecId::REX),
+        CallLog::default(),
+    );
+    executor.evm.set_inspector_enabled(false);
+    executor.apply_pre_execution_changes().unwrap();
+    executor.execute_transaction(&txs[0]).unwrap();
+    executor.evm.set_inspector_enabled(true);
+    let in_block = executor.run_transaction(&txs[1]).unwrap().inner.result_and_state.result;
+    let MegaBlockExecutor { evm, .. } = executor;
+    let expected = evm.into_inner().inspector;
+    assert!(
+        matches!(
+            in_block,
+            ExecutionResult::Halt { reason: MegaHaltReason::ComputeGasLimitExceeded { .. }, .. }
+        ),
+        "{in_block:?}"
+    );
+
+    let options = ExecutionOptions { block_limits, stop_at: Some(2), inspect_from: Some(1) };
+    let replayed = replay_block(
+        &env,
+        &chain,
+        db,
+        envs().external_envs(env.number),
+        &txs,
+        &options,
+        CallLog::default(),
+    )
+    .unwrap();
+
+    assert_eq!(replayed.inspector, expected);
+    assert_eq!(replayed.inspector.0.iter().map(|(to, _)| *to).collect::<Vec<_>>(), [burns_compute]);
+    assert!(!replayed.receipts[1].status());
+    assert_eq!(
+        replayed.receipts[1].cumulative_gas_used() - replayed.receipts[0].cumulative_gas_used(),
+        in_block.tx_gas_used()
+    );
+}
+
+#[test]
 fn test_replay_block_reports_a_block_limit_rejection() {
     // The second transaction asks for more gas than the per-transaction limit allows.
     let txs = vec![transaction(0, 1_000_000), transaction(1, 2_000_000)];
@@ -356,7 +462,7 @@ fn test_replay_block_reports_a_block_limit_rejection() {
     executor.execute_transaction(&txs[0]).unwrap();
     let expected = executor.execute_transaction(&txs[1]).unwrap_err();
 
-    let options = ExecutionOptions { block_limits: limits, stop_at: None };
+    let options = ExecutionOptions { block_limits: limits, stop_at: None, inspect_from: None };
     let err = replay_block(&env, &chain(), database(), ext_envs(), &txs, &options, NoOpInspector)
         .unwrap_err();
 
@@ -478,7 +584,7 @@ fn test_build_block_reports_a_commitment_failure() {
 }
 
 #[test]
-fn test_execute_single_tx_after_replay_matches_the_in_block_run() {
+fn test_execute_single_tx_after_replay_matches_the_in_block_run_on_rex6() {
     let txs = transactions();
     let env = env();
 

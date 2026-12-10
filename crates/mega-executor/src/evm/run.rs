@@ -55,13 +55,16 @@ pub fn build_evm_env(env: &DerivedBlockEnv, chain: &ChainConfig) -> EvmEnv<MegaS
     EvmEnv::new(cfg_env, block_env)
 }
 
-/// Limits and truncation for [`build_block`] and [`replay_block`].
+/// Limits, truncation and inspection scope for [`build_block`] and [`replay_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionOptions {
     /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
     pub block_limits: BlockLimits,
     /// Runs only the transactions before this index and skips post-execution changes.
     pub stop_at: Option<usize>,
+    /// Index of the first transaction [`replay_block`]'s inspector observes; the pre-execution
+    /// changes and earlier transactions run uninspected. `None` inspects the whole block.
+    pub inspect_from: Option<usize>,
 }
 
 /// A block built by [`build_block`].
@@ -166,7 +169,7 @@ where
     Ok(BlockBuildOutcome { header, receipts: executed.receipts, state })
 }
 
-/// Executes a block's transactions with `inspector` attached.
+/// Executes a block's transactions with `inspector` attached from `options.inspect_from`.
 pub fn replay_block<DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
@@ -183,8 +186,9 @@ where
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
+    let inspection = options.inspect_from.map_or(Inspection::Block, Inspection::From);
     let executed =
-        execute_block(env, chain, &mut state, ext_envs, txs, options, inspector, Inspection::On)?;
+        execute_block(env, chain, &mut state, ext_envs, txs, options, inspector, inspection)?;
     state.merge_transitions(BundleRetention::Reverts);
 
     Ok(BlockReplayOutcome {
@@ -195,11 +199,14 @@ where
     })
 }
 
-/// Executes one transaction in the block's environment without committing it.
+/// Executes one transaction in the block's environment, in a fresh EVM, without committing it.
 ///
 /// The system address is read from `db`, so `db` should already hold the block's pre-execution
-/// changes, as a [`replay_block`] state stopped before the transaction does. Block-level limits
-/// do not apply.
+/// changes, as a [`replay_block`] state stopped before the transaction does. The result can
+/// differ from the transaction's run in its block: before REX1 it does not inherit the
+/// compute-gas cap that earlier transactions lowered, the per-transaction limits are the spec's
+/// defaults rather than the block's, and the block's admission checks do not run. To observe a
+/// transaction as it ran in its block, use [`replay_block`] with `inspect_from`.
 pub fn execute_single_tx<DB, Ext, I>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
@@ -230,8 +237,9 @@ where
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inspection {
-    On,
     Off,
+    Block,
+    From(usize),
 }
 
 struct Executed<I> {
@@ -271,11 +279,14 @@ where
     );
     let mut executor =
         factory.create_executor_with_inspector(state, ctx, build_evm_env(env, chain), inspector);
-    executor.evm.set_inspector_enabled(inspection == Inspection::On);
+    executor.evm.set_inspector_enabled(inspection == Inspection::Block);
 
     executor.apply_pre_execution_changes()?;
     let mut transactions = Vec::new();
-    for tx in txs.into_iter().take(options.stop_at.unwrap_or(usize::MAX)) {
+    for (index, tx) in txs.into_iter().take(options.stop_at.unwrap_or(usize::MAX)).enumerate() {
+        if inspection == Inspection::From(index) {
+            executor.evm.set_inspector_enabled(true);
+        }
         let (tx_env, recovered) = tx.into_parts();
         transactions.push(recovered.tx().encoded_2718());
         executor.execute_transaction((tx_env, recovered))?;
