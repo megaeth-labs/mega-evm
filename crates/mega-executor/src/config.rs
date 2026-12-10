@@ -84,12 +84,17 @@ impl ChainConfig {
     }
 
     /// Returns this chain with its fork schedule replaced by one that executes `spec` at every
-    /// timestamp, keeping the chain ID, the fee policy and the per-fork parameters.
+    /// timestamp, keeping the other fields and the per-fork parameters.
     ///
     /// Every `MegaHardfork` up to the one that schedules `spec` activates at genesis and later
     /// ones never do; the Ethereum and OP forks are those of [`MegaHardforkConfig::new`]. The
     /// parameters are chain data rather than spec data, so a forced Rex5+ chain still seeds the
     /// chain's own `SequencerRegistry` roles.
+    ///
+    /// The result gates execution only: the spec, the pre-block setup and the block limits. Derive
+    /// the block environment from the unforced chain, because the replaced Ethereum and OP forks
+    /// change which fee parameters [`Self::base_fee_params_at_timestamp`] selects (through Canyon)
+    /// and the Ecotone, Holocene and Jovian answers that environment derivation reads.
     #[cfg(feature = "evm")]
     pub fn with_fixed_spec(self, spec: mega_evm::MegaSpecId) -> Self {
         let mut hardforks = MegaHardforkConfig::new()
