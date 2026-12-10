@@ -135,6 +135,7 @@ where
 
     /// [`Self::create_executor`], returning the configuration error of
     /// [`MegaBlockExecutor::try_new`] instead of panicking on it.
+    #[allow(clippy::type_complexity)]
     pub fn try_create_executor<'a, DB>(
         &self,
         db: &'a mut State<DB>,
@@ -162,6 +163,7 @@ where
 
     /// [`Self::create_executor_with_inspector`], returning the configuration error of
     /// [`MegaBlockExecutor::try_new`] instead of panicking on it.
+    #[allow(clippy::type_complexity)]
     pub fn try_create_executor_with_inspector<'a, DB, I>(
         &self,
         db: &'a mut State<DB>,
