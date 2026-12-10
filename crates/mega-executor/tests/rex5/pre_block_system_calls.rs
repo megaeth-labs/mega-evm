@@ -65,10 +65,7 @@ impl BucketHasher for SingleBucketHasher {
 }
 
 fn sequencer_registry_config() -> SequencerRegistryConfig {
-    SequencerRegistryConfig {
-        rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-        rex5_initial_admin: BOOTSTRAP_ADMIN,
-    }
+    SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap()
 }
 
 fn create_evm_env(spec: MegaSpecId, gas_limit: u64) -> EvmEnv<MegaSpecId> {
@@ -86,7 +83,7 @@ fn create_evm_env(spec: MegaSpecId, gas_limit: u64) -> EvmEnv<MegaSpecId> {
 fn rex5_chain_spec() -> MegaHardforkConfig {
     MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config())
+        .with_sequencer_registry(sequencer_registry_config())
 }
 
 fn rex4_chain_spec() -> MegaHardforkConfig {

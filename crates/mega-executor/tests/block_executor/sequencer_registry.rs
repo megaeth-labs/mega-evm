@@ -41,10 +41,7 @@ const BOOTSTRAP_ADMIN: Address = address!("0x50000000000000000000000000000000000
 const NEW_ADMIN: Address = address!("0x6000000000000000000000000000000000000006");
 
 fn sequencer_registry_config() -> SequencerRegistryConfig {
-    SequencerRegistryConfig {
-        rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-        rex5_initial_admin: BOOTSTRAP_ADMIN,
-    }
+    SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap()
 }
 
 fn create_evm_env() -> EvmEnv<MegaSpecId> {
@@ -117,7 +114,7 @@ fn test_bootstrap_block_resolves_system_address() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -152,7 +149,7 @@ fn test_system_tx_uses_resolved_system_address() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -218,7 +215,7 @@ fn test_system_address_change() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -300,7 +297,7 @@ fn test_sequencer_change_does_not_affect_system_address() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -396,7 +393,7 @@ fn test_dual_change_in_same_block() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -465,7 +462,7 @@ fn test_pending_not_yet_due_is_noop() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -499,7 +496,8 @@ fn test_missing_sequencer_sequencer_registry_config_errors() {
     let mut state = State::builder().with_database(&mut db).build();
     let external_envs = TestExternalEnvs::<Infallible>::new();
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
-    // Activate Rex5 but deliberately omit .with_params(SequencerRegistryConfig { ... }).
+    // Activate Rex5 but deliberately omit .with_sequencer_registry(SequencerRegistryConfig { ...
+    // }).
     let chain_spec =
         MegaHardforkConfig::default().with(MegaHardfork::Rex5, ForkCondition::Timestamp(0));
     let receipt_builder = OpAlloyReceiptBuilder::default();
@@ -563,7 +561,7 @@ fn test_admin_handoff_via_block_executor() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);
@@ -634,7 +632,7 @@ fn test_registry_validation_failure_is_a_block_validation_error() {
         MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let chain_spec = MegaHardforkConfig::default()
         .with_all_activated_through(Some(MegaHardfork::Rex6))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
     let block_ctx = MegaBlockExecutionCtx::new(
@@ -671,7 +669,7 @@ fn test_registry_database_failure_is_an_internal_error_with_the_db_cause() {
         MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
     let block_ctx = MegaBlockExecutionCtx::new(

@@ -1,3 +1,4 @@
+use core::num::NonZeroU64;
 use std::format;
 
 use alloy_eips::eip1559::BaseFeeParams;
@@ -9,7 +10,7 @@ use mega_hardforks::{
 use serde_json::Value;
 
 use mega_hardforks::{
-    MegaHardfork, MegaHardforks, ScheduleError, SequencerRegistryConfig,
+    MegaHardfork, MegaHardforks, ParamsError, ScheduleError, SequencerRegistryConfig,
     SequencerRegistryRex6Config,
 };
 
@@ -55,15 +56,20 @@ fn assert_mega_config(chain: &ChainConfig, expected: &Value, case: &str) {
         assert_eq!(chain.mega_fork_activation(fork), activation, "{case}/{key}");
     }
 
-    let rex5 = expected["rex5Time"].as_u64().map(|_| SequencerRegistryConfig {
-        rex5_initial_sequencer: parse_address(&expected["rex5InitialSequencer"]),
-        rex5_initial_admin: parse_address(&expected["rex5InitialAdmin"]),
+    let rex5 = expected["rex5Time"].as_u64().map(|_| {
+        SequencerRegistryConfig::new(
+            parse_address(&expected["rex5InitialSequencer"]),
+            parse_address(&expected["rex5InitialAdmin"]),
+        )
+        .unwrap()
     });
-    let rex6 = expected["rex6Time"].as_u64().map(|_| SequencerRegistryRex6Config {
-        rex6_min_rotation_delay: expected["rex6MinRotationDelay"].as_u64().unwrap(),
+    let rex6 = expected["rex6Time"].as_u64().map(|_| {
+        SequencerRegistryRex6Config::new(
+            NonZeroU64::new(expected["rex6MinRotationDelay"].as_u64().unwrap()).unwrap(),
+        )
     });
-    assert_eq!(chain.fork_params::<SequencerRegistryConfig>(), rex5.as_ref(), "{case}");
-    assert_eq!(chain.fork_params::<SequencerRegistryRex6Config>(), rex6.as_ref(), "{case}");
+    assert_eq!(chain.sequencer_registry_config(), rex5.as_ref(), "{case}");
+    assert_eq!(chain.sequencer_registry_rex6_config(), rex6.as_ref(), "{case}");
 }
 
 fn parse_address(value: &Value) -> Address {
@@ -426,23 +432,23 @@ fn test_genesis_rejects_missing_or_malformed_registry_bootstrap_fields() {
 
 #[test]
 fn test_genesis_rejects_zero_registry_bootstrap_values() {
-    for (json, fork, field) in [
+    for (json, fork, error) in [
         (
             fixture!("rex5-bootstrap-zero-sequencer").as_slice(),
             MegaHardfork::Rex5,
-            "initial_sequencer",
+            ParamsError::ZeroInitialSequencer,
         ),
-        (fixture!("rex5-bootstrap-zero-admin"), MegaHardfork::Rex5, "initial_admin"),
-        (fixture!("rex6-bootstrap-zero"), MegaHardfork::Rex6, "min_rotation_delay"),
+        (fixture!("rex5-bootstrap-zero-admin"), MegaHardfork::Rex5, ParamsError::ZeroInitialAdmin),
+        (fixture!("rex6-bootstrap-zero"), MegaHardfork::Rex6, ParamsError::ZeroMinRotationDelay),
     ] {
         let result = ChainConfig::from_genesis_json(json);
 
         assert!(
             matches!(
-                result, Err(GenesisError::InvalidParams { fork: actual, ref source })
-                    if actual == fork && source.message.contains(field)
+                result, Err(GenesisError::InvalidParams { fork: actual, source })
+                    if actual == fork && source == error
             ),
-            "{field}: {result:?}"
+            "{error:?}: {result:?}"
         );
     }
 }

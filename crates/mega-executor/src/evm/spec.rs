@@ -1,6 +1,8 @@
 //! The fork → spec mapping, the unknown-chain fallback schedule, and the compile-time checks that
 //! tie the hardfork ladder to the spec ladder.
 
+use core::num::NonZeroU64;
+
 use alloy_primitives::BlockTimestamp;
 use mega_evm::{MegaSpecId, MEGA_SYSTEM_ADDRESS};
 use mega_hardforks::{
@@ -123,11 +125,15 @@ const _: () = assert!(
 pub fn all_activated_hardforks() -> MegaHardforkConfig {
     MegaHardforkConfig::new()
         .with_all_activated_through(Some(MegaHardfork::Rex6))
-        .with_params(SequencerRegistryConfig {
-            rex5_initial_sequencer: MEGA_SYSTEM_ADDRESS,
-            rex5_initial_admin: MEGA_SYSTEM_ADDRESS,
-        })
-        .with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 1 })
+        .with_sequencer_registry(
+            const {
+                match SequencerRegistryConfig::new(MEGA_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS) {
+                    Ok(params) => params,
+                    Err(_) => panic!("MEGA_SYSTEM_ADDRESS is non-zero"),
+                }
+            },
+        )
+        .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(NonZeroU64::MIN))
 }
 
 /// Returns the canonical hardfork schedule for a chain ID.
@@ -444,14 +450,14 @@ mod tests {
             let mut config =
                 MegaHardforkConfig::default().with_all_activated_through(spec_id_to_hardfork(spec));
             if spec.is_enabled(MegaSpecId::REX5) {
-                config = config.with_params(SequencerRegistryConfig {
-                    rex5_initial_sequencer: MEGA_SYSTEM_ADDRESS,
-                    rex5_initial_admin: MEGA_SYSTEM_ADDRESS,
-                });
+                config = config.with_sequencer_registry(
+                    SequencerRegistryConfig::new(MEGA_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS).unwrap(),
+                );
             }
             if spec.is_enabled(MegaSpecId::REX6) {
-                config =
-                    config.with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 1 });
+                config = config.with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+                    NonZeroU64::MIN,
+                ));
             }
             assert_eq!(config.validate_schedule(), Ok(()), "{spec:?} rung must validate");
         }
@@ -492,10 +498,9 @@ mod tests {
 
         let rex6_no_params = MegaHardforkConfig::default()
             .with_all_activated_through(Some(MegaHardfork::Rex6))
-            .with_params(SequencerRegistryConfig {
-                rex5_initial_sequencer: MEGA_SYSTEM_ADDRESS,
-                rex5_initial_admin: MEGA_SYSTEM_ADDRESS,
-            });
+            .with_sequencer_registry(
+                SequencerRegistryConfig::new(MEGA_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS).unwrap(),
+            );
         assert_eq!(
             rex6_no_params.validate_schedule(),
             Err(ScheduleError::MissingParams {
@@ -537,8 +542,8 @@ mod tests {
         assert_eq!(spec_id_at(&hf, 1787626799), MegaSpecId::REX5);
         assert_eq!(spec_id_at(&hf, 1787626800), MegaSpecId::REX6);
         // Rex5 carries the SequencerRegistryConfig, Rex6 the SequencerRegistryRex6Config.
-        assert!(hf.fork_params::<SequencerRegistryConfig>().is_some());
-        assert!(hf.fork_params::<SequencerRegistryRex6Config>().is_some());
+        assert!(hf.sequencer_registry_config().is_some());
+        assert!(hf.sequencer_registry_rex6_config().is_some());
     }
 
     #[test]
@@ -552,8 +557,8 @@ mod tests {
         assert_eq!(spec_id_at(&hf, 1786330799), MegaSpecId::REX5);
         assert_eq!(spec_id_at(&hf, 1786330800), MegaSpecId::REX6);
         // Rex5 carries the SequencerRegistryConfig, Rex6 the SequencerRegistryRex6Config.
-        assert!(hf.fork_params::<SequencerRegistryConfig>().is_some());
-        assert!(hf.fork_params::<SequencerRegistryRex6Config>().is_some());
+        assert!(hf.sequencer_registry_config().is_some());
+        assert!(hf.sequencer_registry_rex6_config().is_some());
     }
 
     #[test]
@@ -581,9 +586,9 @@ mod tests {
             // Rex6 is the terminal spec on both chains, at any later timestamp.
             assert_eq!(spec_id_at(&hf, u64::MAX), MegaSpecId::REX6);
             let params = hf
-                .fork_params::<SequencerRegistryRex6Config>()
+                .sequencer_registry_rex6_config()
                 .expect("canonical schedules must carry a SequencerRegistryRex6Config");
-            assert_eq!(params.rex6_min_rotation_delay, 21600);
+            assert_eq!(params.min_rotation_delay().get(), 21600);
         }
     }
 
@@ -594,17 +599,17 @@ mod tests {
         let hf = hardfork_schedule(999_999);
         assert_eq!(spec_id_at(&hf, 0), MegaSpecId::REX6);
         let params = hf
-            .fork_params::<SequencerRegistryConfig>()
+            .sequencer_registry_config()
             .expect("fallback schedule must carry a SequencerRegistryConfig");
-        assert_eq!(params.rex5_initial_sequencer, MEGA_SYSTEM_ADDRESS);
-        assert_eq!(params.rex5_initial_admin, MEGA_SYSTEM_ADDRESS);
+        assert_eq!(params.initial_sequencer(), MEGA_SYSTEM_ADDRESS);
+        assert_eq!(params.initial_admin(), MEGA_SYSTEM_ADDRESS);
         // Rex6 is also active at genesis in the fallback, and the v2.0.0 registry
         // deploy fails pre-block without a SequencerRegistryRex6Config — without
         // this, every unknown-chain block aborts before the registry can deploy.
         let rex6_params = hf
-            .fork_params::<SequencerRegistryRex6Config>()
+            .sequencer_registry_rex6_config()
             .expect("fallback schedule must carry a SequencerRegistryRex6Config");
-        assert!(rex6_params.rex6_min_rotation_delay > 0);
+        assert_eq!(rex6_params.min_rotation_delay(), NonZeroU64::MIN);
     }
 
     /// The fallback rung is pinned, not inherited from [`MegaSpecId::default`].

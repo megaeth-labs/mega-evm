@@ -1,6 +1,7 @@
 //! Genesis configuration decoding and validation.
 
 use alloc::{collections::BTreeMap, string::String};
+use core::num::NonZeroU64;
 
 use alloy_eips::eip1559::BaseFeeParams;
 use alloy_primitives::{Address, U256};
@@ -13,8 +14,8 @@ use serde_json::Value;
 
 use super::{BaseFeeParamsKind, ChainConfig, MIN_BASE_FEE};
 use mega_hardforks::{
-    HardforkParams, HardforkParamsError, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    ScheduleError, SequencerRegistryConfig, SequencerRegistryRex6Config,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks, ParamsError, ScheduleError,
+    SequencerRegistryConfig, SequencerRegistryRex6Config,
 };
 
 /// A genesis configuration could not be loaded.
@@ -71,7 +72,7 @@ pub enum GenesisError {
         fork: MegaHardfork,
         /// The violated invariant.
         #[source]
-        source: HardforkParamsError,
+        source: ParamsError,
     },
     /// The schedule violates the `MegaETH` fork ladder.
     #[error(transparent)]
@@ -238,15 +239,19 @@ fn load_bootstrap(
     if hardforks.mega_fork_activation(MegaHardfork::Rex5) != ForkCondition::Never {
         let Rex5Params { rex5_initial_sequencer, rex5_initial_admin } =
             deserialize_bootstrap(fields, MegaHardfork::Rex5)?;
-        hardforks = add_params(
-            hardforks,
-            SequencerRegistryConfig { rex5_initial_sequencer, rex5_initial_admin },
-        )?;
+        let params = SequencerRegistryConfig::new(rex5_initial_sequencer, rex5_initial_admin)
+            .map_err(|source| GenesisError::InvalidParams { fork: MegaHardfork::Rex5, source })?;
+        hardforks = hardforks.with_sequencer_registry(params);
     }
     if hardforks.mega_fork_activation(MegaHardfork::Rex6) != ForkCondition::Never {
         let Rex6Params { rex6_min_rotation_delay } =
             deserialize_bootstrap(fields, MegaHardfork::Rex6)?;
-        hardforks = add_params(hardforks, SequencerRegistryRex6Config { rex6_min_rotation_delay })?;
+        let delay =
+            NonZeroU64::new(rex6_min_rotation_delay).ok_or(GenesisError::InvalidParams {
+                fork: MegaHardfork::Rex6,
+                source: ParamsError::ZeroMinRotationDelay,
+            })?;
+        hardforks = hardforks.with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(delay));
     }
     Ok(hardforks)
 }
@@ -262,14 +267,6 @@ fn deserialize_bootstrap<'a, T: Deserialize<'a>>(
         fork,
         message: alloc::string::ToString::to_string(&error),
     })
-}
-
-fn add_params<P: HardforkParams>(
-    hardforks: MegaHardforkConfig,
-    params: P,
-) -> Result<MegaHardforkConfig, GenesisError> {
-    params.validate().map_err(|source| GenesisError::InvalidParams { fork: P::FORK, source })?;
-    Ok(hardforks.with_params(params))
 }
 
 fn load_eth_and_op_schedule(

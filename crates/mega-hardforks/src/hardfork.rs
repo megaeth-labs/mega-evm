@@ -7,8 +7,8 @@ use alloy_hardforks::{
 use alloy_op_hardforks::{OpHardfork, OpHardforks};
 use alloy_primitives::{BlockTimestamp, U256};
 use auto_impl::auto_impl;
-use core::{any::Any, str::FromStr};
-use std::{boxed::Box, sync::Arc, vec::Vec};
+use core::str::FromStr;
+use std::{boxed::Box, vec::Vec};
 
 use crate::{SequencerRegistryConfig, SequencerRegistryRex6Config};
 
@@ -132,33 +132,6 @@ const _: () = assert!(
     "MegaHardfork::VARIANTS must list the forks in declaration order"
 );
 
-/// Validation error returned by [`HardforkParams::validate`].
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::Error)]
-#[display("{message}")]
-pub struct HardforkParamsError {
-    /// Human-readable description of the invalid field or invariant.
-    pub message: std::string::String,
-}
-
-/// Marker trait for per-fork parameters.
-///
-/// Each params type is pinned to exactly one [`MegaHardfork`] variant via `FORK`.
-/// This lets [`MegaHardforks::fork_params`] return a typed reference without
-/// requiring the caller to specify the fork separately.
-pub trait HardforkParams: Any + core::fmt::Debug + Send + Sync {
-    /// The hardfork this params type belongs to.
-    const FORK: MegaHardfork;
-
-    /// Validates construction-time invariants (no cross-fork context required).
-    ///
-    /// Called by [`MegaHardforkConfig::with_params`] so misconfiguration is caught
-    /// at chain-config load time rather than at the first block where the fork activates.
-    /// The default implementation accepts any value.
-    fn validate(&self) -> Result<(), HardforkParamsError> {
-        Ok(())
-    }
-}
-
 /// Extends [`OpHardforks`] with `MegaETH` helper methods.
 ///
 /// Declaration order is the ladder: [`hardfork`](Self::hardfork) — the latest activated fork —
@@ -178,19 +151,13 @@ pub trait MegaHardforks: OpHardforks {
     /// [`ForkCondition::Never`].
     fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition;
 
-    /// Returns a type-erased reference to per-fork parameters, if configured.
-    ///
-    /// Most forks carry no parameters and the default implementation returns `None`.
-    fn fork_params_any(&self, _fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        None
-    }
+    /// The `SequencerRegistry` bootstrap seeded when [`MegaHardfork::Rex5`] activates, if
+    /// configured.
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig>;
 
-    /// Returns a typed reference to per-fork parameters.
-    ///
-    /// `P::FORK` identifies the fork. Returns `None` if the fork has no params configured.
-    fn fork_params<P: HardforkParams>(&self) -> Option<&P> {
-        self.fork_params_any(P::FORK)?.downcast_ref::<P>()
-    }
+    /// The `SequencerRegistry` rotation-hardening parameters seeded when [`MegaHardfork::Rex6`]
+    /// activates, if configured.
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config>;
 
     /// Returns the current `MegaHardfork` active at the given timestamp.
     ///
@@ -319,8 +286,8 @@ pub trait MegaHardforks: OpHardforks {
     /// - Per-fork parameters required by a scheduled fork are present (`Rex5` requires
     ///   [`SequencerRegistryConfig`](crate::SequencerRegistryConfig), `Rex6` requires
     ///   [`SequencerRegistryRex6Config`](crate::SequencerRegistryRex6Config)). This surfaces a
-    ///   missing config at load time rather than at the first block of the fork. A new
-    ///   [`HardforkParams`] type must be registered here.
+    ///   missing config at load time rather than at the first block of the fork. A new params type
+    ///   must be registered here.
     fn validate_schedule(&self) -> Result<(), ScheduleError> {
         let scheduled =
             |fork: MegaHardfork| self.mega_fork_activation(fork) != ForkCondition::Never;
@@ -357,16 +324,13 @@ pub trait MegaHardforks: OpHardforks {
             }
         }
 
-        if scheduled(MegaHardfork::Rex5) && self.fork_params::<SequencerRegistryConfig>().is_none()
-        {
+        if scheduled(MegaHardfork::Rex5) && self.sequencer_registry_config().is_none() {
             return Err(ScheduleError::MissingParams {
                 fork: MegaHardfork::Rex5,
                 params: "SequencerRegistryConfig",
             });
         }
-        if scheduled(MegaHardfork::Rex6) &&
-            self.fork_params::<SequencerRegistryRex6Config>().is_none()
-        {
+        if scheduled(MegaHardfork::Rex6) && self.sequencer_registry_rex6_config().is_none() {
             return Err(ScheduleError::MissingParams {
                 fork: MegaHardfork::Rex6,
                 params: "SequencerRegistryRex6Config",
@@ -420,17 +384,16 @@ pub enum ScheduleError {
     },
 }
 
-/// A single fork entry: identity, activation condition, and optional per-fork parameters.
+/// A single fork entry: identity and activation condition.
 #[derive(Debug)]
 struct ForkEntry {
     fork: Box<dyn Hardfork>,
     condition: ForkCondition,
-    params: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Clone for ForkEntry {
     fn clone(&self) -> Self {
-        Self { fork: self.fork.clone(), condition: self.condition, params: self.params.clone() }
+        Self { fork: self.fork.clone(), condition: self.condition }
     }
 }
 
@@ -438,11 +401,15 @@ impl Clone for ForkEntry {
 /// includes all hardforks before and including Optimism Isthmus. Optimism Isthmus is the hardfork
 /// where `MegaETH` is established.
 ///
-/// Per-fork parameters (e.g., [`SequencerRegistryConfig`](crate::SequencerRegistryConfig)) are
-/// embedded in the corresponding fork entry via [`with_params`](Self::with_params).
+/// Per-fork parameters ([`SequencerRegistryConfig`], [`SequencerRegistryRex6Config`]) are held
+/// next to the activations and attached with
+/// [`with_sequencer_registry`](Self::with_sequencer_registry) and
+/// [`with_sequencer_registry_rex6`](Self::with_sequencer_registry_rex6).
 #[derive(Debug, Clone)]
 pub struct MegaHardforkConfig {
     entries: Vec<ForkEntry>,
+    sequencer_registry: Option<SequencerRegistryConfig>,
+    sequencer_registry_rex6: Option<SequencerRegistryRex6Config>,
 }
 
 impl Default for MegaHardforkConfig {
@@ -459,12 +426,10 @@ where
     fn from(iter: I) -> Self {
         Self {
             entries: iter
-                .map(|(h, c)| ForkEntry {
-                    fork: Box::new(h) as Box<dyn Hardfork>,
-                    condition: c,
-                    params: None,
-                })
+                .map(|(h, c)| ForkEntry { fork: Box::new(h) as Box<dyn Hardfork>, condition: c })
                 .collect(),
+            sequencer_registry: None,
+            sequencer_registry_rex6: None,
         }
     }
 }
@@ -509,8 +474,10 @@ impl MegaHardforkConfig {
         Self {
             entries: forks
                 .into_iter()
-                .map(|(fork, condition)| ForkEntry { fork, condition, params: None })
+                .map(|(fork, condition)| ForkEntry { fork, condition })
                 .collect(),
+            sequencer_registry: None,
+            sequencer_registry_rex6: None,
         }
     }
 
@@ -529,12 +496,13 @@ impl MegaHardforkConfig {
     /// resolved fork, the leftover later forks also keep the schedule high, so every pre-block
     /// setup gate below them stays open.
     ///
-    /// The *activations* in the result are a function of `fork` alone, not of what the config
-    /// held before: a later fork already registered is removed rather than left in place, so the
-    /// resolved fork does not depend on builder call order. Per-fork params are the exception:
-    /// params on a kept fork are preserved, while params on a removed fork are dropped with its
-    /// entry and are not restored by a later climb back up — re-attach them with
-    /// [`with_params`](Self::with_params).
+    /// The activations in the result are a function of `fork` alone, not of what the config held
+    /// before: a later fork already registered is removed rather than left in place, so the
+    /// resolved fork does not depend on builder call order. Per-fork params are chain data, not
+    /// activations, and are kept as they are: params of a fork the result leaves unscheduled are
+    /// never read, since block execution reads them only once their fork is reached and
+    /// [`validate_schedule`](MegaHardforks::validate_schedule) requires them only for scheduled
+    /// forks.
     ///
     /// Alias forks sit on their own rungs above their base (`MiniRex1`/`MiniRex2` above
     /// `MiniRex`), so climbing through a rung includes everything below it — aliases and
@@ -550,26 +518,19 @@ impl MegaHardforkConfig {
         self
     }
 
-    /// Attaches per-fork parameters to the entry identified by `P::FORK`.
-    ///
-    /// The fork must already exist in the config (via [`with`](Self::with) or default).
-    /// Panics if the fork is not found or if `params.validate()` returns an error.
-    pub fn with_params<P: HardforkParams>(mut self, params: P) -> Self {
-        if let Err(e) = params.validate() {
-            panic!("Invalid params for fork {:?}: {}", P::FORK, e.message,);
-        }
-        let entry =
-            self.entries.iter_mut().find(|e| e.fork.name() == P::FORK.name()).unwrap_or_else(
-                || {
-                    panic!(
-                        "Cannot attach params to fork {:?}: fork not registered in config. \
-                     Call .with({:?}, condition) first.",
-                        P::FORK,
-                        P::FORK,
-                    )
-                },
-            );
-        entry.params = Some(Arc::new(params));
+    /// Sets the `SequencerRegistry` bootstrap seeded when [`MegaHardfork::Rex5`] activates.
+    pub const fn with_sequencer_registry(mut self, params: SequencerRegistryConfig) -> Self {
+        self.sequencer_registry = Some(params);
+        self
+    }
+
+    /// Sets the `SequencerRegistry` rotation-hardening parameters seeded when
+    /// [`MegaHardfork::Rex6`] activates.
+    pub const fn with_sequencer_registry_rex6(
+        mut self,
+        params: SequencerRegistryRex6Config,
+    ) -> Self {
+        self.sequencer_registry_rex6 = Some(params);
         self
     }
 
@@ -584,8 +545,7 @@ impl MegaHardforkConfig {
     /// This narrows an idiom, not a capability: [`with`](Self::with) with
     /// [`ForkCondition::Never`] produces the same unregistered fork, and must stay public because
     /// the canonical schedules use it for exactly that (testnet's `MiniRex1` / `MiniRex2` never
-    /// activate). Writing a gap that way is at least visibly deliberate, and it keeps the entry
-    /// so [`with_params`](Self::with_params) can still attach to it.
+    /// activate). Writing a gap that way is at least visibly deliberate.
     fn without(mut self, hardfork: MegaHardfork) -> Self {
         self.entries.retain(|e| e.fork.name() != hardfork.name());
         self
@@ -597,14 +557,14 @@ impl MegaHardforkConfig {
         self
     }
 
-    /// Inserts a new hardfork into the configuration. If the hardfork is already present, it will
-    /// be overwritten (condition updated, params preserved).
+    /// Inserts a new hardfork into the configuration. If the hardfork is already present, its
+    /// condition is overwritten.
     pub fn insert(&mut self, hardfork: impl Hardfork, condition: ForkCondition) {
         let index = self.entries.iter().position(|e| e.fork.name() == hardfork.name());
         if let Some(index) = index {
             self.entries[index].condition = condition;
         } else {
-            self.entries.push(ForkEntry { fork: Box::new(hardfork), condition, params: None });
+            self.entries.push(ForkEntry { fork: Box::new(hardfork), condition });
         }
     }
 
@@ -640,15 +600,18 @@ impl MegaHardforks for MegaHardforkConfig {
         }
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        self.entries.iter().find(|e| e.fork.name() == fork.name()).and_then(|e| e.params.as_deref())
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+        self.sequencer_registry.as_ref()
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        self.sequencer_registry_rex6.as_ref()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SequencerRegistryConfig;
 
     /// `name`, `Hardfork::name`, `Display` and `FromStr` agree with the variant identifiers, and
     /// parsing ignores case.
@@ -717,7 +680,8 @@ mod tests {
         );
         assert_eq!(config.op_fork_activation(OpHardfork::Isthmus), ForkCondition::Timestamp(0));
         assert_eq!(config.mega_fork_activation(MegaHardfork::MiniRex), ForkCondition::Never);
-        assert!(config.fork_params::<SequencerRegistryConfig>().is_none());
+        assert!(config.sequencer_registry_config().is_none());
+        assert!(config.sequencer_registry_rex6_config().is_none());
     }
 
     #[test]
@@ -764,67 +728,54 @@ mod tests {
     }
 
     #[test]
-    fn test_fork_params_typed_access() {
-        let params = SequencerRegistryConfig {
-            rex5_initial_sequencer: alloy_primitives::address!(
-                "0x2222222222222222222222222222222222222222"
-            ),
-            rex5_initial_admin: alloy_primitives::address!(
-                "0x3333333333333333333333333333333333333333"
-            ),
-        };
+    fn test_params_are_returned_as_attached() {
+        let rex5 = SequencerRegistryConfig::new(
+            alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
+            alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
+        )
+        .unwrap();
+        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(7).unwrap());
 
         let config = MegaHardforkConfig::default()
             .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-            .with_params(params.clone());
+            .with_sequencer_registry(rex5)
+            .with_sequencer_registry_rex6(rex6);
 
-        let retrieved = config
-            .fork_params::<SequencerRegistryConfig>()
-            .expect("should have SequencerRegistryConfig");
-        assert_eq!(retrieved, &params);
+        assert_eq!(config.sequencer_registry_config(), Some(&rex5));
+        assert_eq!(config.sequencer_registry_rex6_config(), Some(&rex6));
     }
 
     #[test]
-    fn test_fork_params_none_when_not_configured() {
+    fn test_params_are_absent_until_attached() {
         let config =
             MegaHardforkConfig::default().with(MegaHardfork::Rex5, ForkCondition::Timestamp(0));
 
-        assert!(config.fork_params::<SequencerRegistryConfig>().is_none());
+        assert!(config.sequencer_registry_config().is_none());
+        assert!(config.sequencer_registry_rex6_config().is_none());
     }
 
+    /// Params are chain data, not activations: lowering the ladder below their forks keeps them,
+    /// and climbing back up needs no re-attachment.
     #[test]
-    fn test_default_validate_accepts_any_value() {
-        #[derive(Debug)]
-        struct NullParams;
+    fn test_with_all_activated_through_keeps_params() {
+        let rex5 = SequencerRegistryConfig::new(
+            alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
+            alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
+        )
+        .unwrap();
+        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(7).unwrap());
+        let full = MegaHardforkConfig::default()
+            .with_all_activated()
+            .with_sequencer_registry(rex5)
+            .with_sequencer_registry_rex6(rex6);
 
-        impl HardforkParams for NullParams {
-            const FORK: MegaHardfork = MegaHardfork::Rex4;
-        }
+        let lowered = full.with_all_activated_through(Some(MegaHardfork::Rex4));
+        assert_eq!(lowered.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
+        assert_eq!(lowered.sequencer_registry_config(), Some(&rex5));
+        assert_eq!(lowered.sequencer_registry_rex6_config(), Some(&rex6));
 
-        assert!(NullParams.validate().is_ok());
-    }
-
-    #[test]
-    fn test_hardfork_params_error_display() {
-        let e = HardforkParamsError { message: "something went wrong".into() };
-        assert_eq!(e.to_string(), "something went wrong");
-    }
-
-    #[test]
-    #[should_panic(expected = "Invalid params for fork")]
-    fn test_with_params_panics_on_validation_error() {
-        #[derive(Debug)]
-        struct AlwaysErrParams;
-
-        impl HardforkParams for AlwaysErrParams {
-            const FORK: MegaHardfork = MegaHardfork::Rex4;
-
-            fn validate(&self) -> Result<(), HardforkParamsError> {
-                Err(HardforkParamsError { message: "intentional test error".into() })
-            }
-        }
-
-        MegaHardforkConfig::default().with_all_activated().with_params(AlwaysErrParams);
+        let climbed = lowered.with_all_activated();
+        assert_eq!(climbed.validate_schedule(), Ok(()));
     }
 
     /// A partial ladder is executable (position-gated setup stays additive) but not a valid
@@ -833,7 +784,9 @@ mod tests {
     fn test_validate_schedule_rejects_skipped_rungs() {
         let hf = MegaHardforkConfig::new()
             .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0))
-            .with_params(SequencerRegistryRex6Config { rex6_min_rotation_delay: 1 });
+            .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+                core::num::NonZeroU64::new(1).unwrap(),
+            ));
 
         assert_eq!(
             hf.validate_schedule(),

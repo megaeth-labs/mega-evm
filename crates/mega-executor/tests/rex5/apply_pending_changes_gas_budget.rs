@@ -87,10 +87,7 @@ impl BucketHasher for SingleBucketHasher {
 }
 
 fn sequencer_registry_config() -> SequencerRegistryConfig {
-    SequencerRegistryConfig {
-        rex5_initial_sequencer: BOOTSTRAP_SEQUENCER,
-        rex5_initial_admin: BOOTSTRAP_ADMIN,
-    }
+    SequencerRegistryConfig::new(BOOTSTRAP_SEQUENCER, BOOTSTRAP_ADMIN).unwrap()
 }
 
 fn create_evm_env(gas_limit: u64) -> EvmEnv<MegaSpecId> {
@@ -178,7 +175,7 @@ fn test_rex5_apply_pending_changes_succeeds_under_heavy_storage_gas() {
     let evm_factory = MegaEvmFactory::new().with_external_env_factory(heavy_external_envs());
     let chain_spec = MegaHardforkConfig::default()
         .with(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
-        .with_params(sequencer_registry_config());
+        .with_sequencer_registry(sequencer_registry_config());
     let receipt_builder = OpAlloyReceiptBuilder::default();
     let block_executor_factory =
         MegaBlockExecutorFactory::new(chain_spec, evm_factory, receipt_builder);

@@ -1,11 +1,10 @@
-use core::any::Any;
-
 use mega_evm::MegaSpecId;
 use mega_executor::hardfork_to_spec_id;
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::{EthereumHardforks, OpHardfork, OpHardforks},
-    MegaHardfork, MegaHardforkConfig, MegaHardforks,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks, SequencerRegistryConfig,
+    SequencerRegistryRex6Config,
 };
 
 /// Fixed hardfork configuration for replay
@@ -31,10 +30,6 @@ impl<'a> FixedHardfork<'a> {
     }
 
     /// Delegates per-fork parameter lookups to `config` while activation stays fixed.
-    ///
-    /// The delegation is wholesale rather than per parameter type: a parameter query carries no
-    /// activation check, so forwarding the whole lookup keeps every parameter type reachable —
-    /// including ones added later, which a hand-listed forwarding would silently drop.
     pub fn with_params_from(self, config: &'a MegaHardforkConfig) -> Self {
         Self { params: Some(config), ..self }
     }
@@ -70,8 +65,12 @@ impl MegaHardforks for FixedHardfork<'_> {
         }
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        self.params?.fork_params_any(fork)
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+        self.params?.sequencer_registry_config()
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        self.params?.sequencer_registry_rex6_config()
     }
 }
 
@@ -79,7 +78,7 @@ impl MegaHardforks for FixedHardfork<'_> {
 mod tests {
     use super::*;
     use mega_executor::{hardfork_schedule, spec_id_at};
-    use mega_hardforks::{SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID};
+    use mega_hardforks::MAINNET_CHAIN_ID;
 
     /// A chain configuration carrying both parameter types, so the delegation can be checked for a
     /// type the published schedules do not (yet) attach.
@@ -134,8 +133,8 @@ mod tests {
     #[test]
     fn test_bare_fixed_hardfork_has_no_params() {
         let fixed = FixedHardfork::new(MegaSpecId::REX6);
-        assert!(fixed.fork_params::<SequencerRegistryConfig>().is_none());
-        assert!(fixed.fork_params::<SequencerRegistryRex6Config>().is_none());
+        assert!(fixed.sequencer_registry_config().is_none());
+        assert!(fixed.sequencer_registry_rex6_config().is_none());
     }
 
     /// With a parameter source, lookups return the source's values verbatim — for every parameter
@@ -145,16 +144,10 @@ mod tests {
         let chain = config_with_all_params();
         let fixed = FixedHardfork::new(MegaSpecId::REX6).with_params_from(&chain);
 
-        assert_eq!(
-            fixed.fork_params::<SequencerRegistryConfig>(),
-            chain.fork_params::<SequencerRegistryConfig>(),
-        );
-        assert_eq!(
-            fixed.fork_params::<SequencerRegistryRex6Config>(),
-            chain.fork_params::<SequencerRegistryRex6Config>(),
-        );
-        assert!(fixed.fork_params::<SequencerRegistryConfig>().is_some());
-        assert!(fixed.fork_params::<SequencerRegistryRex6Config>().is_some());
+        assert_eq!(fixed.sequencer_registry_config(), chain.sequencer_registry_config(),);
+        assert_eq!(fixed.sequencer_registry_rex6_config(), chain.sequencer_registry_rex6_config(),);
+        assert!(fixed.sequencer_registry_config().is_some());
+        assert!(fixed.sequencer_registry_rex6_config().is_some());
     }
 
     /// The mainnet schedule's Rex5 parameters survive the swap: this is what keeps a Rex5+
@@ -164,11 +157,8 @@ mod tests {
         let chain = hardfork_schedule(MAINNET_CHAIN_ID);
         let fixed = FixedHardfork::new(MegaSpecId::REX5).with_params_from(&chain);
 
-        assert_eq!(
-            fixed.fork_params::<SequencerRegistryConfig>(),
-            chain.fork_params::<SequencerRegistryConfig>(),
-        );
-        assert!(fixed.fork_params::<SequencerRegistryConfig>().is_some());
+        assert_eq!(fixed.sequencer_registry_config(), chain.sequencer_registry_config(),);
+        assert!(fixed.sequencer_registry_config().is_some());
     }
 
     /// Parameter lookups do not consult activation: a parameter attached to a fork the fixed spec
@@ -180,6 +170,6 @@ mod tests {
         let fixed = FixedHardfork::new(MegaSpecId::EQUIVALENCE).with_params_from(&chain);
 
         assert_eq!(fixed.mega_fork_activation(MegaHardfork::Rex5), ForkCondition::Never);
-        assert!(fixed.fork_params::<SequencerRegistryConfig>().is_some());
+        assert!(fixed.sequencer_registry_config().is_some());
     }
 }

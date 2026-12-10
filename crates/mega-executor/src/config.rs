@@ -1,7 +1,5 @@
 //! Chain identity, fork activations, and base-fee policy.
 
-use core::any::Any;
-
 use alloy_eips::eip1559::BaseFeeParams;
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, EthereumHardforks, ForkCondition},
@@ -10,7 +8,7 @@ use mega_hardforks::{
 
 use mega_hardforks::{
     mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
+    SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
 };
 
 #[cfg(feature = "genesis")]
@@ -132,7 +130,11 @@ impl MegaHardforks for ChainConfig {
         self.hardforks.mega_fork_activation(fork)
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
-        self.hardforks.fork_params_any(fork)
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+        self.hardforks.sequencer_registry_config()
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        self.hardforks.sequencer_registry_rex6_config()
     }
 }

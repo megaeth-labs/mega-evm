@@ -18,7 +18,6 @@ use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::OpHardfork,
     mainnet_hardforks, testnet_hardforks, MegaHardfork, MegaHardforkConfig, MegaHardforks,
-    SequencerRegistryConfig, SequencerRegistryRex6Config,
 };
 
 use crate::ChainConfig;
@@ -151,10 +150,9 @@ fn render(out: &mut String, name: &str, hardforks: &impl MegaHardforks) {
 
 fn params(hardforks: &impl MegaHardforks) -> String {
     let rex5 = hardforks
-        .fork_params::<SequencerRegistryConfig>()
-        .map(|params| (params.rex5_initial_sequencer, params.rex5_initial_admin));
-    let rex6 = hardforks
-        .fork_params::<SequencerRegistryRex6Config>()
-        .map(|params| params.rex6_min_rotation_delay);
+        .sequencer_registry_config()
+        .map(|params| (params.initial_sequencer(), params.initial_admin()));
+    let rex6 =
+        hardforks.sequencer_registry_rex6_config().map(|params| params.min_rotation_delay().get());
     format!("rex5={rex5:?} rex6={rex6:?}")
 }

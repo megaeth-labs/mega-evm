@@ -1,11 +1,10 @@
-use core::any::Any;
-
 use mega_evm::{EvmTxRuntimeLimits, MegaSpecId};
 use mega_executor::{spec_id_at, BlockLimits};
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
     alloy_op_hardforks::{EthereumHardforks, OpHardfork, OpHardforks},
-    MegaHardfork, MegaHardforkConfig, MegaHardforks,
+    MegaHardfork, MegaHardforkConfig, MegaHardforks, SequencerRegistryConfig,
+    SequencerRegistryRex6Config,
 };
 
 use crate::common::FixedHardfork;
@@ -99,10 +98,17 @@ impl MegaHardforks for ReplayHardforks<'_> {
         }
     }
 
-    fn fork_params_any(&self, fork: MegaHardfork) -> Option<&(dyn Any + Send + Sync)> {
+    fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
         match self {
-            Self::Chain(chain) => chain.fork_params_any(fork),
-            Self::Forced(forced) => forced.fork_params_any(fork),
+            Self::Chain(chain) => chain.sequencer_registry_config(),
+            Self::Forced(forced) => forced.sequencer_registry_config(),
+        }
+    }
+
+    fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+        match self {
+            Self::Chain(chain) => chain.sequencer_registry_rex6_config(),
+            Self::Forced(forced) => forced.sequencer_registry_rex6_config(),
         }
     }
 }
@@ -111,9 +117,7 @@ impl MegaHardforks for ReplayHardforks<'_> {
 mod tests {
     use super::*;
     use mega_evm::flat_system_contract_specs;
-    use mega_hardforks::{
-        SequencerRegistryConfig, SequencerRegistryRex6Config, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
-    };
+    use mega_hardforks::{MAINNET_CHAIN_ID, TESTNET_CHAIN_ID};
 
     /// A mainnet timestamp inside the Rex4 window: Rex4 is active, Rex5 is not.
     const REX4_TIMESTAMP: u64 = 1_776_700_000;
@@ -142,10 +146,7 @@ mod tests {
                 "{fork:?}",
             );
         }
-        assert_eq!(
-            world.fork_params::<SequencerRegistryConfig>(),
-            chain.fork_params::<SequencerRegistryConfig>(),
-        );
+        assert_eq!(world.sequencer_registry_config(), chain.sequencer_registry_config(),);
     }
 
     /// A forced world answers every query the block executor reads at a timestamp from the forced
@@ -158,13 +159,10 @@ mod tests {
         use mega_executor::{hardfork_to_spec_id, spec_id_to_hardfork};
 
         let params = |world: &ReplayHardforks<'_>| {
-            let rex5 = world
-                .fork_params::<SequencerRegistryConfig>()
-                .map(|params| (params.rex5_initial_sequencer, params.rex5_initial_admin));
-            let rex6 = world
-                .fork_params::<SequencerRegistryRex6Config>()
-                .map(|params| params.rex6_min_rotation_delay);
-            (rex5, rex6)
+            (
+                world.sequencer_registry_config().copied(),
+                world.sequencer_registry_rex6_config().copied(),
+            )
         };
         let mut stamps = vec![0, u64::MAX];
         for fork in MegaHardfork::VARIANTS {
@@ -258,12 +256,12 @@ mod tests {
             let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
 
             assert_eq!(
-                world.fork_params::<SequencerRegistryConfig>(),
-                chain.fork_params::<SequencerRegistryConfig>(),
+                world.sequencer_registry_config(),
+                chain.sequencer_registry_config(),
                 "chain {chain_id}",
             );
             assert!(
-                world.fork_params::<SequencerRegistryConfig>().is_some(),
+                world.sequencer_registry_config().is_some(),
                 "chain {chain_id} must carry the Rex5 registry parameters",
             );
         }
@@ -277,11 +275,8 @@ mod tests {
         let chain = get_hardfork_config(0xdead_beef);
         let world = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX6));
 
-        assert_eq!(
-            world.fork_params::<SequencerRegistryRex6Config>(),
-            chain.fork_params::<SequencerRegistryRex6Config>(),
-        );
-        assert!(world.fork_params::<SequencerRegistryRex6Config>().is_some());
+        assert_eq!(world.sequencer_registry_rex6_config(), chain.sequencer_registry_rex6_config(),);
+        assert!(world.sequencer_registry_rex6_config().is_some());
     }
 
     /// The predeploy set follows the override, in both directions: forcing a newer spec on an old

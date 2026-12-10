@@ -85,10 +85,9 @@ fn hardforks_for(spec: MegaSpecId) -> MegaHardforkConfig {
     let mut config =
         MegaHardforkConfig::default().with_all_activated_through(spec_id_to_hardfork(spec));
     if spec.reaches(MegaSpecId::REX5) {
-        config = config.with_params(SequencerRegistryConfig {
-            rex5_initial_sequencer: MEGA_SYSTEM_ADDRESS,
-            rex5_initial_admin: MEGA_SYSTEM_ADDRESS,
-        });
+        config = config.with_sequencer_registry(
+            SequencerRegistryConfig::new(MEGA_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS).unwrap(),
+        );
     }
     config
 }
