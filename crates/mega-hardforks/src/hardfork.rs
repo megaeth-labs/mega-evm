@@ -648,6 +648,59 @@ mod tests {
     use super::*;
     use crate::SequencerRegistryConfig;
 
+    /// `name`, `Hardfork::name`, `Display` and `FromStr` agree with the variant identifiers, and
+    /// parsing ignores case.
+    #[test]
+    fn test_names_display_and_parse_agree() {
+        let names = [
+            "MiniRex", "MiniRex1", "MiniRex2", "Rex", "Rex1", "Rex2", "Rex3", "Rex4", "Rex5",
+            "Rex6",
+        ];
+        assert_eq!(MegaHardfork::VARIANTS.len(), names.len());
+        for (fork, name) in MegaHardfork::VARIANTS.iter().zip(names) {
+            assert_eq!(fork.name(), name);
+            assert_eq!(Hardfork::name(fork), name);
+            assert_eq!(fork.to_string(), name);
+            assert_eq!(name.parse::<MegaHardfork>().unwrap(), *fork);
+            assert_eq!(name.to_uppercase().parse::<MegaHardfork>().unwrap(), *fork);
+        }
+        let err = "Rex7".parse::<MegaHardfork>().unwrap_err();
+        assert_eq!(err.message(), "Unknown hardfork: Rex7");
+    }
+
+    #[test]
+    fn test_is_alias_marks_exactly_the_rollback_forks() {
+        let aliases: Vec<_> =
+            MegaHardfork::VARIANTS.iter().copied().filter(|fork| fork.is_alias()).collect();
+        assert_eq!(aliases, [MegaHardfork::MiniRex1, MegaHardfork::MiniRex2]);
+    }
+
+    /// The real `VARIANTS` always satisfies the compile-time check, so the checker's negative path
+    /// is exercised here.
+    #[test]
+    fn test_follows_declaration_order_rejects_malformed_lists() {
+        assert!(follows_declaration_order(MegaHardfork::VARIANTS));
+        assert!(!follows_declaration_order(&[MegaHardfork::MiniRex1]), "starts past the first");
+        assert!(
+            !follows_declaration_order(&[MegaHardfork::MiniRex, MegaHardfork::MiniRex]),
+            "duplicate"
+        );
+        assert!(
+            !follows_declaration_order(&[MegaHardfork::MiniRex, MegaHardfork::MiniRex2]),
+            "skipped"
+        );
+    }
+
+    #[test]
+    fn test_has_reached_follows_fork_order() {
+        let config =
+            MegaHardforkConfig::default().with(MegaHardfork::Rex, ForkCondition::Timestamp(100));
+        assert!(!config.has_reached(MegaHardfork::MiniRex, 99), "no fork active yet");
+        assert!(config.has_reached(MegaHardfork::MiniRex, 100), "an earlier fork is reached");
+        assert!(config.has_reached(MegaHardfork::Rex, 100), "the active fork is reached");
+        assert!(!config.has_reached(MegaHardfork::Rex1, 100), "a later fork is not");
+    }
+
     #[test]
     fn test_default_config_contains_upstream_forks_and_no_mega_forks() {
         let config = MegaHardforkConfig::default();

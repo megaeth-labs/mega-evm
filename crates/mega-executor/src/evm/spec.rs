@@ -150,6 +150,16 @@ mod tests {
         mainnet_hardforks, testnet_hardforks, ScheduleError, MAINNET_CHAIN_ID, TESTNET_CHAIN_ID,
     };
 
+    /// `spec_id_to_hardfork` inverts `hardfork_to_spec_id`; `EQUIVALENCE`, the one spec no fork
+    /// schedules, maps to `None`.
+    #[test]
+    fn test_spec_id_to_hardfork_inverts_hardfork_to_spec_id() {
+        for fork in MegaHardfork::VARIANTS {
+            assert_eq!(spec_id_to_hardfork(hardfork_to_spec_id(*fork)), Some(*fork), "{fork:?}");
+        }
+        assert_eq!(spec_id_to_hardfork(MegaSpecId::EQUIVALENCE), None);
+    }
+
     #[test]
     fn test_climbs_the_spec_ladder_rejects_malformed_lists() {
         // The real `VARIANTS` is checked at compile time by the const assertion; only
