@@ -384,9 +384,9 @@ async fn test_override_downgrade_switches_the_predeploy_version() {
 /// chain configuration instead of being assumed here.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_override_needs_the_chain_params_of_every_fork_it_activates() {
-    use mega_evm::{MegaHardforks, SequencerRegistryRex6Config};
+    use mega_hardforks::{MegaHardforks, SequencerRegistryRex6Config};
 
-    let configured = mega_evm::hardfork_schedule(CHAIN_ID)
+    let configured = mega_executor::hardfork_schedule(CHAIN_ID)
         .fork_params::<SequencerRegistryRex6Config>()
         .is_some();
 
