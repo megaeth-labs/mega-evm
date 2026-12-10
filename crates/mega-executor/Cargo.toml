@@ -49,7 +49,7 @@ alloy-sol-types.workspace = true
 # once under valgrind and reports layout-insensitive instruction counts.
 criterion = { package = "codspeed-criterion-compat", version = "5.0.1", default-features = false, features = ["cargo_bench_support", "html_reports", "plotters"] }
 mega-evm = { workspace = true, features = ["default", "inspectors", "test-utils"] }
-mega-executor = { path = ".", features = ["test-utils"] }
+mega-executor = { path = ".", default-features = false, features = ["test-utils"] }
 mega-system-contracts.workspace = true
 op-alloy-consensus = { workspace = true, features = ["serde"] }
 rand = { workspace = true, features = ["thread_rng"] }
@@ -89,7 +89,44 @@ evm = [
 [[bench]]
 name = "block_bench"
 harness = false
+required-features = ["evm"]
 
 [[bench]]
 name = "enriched_tx"
 harness = false
+required-features = ["evm"]
+
+[[test]]
+name = "block_executor"
+path = "tests/block_executor/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "mini_rex"
+path = "tests/mini_rex/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "mutation"
+path = "tests/mutation/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex2"
+path = "tests/rex2/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex4"
+path = "tests/rex4/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex5"
+path = "tests/rex5/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex6"
+path = "tests/rex6/main.rs"
+required-features = ["evm"]

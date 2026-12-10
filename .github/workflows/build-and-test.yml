@@ -61,8 +61,12 @@ jobs:
         run: cargo build
       - name: Run Test
         run: cargo test --workspace
-      - name: Run Executor Tests with All Features
-        run: cargo test -p mega-executor --all-features --locked
+      - name: Run Executor Tests per Feature Set
+        run: |
+          cargo test -p mega-executor --all-features --locked
+          cargo test -p mega-executor --no-default-features --locked
+          cargo test -p mega-executor --no-default-features --features genesis --locked
+          cargo test -p mega-executor --no-default-features --features evm --locked
 
   no-std:
     runs-on: ubuntu-24.04
@@ -108,4 +112,8 @@ jobs:
           executor_core=$(cargo tree --locked -p mega-executor --no-default-features -e normal --prefix none)
           if grep -qE '^(revm|op-revm|mega-evm)' <<<"$executor_core"; then
             fail "mega-executor without the evm feature must not depend on revm or mega-evm"
+          fi
+          executor_test_features=$(cargo tree --locked -p mega-executor --no-default-features -e normal,dev -f '{f}' --depth 0)
+          if grep -qw evm <<<"$executor_test_features"; then
+            fail "mega-executor's dev-dependency on itself must not enable the evm feature"
           fi
