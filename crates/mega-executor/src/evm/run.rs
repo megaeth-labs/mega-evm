@@ -36,9 +36,7 @@ use crate::{
 pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     let mut cfg_env = CfgEnv::default();
     cfg_env.chain_id = env.chain_id;
-    cfg_env.set_spec_and_mainnet_gas_params(
-        env.active_hardfork.map_or(MegaSpecId::EQUIVALENCE, hardfork_to_spec_id),
-    );
+    cfg_env.set_spec_and_mainnet_gas_params(block_spec(env));
     let block_env = BlockEnv {
         number: U256::from(env.number),
         beneficiary: env.beneficiary,
@@ -58,27 +56,34 @@ pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     EvmEnv::new(cfg_env, block_env)
 }
 
+fn block_spec(env: &DerivedBlockEnv) -> MegaSpecId {
+    env.active_hardfork.map_or(MegaSpecId::EQUIVALENCE, hardfork_to_spec_id)
+}
+
 /// Limits for [`build_block_on_state`] and [`build_block`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BuildOptions {
-    /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
-    pub block_limits: BlockLimits,
+    /// Block and transaction limits. `None` applies [`BlockLimits::from_spec`] at the block's
+    /// spec and gas limit; explicit limits must carry the block's gas limit.
+    pub block_limits: Option<BlockLimits>,
 }
 
 impl BuildOptions {
-    /// Builds under `block_limits`.
-    pub const fn new(block_limits: BlockLimits) -> Self {
-        Self { block_limits }
+    /// Builds under `block_limits` instead of the spec's.
+    pub const fn with_block_limits(mut self, block_limits: BlockLimits) -> Self {
+        self.block_limits = Some(block_limits);
+        self
     }
 }
 
 /// Limits, truncation and inspection scope for [`replay_block_on_state`] and [`replay_block`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReplayOptions {
-    /// Block and transaction limits; `block_gas_limit` must equal the block's gas limit.
-    pub block_limits: BlockLimits,
+    /// Block and transaction limits. `None` applies [`BlockLimits::from_spec`] at the block's
+    /// spec and gas limit; explicit limits must carry the block's gas limit.
+    pub block_limits: Option<BlockLimits>,
     /// Runs only the transactions before this index and skips post-execution changes.
     pub stop_at: Option<usize>,
     /// Index of the first transaction the inspector observes; `0` observes every transaction.
@@ -90,9 +95,10 @@ pub struct ReplayOptions {
 }
 
 impl ReplayOptions {
-    /// Runs and inspects every transaction under `block_limits`.
-    pub const fn new(block_limits: BlockLimits) -> Self {
-        Self { block_limits, stop_at: None, inspect_from: 0 }
+    /// Runs under `block_limits` instead of the spec's.
+    pub const fn with_block_limits(mut self, block_limits: BlockLimits) -> Self {
+        self.block_limits = Some(block_limits);
+        self
     }
 }
 
@@ -394,7 +400,7 @@ fn execute_block<DB, Ext, I, Tx>(
     state: &mut State<DB>,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
-    block_limits: BlockLimits,
+    block_limits: Option<BlockLimits>,
     stop_at: Option<usize>,
     inspector: I,
     inspect_from: Option<usize>,
@@ -413,6 +419,8 @@ where
         }
         .into());
     }
+    let block_limits =
+        block_limits.unwrap_or_else(|| BlockLimits::from_spec(block_spec(env), env.gas_limit));
     let ctx = MegaBlockExecutionCtx::new(
         env.parent_hash,
         env.parent_beacon_block_root,

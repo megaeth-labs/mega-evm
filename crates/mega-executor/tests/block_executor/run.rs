@@ -19,7 +19,8 @@ use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
     EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory, ExternalEnvs, MegaEvmFactory,
     MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope, TestExternalEnvs, MIN_BUCKET_SIZE,
-    SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6, SEQUENCER_REGISTRY_CODE_REX6,
+    ORACLE_CONTRACT_ADDRESS, SEQUENCER_REGISTRY_ADDRESS, SEQUENCER_REGISTRY_CODE_HASH_REX6,
+    SEQUENCER_REGISTRY_CODE_REX6,
 };
 use mega_executor::{
     assemble_header, build_block, build_block_on_state, build_evm_env,
@@ -75,14 +76,15 @@ fn block_limits() -> BlockLimits {
     BlockLimits::from_spec(hardfork_to_spec_id(env.active_hardfork.unwrap()), env.gas_limit)
 }
 
+/// Replay options with the spec's default limits.
 fn options(stop_at: Option<usize>) -> ReplayOptions {
-    let mut options = ReplayOptions::new(block_limits());
+    let mut options = ReplayOptions::default();
     options.stop_at = stop_at;
     options
 }
 
 fn build_options() -> BuildOptions {
-    BuildOptions::new(block_limits())
+    BuildOptions::default()
 }
 
 fn single_tx_limits(env: &DerivedBlockEnv) -> EvmTxRuntimeLimits {
@@ -431,7 +433,8 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         "{in_block:?}"
     );
 
-    let mut options = ReplayOptions::new(block_limits);
+    // The replay runs under the default limits, which must be the spec's: the halt depends on them.
+    let mut options = ReplayOptions::default();
     options.stop_at = Some(2);
     options.inspect_from = 1;
     let (replayed, _) = replay_block(
@@ -452,6 +455,60 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
         replayed.receipts[1].cumulative_gas_used() - replayed.receipts[0].cumulative_gas_used(),
         in_block.tx_gas_used()
     );
+}
+
+#[test]
+fn test_replay_options_default_to_the_limits_of_the_blocks_spec() {
+    // Before Rex3 a call to the oracle caps the remaining compute gas at 1M; Rex3 raised the cap
+    // to 20M. The transaction burns about 5M after the call, so the limits decide its outcome.
+    let chain = ChainConfig::mainnet();
+    let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
+    let env = derive_block_env_from_header(&header, &chain);
+    assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
+
+    let calls_oracle = address!("1000000000000000000000000000000000000005");
+    let mut code = vec![PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, 0x73];
+    code.extend_from_slice(ORACLE_CONTRACT_ADDRESS.as_slice());
+    // GAS; CALL; POP; PUSH3 200000; JUMPDEST; PUSH1 1; SWAP1; SUB; DUP1; PUSH1 33; JUMPI; STOP.
+    code.extend_from_slice(&[
+        0x5a, 0xf1, POP, 0x62, 0x03, 0x0d, 0x40, 0x5b, 0x60, 0x01, 0x90, 0x03, 0x80, 0x60, 0x21,
+        0x57, 0x00,
+    ]);
+    let mut db = MemoryDatabase::default();
+    db.set_account_code(calls_oracle, Bytes::from(code));
+    db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
+    let tx = TxLegacy {
+        chain_id: Some(chain.chain_id),
+        nonce: 0,
+        gas_price: 2_000_000,
+        gas_limit: 40_000_000,
+        to: TxKind::Call(calls_oracle),
+        value: U256::ZERO,
+        input: Bytes::new(),
+    };
+    let signed = Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
+    let txs = [Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)];
+    let replay = |options: ReplayOptions| {
+        let ext_envs = envs().external_envs(env.number);
+        replay_block(&env, &chain, db.clone(), ext_envs, &txs, &options, NoOpInspector)
+            .unwrap()
+            .0
+            .receipts
+    };
+
+    let default = replay(ReplayOptions::default());
+    let rex = replay(
+        ReplayOptions::default()
+            .with_block_limits(BlockLimits::from_spec(MegaSpecId::REX, env.gas_limit)),
+    );
+    let rex6 = replay(
+        ReplayOptions::default()
+            .with_block_limits(BlockLimits::from_spec(MegaSpecId::REX6, env.gas_limit)),
+    );
+
+    assert_eq!(default, rex);
+    assert!(!default[0].status());
+    assert!(rex6[0].status());
 }
 
 #[test]
@@ -501,7 +558,7 @@ fn test_replay_block_reports_a_block_limit_rejection() {
     executor.execute_transaction(&txs[0]).unwrap();
     let expected = executor.execute_transaction(&txs[1]).unwrap_err();
 
-    let options = ReplayOptions::new(limits);
+    let options = ReplayOptions::default().with_block_limits(limits);
     let err = replay_block(&env, &chain(), database(), ext_envs(), &txs, &options, NoOpInspector)
         .unwrap_err();
 
@@ -715,7 +772,8 @@ fn test_entry_points_reject_an_environment_for_another_chain() {
 
 #[test]
 fn test_entry_points_reject_limits_for_another_gas_limit() {
-    let options = ReplayOptions::new(block_limits().with_block_gas_limit(1));
+    let options =
+        ReplayOptions::default().with_block_limits(block_limits().with_block_gas_limit(1));
 
     let err = replay_block(
         &env(),
