@@ -393,4 +393,72 @@ mod tests {
             Ok(BlockLimits::from_spec(MegaSpecId::REX, 30_000_000)),
         );
     }
+
+    /// `--override.spec` replaces the schedule that gates execution. The replay environment comes
+    /// from the block header and reads none of the upstream answers that schedule replaces, so a
+    /// forced replay derives the historical environment apart from the spec, from either chain.
+    /// If environment derivation starts reading one of them, this fails, and the driver must keep
+    /// deriving it from the unforced chain.
+    #[test]
+    fn test_forced_replay_env_reads_nothing_the_override_replaces() {
+        use alloy_consensus::Header as ConsensusHeader;
+        use alloy_eips::eip1559::BaseFeeParams;
+        use alloy_rpc_types_eth::{Block, Header as RpcHeader};
+        use mega_executor::BaseFeeParamsKind;
+
+        let late = ForkCondition::Timestamp(100);
+        let mainnet = ChainConfig::from_chain_id(MAINNET_CHAIN_ID);
+        let chain = ChainConfig {
+            hardforks: mainnet
+                .hardforks
+                .clone()
+                .with_op(OpHardfork::Canyon, late)
+                .with_op(OpHardfork::Ecotone, late)
+                .with_op(OpHardfork::Holocene, late),
+            base_fee_params: BaseFeeParamsKind::Canyon {
+                before: BaseFeeParams::new(50, 6),
+                after: BaseFeeParams::new(250, 6),
+            },
+            ..mainnet
+        };
+        let timestamp = 50;
+        let forced_chain = chain.clone().with_fixed_spec(MegaSpecId::REX6);
+        assert_ne!(
+            chain.base_fee_params_at_timestamp(timestamp),
+            forced_chain.base_fee_params_at_timestamp(timestamp),
+        );
+        assert_ne!(
+            chain.is_ecotone_active_at_timestamp(timestamp),
+            forced_chain.is_ecotone_active_at_timestamp(timestamp),
+        );
+        assert_ne!(
+            chain.is_holocene_active_at_timestamp(timestamp),
+            forced_chain.is_holocene_active_at_timestamp(timestamp),
+        );
+
+        let block = Block::empty(RpcHeader::new(ConsensusHeader {
+            number: 7,
+            timestamp,
+            base_fee_per_gas: Some(1_000_000),
+            excess_blob_gas: Some(0),
+            ..Default::default()
+        }));
+        // The steps of the single-transaction driver.
+        let env_of = |spec_override| {
+            let hardforks = ReplayHardforks::resolve(&chain, spec_override);
+            let spec = spec_id_at(&hardforks, timestamp);
+            super::super::world::retrieve_block_env(&block, &chain, spec).unwrap()
+        };
+        let historical = env_of(None);
+        let forced = env_of(Some(MegaSpecId::REX6));
+
+        assert_eq!(historical.cfg_env.spec, MegaSpecId::MINI_REX);
+        assert_eq!(forced.cfg_env.spec, MegaSpecId::REX6);
+        assert_eq!(forced.cfg_env.chain_id, historical.cfg_env.chain_id);
+        assert_eq!(forced.block_env, historical.block_env);
+        let from_forced_chain =
+            super::super::world::retrieve_block_env(&block, &forced_chain, MegaSpecId::REX6)
+                .unwrap();
+        assert_eq!(from_forced_chain, forced);
+    }
 }

@@ -620,8 +620,8 @@ reviewer = "RealiCZ (cz)"
 #
 # Each entry is either unreachable at the spec where the flip takes effect, or reached but unable to
 # change anything a block, transaction, receipt or tracer can observe. The MiniRex1 alias window on
-# mainnet (crates/mega-hardforks/src/chain.rs:37-38) does execute these code paths with the gate off, so the reason is
-# never "this spec never ran".
+# mainnet (the MiniRex1 and MiniRex2 activations in `mainnet_hardforks`, crates/mega-hardforks/src/chain.rs)
+# does execute these code paths with the gate off, so the reason is never "this spec never ran".
 #
 # The sandbox survivor at sandbox/execution.rs:706 is closed by a test
 # (test_rex5_sandbox_balance_precheck_ignores_gas_price).

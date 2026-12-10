@@ -191,9 +191,10 @@ use std::boxed::Box;
 use alloy_evm::block::{BlockExecutionError, BlockValidationError};
 use alloy_primitives::TxHash;
 
-use crate::{MegaBlockLimitExceededError, MegaTxLimitExceededError};
+use crate::{evm::spec_id_to_hardfork, MegaBlockLimitExceededError, MegaTxLimitExceededError};
 
 use mega_evm::{EvmTxRuntimeLimits, MegaSpecId};
+use mega_hardforks::MegaHardfork;
 
 /// Configuration for block-level resource limits. [`from_spec`](Self::from_spec) gives the limits
 /// a block executing a spec runs under; the builder methods adjust them.
@@ -384,12 +385,32 @@ impl BlockLimits {
         let mut limits = Self::no_limits()
             .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(spec))
             .with_block_gas_limit(block_gas_limit);
-        if spec.is_enabled(MegaSpecId::MINI_REX) {
-            limits.block_txs_data_limit = mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT;
-            limits.block_kv_update_limit = mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT;
-        }
-        if spec.is_enabled(MegaSpecId::REX) {
-            limits.block_state_growth_limit = mega_evm::constants::rex::BLOCK_STATE_GROWTH_LIMIT;
+        // Matched on the fork of the behavior rather than on the spec: `MegaSpecId` is
+        // `#[non_exhaustive]`, so only the fork enum makes a new rung fail to compile here until
+        // its block limits are decided.
+        match spec_id_to_hardfork(spec.behavior()) {
+            None => {}
+            Some(MegaHardfork::MiniRex1 | MegaHardfork::MiniRex2) => {
+                unreachable!("`behavior()` never projects to an alias spec")
+            }
+            Some(MegaHardfork::MiniRex) => {
+                limits.block_txs_data_limit = mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT;
+                limits.block_kv_update_limit = mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT;
+            }
+            Some(
+                MegaHardfork::Rex |
+                MegaHardfork::Rex1 |
+                MegaHardfork::Rex2 |
+                MegaHardfork::Rex3 |
+                MegaHardfork::Rex4 |
+                MegaHardfork::Rex5 |
+                MegaHardfork::Rex6,
+            ) => {
+                limits.block_txs_data_limit = mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT;
+                limits.block_kv_update_limit = mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT;
+                limits.block_state_growth_limit =
+                    mega_evm::constants::rex::BLOCK_STATE_GROWTH_LIMIT;
+            }
         }
         limits
     }
