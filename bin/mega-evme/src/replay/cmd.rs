@@ -1201,7 +1201,9 @@ impl Cmd {
         // One target means one report, so a block that never started is simply
         // this run's failure — there is no second target to classify it for.
         .map_err(|e| match e {
-            kernel::SetupError::Fork(e) | kernel::SetupError::PreExecution(e) => e,
+            kernel::SetupError::Fork(e) |
+            kernel::SetupError::Config(e) |
+            kernel::SetupError::PreExecution(e) => e,
         })?;
         let exec_time = start.elapsed();
 

@@ -1273,14 +1273,16 @@ where
 
     // A block that never started reports the same failure for every target it
     // was asked about, classified by what stopped it: a failed fork is an
-    // unanswered endpoint question, while rejected pre-execution changes are
-    // the executor's own verdict on the block.
+    // unanswered endpoint question, while a rejected configuration or rejected
+    // pre-execution changes are the executor's own verdict on the block.
     let kernel::BlockRun { loop_outcome, finish } = match run {
         Ok(run) => run,
         Err(setup) => {
             let (kind, message) = match setup {
                 kernel::SetupError::Fork(e) => (BatchErrorKind::Rpc, e.to_string()),
-                kernel::SetupError::PreExecution(e) => (classify(&e), e.to_string()),
+                kernel::SetupError::Config(e) | kernel::SetupError::PreExecution(e) => {
+                    (classify(&e), e.to_string())
+                }
             };
             return BlockReplayOutcome::ordered(
                 fail_remaining(&targets, entries, kind, &message),

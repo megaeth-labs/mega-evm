@@ -5,7 +5,7 @@ use alloy_op_evm::block::receipt_builder::OpReceiptBuilder;
 use alloy_primitives::{Bytes, B256};
 use revm::{database::State, inspector::NoOpInspector, Inspector};
 
-use crate::{BlockLimits, MegaBlockExecutor};
+use crate::{BlockLimits, ExecutorConfigError, MegaBlockExecutor};
 
 use mega_evm::{MegaEvm, MegaSpecId, MegaTxEnvelope};
 use mega_hardforks::MegaHardforks;
@@ -131,6 +131,62 @@ where
     {
         let evm = self.create_block_evm_with_inspector(db, &block_ctx, evm_env, inspector);
         MegaBlockExecutor::new(evm, block_ctx, self.hardforks.clone(), self.receipt_builder.clone())
+    }
+
+    /// [`Self::create_executor`], returning the configuration error of
+    /// [`MegaBlockExecutor::try_new`] instead of panicking on it.
+    pub fn try_create_executor<'a, DB>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+    ) -> Result<
+        MegaBlockExecutor<
+            Hardforks,
+            MegaEvm<&'a mut State<DB>, NoOpInspector, ExtEnvFactory::EnvTypes>,
+            ReceiptBuilder,
+        >,
+        ExecutorConfigError,
+    >
+    where
+        DB: Database + 'a,
+    {
+        let evm = self.create_block_evm(db, &block_ctx, evm_env);
+        MegaBlockExecutor::try_new(
+            evm,
+            block_ctx,
+            self.hardforks.clone(),
+            self.receipt_builder.clone(),
+        )
+    }
+
+    /// [`Self::create_executor_with_inspector`], returning the configuration error of
+    /// [`MegaBlockExecutor::try_new`] instead of panicking on it.
+    pub fn try_create_executor_with_inspector<'a, DB, I>(
+        &self,
+        db: &'a mut State<DB>,
+        block_ctx: MegaBlockExecutionCtx,
+        evm_env: EvmEnv<MegaSpecId>,
+        inspector: I,
+    ) -> Result<
+        MegaBlockExecutor<
+            Hardforks,
+            MegaEvm<&'a mut State<DB>, I, ExtEnvFactory::EnvTypes>,
+            ReceiptBuilder,
+        >,
+        ExecutorConfigError,
+    >
+    where
+        DB: Database + 'a,
+        I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
+    {
+        let evm = self.create_block_evm_with_inspector(db, &block_ctx, evm_env, inspector);
+        MegaBlockExecutor::try_new(
+            evm,
+            block_ctx,
+            self.hardforks.clone(),
+            self.receipt_builder.clone(),
+        )
     }
 
     /// [`Self::create_executor`] without the configuration checks of
