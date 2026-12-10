@@ -123,8 +123,7 @@ fn create_rex5_block_executor<'a>(
         evm_factory,
         OpAlloyReceiptBuilder::default(),
     );
-    let block_limits =
-        BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::Rex5, BLOCK_GAS_LIMIT);
+    let block_limits = BlockLimits::from_spec(MegaSpecId::REX5, BLOCK_GAS_LIMIT);
     let block_ctx =
         MegaBlockExecutionCtx::new(B256::ZERO, Some(B256::ZERO), Bytes::new(), block_limits);
     let mut executor = executor_factory.create_executor(state, block_ctx, rex5_evm_env(cfg));

@@ -191,14 +191,12 @@ use std::boxed::Box;
 use alloy_evm::block::{BlockExecutionError, BlockValidationError};
 use alloy_primitives::TxHash;
 
-use crate::{hardfork_to_spec_id, MegaBlockLimitExceededError, MegaTxLimitExceededError};
+use crate::{MegaBlockLimitExceededError, MegaTxLimitExceededError};
 
-use mega_evm::EvmTxRuntimeLimits;
-use mega_hardforks::MegaHardfork;
+use mega_evm::{EvmTxRuntimeLimits, MegaSpecId};
 
-/// Configuration for block-level resource limits. The block-level resource limits are associated
-/// with a specific `MegaHardfork` instead of a `MegaSpecId`. In constrast, `EvmTxRuntimeLimits` is
-/// associated with a `MegaSpecId`.
+/// Configuration for block-level resource limits. [`from_spec`](Self::from_spec) gives the limits
+/// a block executing a spec runs under; the builder methods adjust them.
 ///
 /// This struct defines the thresholds for various resource limits that govern transaction
 /// inclusion and block construction. Limits are categorized into two groups:
@@ -378,33 +376,22 @@ impl BlockLimits {
         }
     }
 
-    /// Creates a new block limits instance from a hardfork and a block gas limit.
-    pub fn from_hardfork_and_block_gas_limit(hardfork: MegaHardfork, block_gas_limit: u64) -> Self {
-        let spec = hardfork_to_spec_id(hardfork);
-        let tx_runtime_limits = EvmTxRuntimeLimits::from_spec(spec);
-        let limits = Self::no_limits()
-            .with_tx_runtime_limits(tx_runtime_limits)
+    /// The limits a block executing `spec` runs under: the spec's per-transaction limits, the
+    /// block gas limit, and the block-level limits the spec's behavior introduces (data size and
+    /// KV updates from `MINI_REX`, state growth from `REX`). An alias spec gets the limits of the
+    /// spec whose behavior it executes.
+    pub fn from_spec(spec: MegaSpecId, block_gas_limit: u64) -> Self {
+        let mut limits = Self::no_limits()
+            .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(spec))
             .with_block_gas_limit(block_gas_limit);
-        match hardfork {
-            MegaHardfork::Rex |
-            MegaHardfork::Rex1 |
-            MegaHardfork::Rex2 |
-            MegaHardfork::Rex3 |
-            MegaHardfork::Rex4 |
-            MegaHardfork::Rex5 |
-            MegaHardfork::Rex6 => Self {
-                block_txs_data_limit: mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT,
-                block_kv_update_limit: mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
-                block_state_growth_limit: mega_evm::constants::rex::BLOCK_STATE_GROWTH_LIMIT,
-                ..limits
-            },
-            MegaHardfork::MiniRex | MegaHardfork::MiniRex2 => Self {
-                block_txs_data_limit: mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT,
-                block_kv_update_limit: mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT,
-                ..limits
-            },
-            MegaHardfork::MiniRex1 => limits,
+        if spec.is_enabled(MegaSpecId::MINI_REX) {
+            limits.block_txs_data_limit = mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT;
+            limits.block_kv_update_limit = mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT;
         }
+        if spec.is_enabled(MegaSpecId::REX) {
+            limits.block_state_growth_limit = mega_evm::constants::rex::BLOCK_STATE_GROWTH_LIMIT;
+        }
+        limits
     }
 }
 
@@ -960,39 +947,26 @@ impl BlockLimiter {
 mod tests {
     use super::*;
     use alloy_primitives::B256;
+    use mega_hardforks::MegaHardfork;
 
-    /// Alias forks must configure exactly their behavior target's block limits: the
-    /// hand-written arm grouping in `from_hardfork_and_block_gas_limit` is reconciled with
-    /// `behavior()`, mirroring the instruction-table/precompile/runtime-limit reconciliation
-    /// tests. Driven off `VARIANTS` and `is_alias`, so a future alias fork joins automatically.
+    /// An alias spec configures exactly its behavior target's block limits, mirroring the
+    /// instruction-table/precompile/runtime-limit reconciliation tests. Driven off `ALL` and
+    /// `is_alias`, so a future alias spec joins automatically.
     #[test]
-    fn test_alias_forks_use_their_behavior_targets_block_limits() {
+    fn test_alias_specs_use_their_behavior_targets_block_limits() {
         const GAS: u64 = 1_000_000;
-        let alias_forks = MegaHardfork::VARIANTS
-            .iter()
-            .copied()
-            .filter(|fork| hardfork_to_spec_id(*fork).is_alias());
-        let mut seen = 0;
-        for fork in alias_forks {
-            let limits = BlockLimits::from_hardfork_and_block_gas_limit(fork, GAS);
-            let target = hardfork_to_spec_id(fork).behavior();
-            let expected = match MegaHardfork::VARIANTS
-                .iter()
-                .copied()
-                .find(|base| hardfork_to_spec_id(*base) as u8 == target as u8)
-            {
-                Some(base_fork) => BlockLimits::from_hardfork_and_block_gas_limit(base_fork, GAS),
-                // The target predates every fork (EQUIVALENCE): no block-level limits apply.
-                None => BlockLimits::no_limits()
-                    .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(hardfork_to_spec_id(
-                        fork,
-                    )))
-                    .with_block_gas_limit(GAS),
-            };
-            assert_eq!(limits, expected, "{fork:?} must mirror its behavior target {target:?}");
-            seen += 1;
+        let aliases: Vec<_> =
+            MegaSpecId::ALL.iter().copied().filter(|spec| spec.is_alias()).collect();
+
+        for spec in &aliases {
+            assert_eq!(
+                BlockLimits::from_spec(*spec, GAS),
+                BlockLimits::from_spec(spec.behavior(), GAS),
+                "{spec:?} must mirror its behavior target {:?}",
+                spec.behavior()
+            );
         }
-        assert_eq!(seen, 2, "MiniRex1 and MiniRex2 are the alias forks under reconciliation");
+        assert_eq!(aliases.len(), 2, "MINI_REX_1 and MINI_REX_2 are the alias specs");
     }
 
     /// The block limits of every rung, against the spec constants: the per-transaction limits
@@ -1001,10 +975,7 @@ mod tests {
     /// a block with no active fork, the `EQUIVALENCE` rung.
     #[test]
     fn test_block_limits_of_every_rung() {
-        use mega_evm::{
-            constants::{mini_rex, rex},
-            MegaSpecId,
-        };
+        use mega_evm::constants::{mini_rex, rex};
         use MegaHardfork::*;
 
         const MAX: u64 = u64::MAX;
@@ -1043,10 +1014,8 @@ mod tests {
 
     /// The block limits of the rung `fork` schedules (`None`: no fork active).
     fn limits_of_rung(fork: Option<MegaHardfork>, block_gas_limit: u64) -> BlockLimits {
-        match fork {
-            Some(fork) => BlockLimits::from_hardfork_and_block_gas_limit(fork, block_gas_limit),
-            None => BlockLimits::no_limits().with_block_gas_limit(block_gas_limit),
-        }
+        let spec = fork.map_or(MegaSpecId::EQUIVALENCE, crate::hardfork_to_spec_id);
+        BlockLimits::from_spec(spec, block_gas_limit)
     }
 
     fn limits_with_block_gas(block_gas_limit: u64) -> BlockLimits {

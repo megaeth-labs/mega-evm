@@ -1,4 +1,4 @@
-use mega_evm::{EvmTxRuntimeLimits, MegaSpecId};
+use mega_evm::MegaSpecId;
 use mega_executor::{spec_id_at, BlockLimits};
 use mega_hardforks::{
     alloy_hardforks::{EthereumHardfork, ForkCondition},
@@ -48,27 +48,18 @@ impl<'a> ReplayHardforks<'a> {
 
     /// The block limits a block at `timestamp` with header gas limit `gas_limit` executes under.
     ///
-    /// Both the per-transaction and the block-level dimensions come from the fork the schedule
+    /// Both the per-transaction and the block-level dimensions come from the spec the schedule
     /// resolves at `timestamp`, so a spec override moves all of them at once.
     ///
     /// The two worlds part company when no fork is active. On the chain's own schedule that is a
     /// block older than the chain's first hardfork, which has no limits to execute under, so it
-    /// is an error. A forced world activates no fork only when the forced spec sits below every
-    /// fork's rung (`EQUIVALENCE`, since `MiniRex1` schedules its own alias rung); it still has a
-    /// well-defined world: the forced spec's per-transaction limits, the header's gas limit, and
-    /// no block-level data, KV-update or state-growth limit — what the `MiniRex1` arm of
-    /// [`BlockLimits::from_hardfork_and_block_gas_limit`] gives, since that rung executes
-    /// `EQUIVALENCE` behavior.
+    /// is an error. A forced world activates no fork only when the forced spec is `EQUIVALENCE`,
+    /// and it still executes under that spec's limits.
     pub fn block_limits(&self, timestamp: u64, gas_limit: u64) -> Result<BlockLimits, String> {
-        match (self.hardfork(timestamp), self) {
-            (Some(fork), _) => Ok(BlockLimits::from_hardfork_and_block_gas_limit(fork, gas_limit)),
-            (None, Self::Forced(_)) => Ok(BlockLimits::no_limits()
-                .with_tx_runtime_limits(EvmTxRuntimeLimits::from_spec(spec_id_at(self, timestamp)))
-                .with_block_gas_limit(gas_limit)),
-            (None, Self::Chain(_)) => {
-                Err(format!("No `MegaHardfork` active at block timestamp: {timestamp}"))
-            }
+        if matches!(self, Self::Chain(_)) && self.hardfork(timestamp).is_none() {
+            return Err(format!("No `MegaHardfork` active at block timestamp: {timestamp}"));
         }
+        Ok(BlockLimits::from_spec(spec_id_at(self, timestamp), gas_limit))
     }
 }
 
@@ -116,7 +107,7 @@ impl MegaHardforks for ReplayHardforks<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mega_evm::flat_system_contract_specs;
+    use mega_evm::{flat_system_contract_specs, EvmTxRuntimeLimits};
     use mega_hardforks::{MAINNET_CHAIN_ID, TESTNET_CHAIN_ID};
 
     /// A mainnet timestamp inside the Rex4 window: Rex4 is active, Rex5 is not.
@@ -327,23 +318,16 @@ mod tests {
         let historical = ReplayHardforks::resolve(&chain, None);
         let forced = ReplayHardforks::resolve(&chain, Some(MegaSpecId::REX5));
 
-        let historical_limits = BlockLimits::from_hardfork_and_block_gas_limit(
-            historical.hardfork(MINI_REX_TIMESTAMP).expect("MiniRex is active"),
-            gas_limit,
-        );
-        let forced_limits = BlockLimits::from_hardfork_and_block_gas_limit(
-            forced.hardfork(MINI_REX_TIMESTAMP).expect("the forced spec is always active"),
-            gas_limit,
-        );
+        let historical_limits =
+            BlockLimits::from_spec(spec_id_at(&historical, MINI_REX_TIMESTAMP), gas_limit);
+        let forced_limits =
+            BlockLimits::from_spec(spec_id_at(&forced, MINI_REX_TIMESTAMP), gas_limit);
 
         // State growth metering arrives with Rex: the block-level budget is unlimited under
         // MiniRex and bounded under the forced Rex5 world.
         assert_eq!(historical_limits.block_state_growth_limit, u64::MAX);
         assert_ne!(forced_limits.block_state_growth_limit, u64::MAX);
-        assert_eq!(
-            forced_limits,
-            BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::Rex5, gas_limit),
-        );
+        assert_eq!(forced_limits, BlockLimits::from_spec(MegaSpecId::REX5, gas_limit),);
 
         // The per-transaction dimensions follow as well, which is what makes the previous
         // per-transaction patch redundant rather than merely subsumed.
@@ -359,8 +343,7 @@ mod tests {
 
     /// Forcing `EQUIVALENCE` activates no hardfork at all: `MiniRex1` schedules its own alias
     /// rung, which sits above `EQUIVALENCE` on the ladder. The forced world still executes, under
-    /// the limits the `MiniRex1` arm gives — the rung that executes `EQUIVALENCE` behavior — and
-    /// not under whatever fork the chain had active at the block.
+    /// the `EQUIVALENCE` limits, and not under whatever fork the chain had active at the block.
     #[test]
     fn test_forced_world_without_an_active_fork_gets_equivalence_limits() {
         let chain = get_hardfork_config(MAINNET_CHAIN_ID);
@@ -374,7 +357,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("a forced world always has limits: {e}"));
             assert_eq!(
                 limits,
-                BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::MiniRex1, gas_limit),
+                BlockLimits::from_spec(MegaSpecId::EQUIVALENCE, gas_limit),
                 "at {timestamp}",
             );
             assert_eq!(limits.block_gas_limit, gas_limit);
@@ -402,7 +385,7 @@ mod tests {
         );
         assert_eq!(
             world.block_limits(100, 30_000_000),
-            Ok(BlockLimits::from_hardfork_and_block_gas_limit(MegaHardfork::Rex, 30_000_000)),
+            Ok(BlockLimits::from_spec(MegaSpecId::REX, 30_000_000)),
         );
     }
 }

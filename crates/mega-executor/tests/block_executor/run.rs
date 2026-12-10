@@ -15,9 +15,9 @@ use mega_evm::{
 };
 use mega_executor::{
     assemble_header, build_block, build_evm_env, derive_block_env_from_header, execute_single_tx,
-    replay_block, roots, BlockLimits, ChainConfig, CommitmentEngine, CommitmentOutput,
-    DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError, MegaBlockExecutionCtx,
-    MegaBlockExecutor, MegaBlockExecutorFactory, PrecomputedRoots,
+    hardfork_to_spec_id, replay_block, roots, BlockLimits, ChainConfig, CommitmentEngine,
+    CommitmentOutput, DerivedBlockEnv, ExecutionOptions, ExecutorError, HeaderAssemblyError,
+    MegaBlockExecutionCtx, MegaBlockExecutor, MegaBlockExecutorFactory, PrecomputedRoots,
 };
 use mega_system_contracts::sequencer_registry::storage_slots::CURRENT_SYSTEM_ADDRESS;
 use op_alloy_consensus::OpReceipt;
@@ -61,8 +61,8 @@ fn env() -> DerivedBlockEnv {
 
 fn options(stop_at: Option<usize>) -> ExecutionOptions {
     let env = env();
-    let mut options = ExecutionOptions::new(BlockLimits::from_hardfork_and_block_gas_limit(
-        env.active_hardfork.unwrap(),
+    let mut options = ExecutionOptions::new(BlockLimits::from_spec(
+        hardfork_to_spec_id(env.active_hardfork.unwrap()),
         env.gas_limit,
     ));
     options.stop_at = stop_at;
@@ -348,8 +348,7 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
     let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
     let env = derive_block_env_from_header(&header, &chain).unwrap();
     assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
-    let block_limits =
-        BlockLimits::from_hardfork_and_block_gas_limit(env.active_hardfork.unwrap(), env.gas_limit);
+    let block_limits = BlockLimits::from_spec(MegaSpecId::REX, env.gas_limit);
 
     let reads_timestamp = address!("1000000000000000000000000000000000000003");
     let burns_compute = address!("1000000000000000000000000000000000000004");
