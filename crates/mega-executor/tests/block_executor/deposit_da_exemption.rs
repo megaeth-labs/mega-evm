@@ -344,8 +344,8 @@ fn test_mixed_deposit_and_regular_transactions() {
 /// The DA exemption must survive the split commit path: `run_transaction` +
 /// `commit_transaction_outcome` is the same commit as `execute_transaction`, so a deposit whose
 /// DA size exceeds the block limit must still commit. The deposit signal travels as the
-/// `deposit_nonce` record — this test goes red if the commit path stops treating `Some` as
-/// deposit (e.g. `deposit_nonce.is_some()` hardened to `false` in `commit_transaction_outcome`).
+/// `depositor` record — this test goes red if the commit path stops treating `Some` as
+/// deposit (e.g. `depositor.is_some()` hardened to `false` in `commit_transaction_outcome`).
 #[test]
 fn test_deposit_exempt_via_split_run_and_commit() {
     let mut db = MemoryDatabase::default();

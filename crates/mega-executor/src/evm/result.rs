@@ -5,7 +5,7 @@ use alloy_evm::{block::TxResult, InvalidTxError, RecoveredTx};
 use alloy_primitives::TxHash;
 use revm::{
     context::result::{InvalidTransaction, ResultAndState},
-    state::EvmState,
+    state::{AccountInfo, EvmState},
 };
 
 use mega_evm::{MegaHaltReason, MegaSpecId, MegaTransactionOutcome};
@@ -25,14 +25,25 @@ pub struct BlockTxOutcome<T> {
     pub tx_size: u64,
     /// The transaction data availability size in bytes.
     pub da_size: u64,
-    /// The depositor's nonce before execution, for the deposit receipt.
+    /// The depositor's account as it stood before execution; the deposit receipt records its
+    /// nonce.
     ///
-    /// `Some` iff the transaction is a deposit; a depositor without an account has nonce 0.
-    pub deposit_nonce: Option<u64>,
+    /// Doubles as the deposit signal at commit time: `Some` iff the transaction is a deposit.
+    /// The `run_*` producers uphold that (a deposit with an absent depositor account records
+    /// `Some(AccountInfo::default())`); a hand-built value must uphold it too.
+    pub depositor: Option<AccountInfo>,
     /// The execution result, post-state and resource usage, exactly as execution produced them.
     #[deref]
     #[deref_mut]
     pub inner: MegaTransactionOutcome,
+}
+
+impl<T> BlockTxOutcome<T> {
+    /// The depositor's nonce before execution, which the deposit receipt records: `Some` iff the
+    /// transaction is a deposit.
+    pub fn deposit_nonce(&self) -> Option<u64> {
+        self.depositor.as_ref().map(|account| account.nonce)
+    }
 }
 
 impl<T: Send + 'static> TxResult for BlockTxOutcome<T> {
@@ -399,8 +410,7 @@ mod tests {
         borrows_state(&inner.state);
         let _cloned: ExecutionResult<MegaHaltReason> = inner.result.clone();
 
-        let mut outcome =
-            BlockTxOutcome { tx: (), tx_size: 0, da_size: 0, deposit_nonce: None, inner };
+        let mut outcome = BlockTxOutcome { tx: (), tx_size: 0, da_size: 0, depositor: None, inner };
 
         // Two hops: BlockTxOutcome -> MegaTransactionOutcome -> ResultAndState.
         assert!(outcome.result.is_success());

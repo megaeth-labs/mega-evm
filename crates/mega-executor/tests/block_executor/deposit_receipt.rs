@@ -1,5 +1,5 @@
 //! A deposit's receipt records its depositor's nonce from before execution, and the outcome
-//! carries it between execution and commit.
+//! carries the depositor's account between execution and commit.
 
 use std::convert::Infallible;
 
@@ -13,12 +13,13 @@ use mega_evm::{
 use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutor};
 use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
 use op_alloy_consensus::{OpReceiptEnvelope, TxDeposit};
-use revm::{context::BlockEnv, database::State};
+use revm::{context::BlockEnv, database::State, state::AccountInfo};
 
 const DEPOSITOR: Address = address!("2000000000000000000000000000000000000002");
 const NEW_DEPOSITOR: Address = address!("3000000000000000000000000000000000000003");
 const TARGET: Address = address!("1000000000000000000000000000000000000001");
 const DEPOSITOR_NONCE: u64 = 5;
+const DEPOSITOR_BALANCE: u64 = 7_000;
 const GAS_LIMIT: u64 = 30_000_000;
 
 fn deposit(from: Address) -> Recovered<MegaTxEnvelope> {
@@ -54,6 +55,7 @@ fn test_deposit_receipts_record_the_depositor_nonce_before_execution() {
     let mut db = MemoryDatabase::default();
     db.set_account_code(TARGET, Bytes::new());
     db.set_account_nonce(DEPOSITOR, DEPOSITOR_NONCE);
+    db.set_account_balance(DEPOSITOR, U256::from(DEPOSITOR_BALANCE));
     let mut state = State::builder().with_database(&mut db).build();
 
     let mut cfg_env = revm::context::CfgEnv::default();
@@ -82,12 +84,24 @@ fn test_deposit_receipts_record_the_depositor_nonce_before_execution() {
     let mut recorded = Vec::new();
     for tx in &txs {
         let outcome = executor.run_transaction(tx).expect("the transaction executes");
-        recorded.push(outcome.deposit_nonce);
+        recorded.push((outcome.deposit_nonce(), outcome.depositor.clone()));
         executor.commit_transaction_outcome(outcome).expect("the transaction commits");
     }
     let (_, result) = executor.finish().expect("the block finishes");
 
-    assert_eq!(recorded, [Some(DEPOSITOR_NONCE), Some(0), None]);
+    let depositor = AccountInfo {
+        balance: U256::from(DEPOSITOR_BALANCE),
+        nonce: DEPOSITOR_NONCE,
+        ..Default::default()
+    };
+    assert_eq!(
+        recorded,
+        [
+            (Some(DEPOSITOR_NONCE), Some(depositor)),
+            (Some(0), Some(AccountInfo::default())),
+            (None, None)
+        ]
+    );
     let receipt_nonces: Vec<_> = result
         .receipts
         .iter()

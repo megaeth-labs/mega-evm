@@ -545,9 +545,9 @@ where
     where
         Tx: IntoTxEnv<MegaTransaction> + RecoveredTx<R::Transaction> + Copy,
     {
-        let BlockTxOutcome { deposit_nonce, inner, .. } =
+        let BlockTxOutcome { depositor, inner, .. } =
             self.run_tx_env_with_sizes(tx.into_tx_env(), tx, tx_size, da_size)?;
-        Ok(BlockTxOutcome { tx, tx_size, da_size, deposit_nonce, inner })
+        Ok(BlockTxOutcome { tx, tx_size, da_size, depositor, inner })
     }
 
     /// Runs a transaction that has already been split into its EVM environment and its recovered
@@ -578,16 +578,11 @@ where
             is_deposit,
         )?;
 
-        // Read the depositor's nonce before the state transition, for the deposit receipt.
-        // Regolith is always active on `MegaETH`, so every deposit has one; other transactions
-        // leave the database untouched.
-        let deposit_nonce = is_deposit
-            .then(|| {
-                self.evm
-                    .db_mut()
-                    .basic(*recovered.signer())
-                    .map(|info| info.map_or(0, |info| info.nonce))
-            })
+        // Read the depositor's account before the state transition, for the deposit receipt's
+        // nonce. Regolith is always active on `MegaETH`, so every deposit has one; other
+        // transactions leave the database untouched.
+        let depositor = is_deposit
+            .then(|| self.evm.db_mut().basic(*recovered.signer()).map(Option::unwrap_or_default))
             .transpose()
             .map_err(BlockExecutionError::other)?;
 
@@ -597,14 +592,14 @@ where
             .execute_transaction(tx_env)
             .map_err(move |err| BlockExecutionError::evm(alloy_op_evm::map_op_err(err), hash))?;
 
-        Ok(BlockTxOutcome { tx, tx_size, da_size, deposit_nonce, inner })
+        Ok(BlockTxOutcome { tx, tx_size, da_size, depositor, inner })
     }
 
     /// Commits a transaction's outcome: its receipt, its block-limit usage and its state.
     ///
     /// This is the single commit body: the infallible `BlockExecutor::commit_transaction`
     /// funnels into it too. Receipts feed the receipts root, so their construction must not exist
-    /// twice. The deposit signal is [`BlockTxOutcome::deposit_nonce`] (`Some` iff the
+    /// twice. The deposit signal is [`BlockTxOutcome::depositor`] (`Some` iff the
     /// transaction is a deposit); the `run_*` methods uphold that, and a hand-built outcome must
     /// too.
     ///
@@ -637,7 +632,7 @@ where
             tx,
             tx_size,
             da_size,
-            deposit_nonce,
+            depositor,
             inner:
                 MegaTransactionOutcome {
                     result_and_state: ResultAndState { result, state },
@@ -648,7 +643,7 @@ where
                 },
         } = outcome;
         let TxParts { tx_type, tx_hash, gas_limit } = tx.into_commit_parts();
-        let is_deposit = deposit_nonce.is_some();
+        let is_deposit = depositor.is_some();
 
         // Re-validate limits at commit time to handle parallel execution race conditions.
         // Between execution and commit, other transactions may have been committed, potentially
@@ -689,7 +684,7 @@ where
                     self.receipt_builder.build_deposit_receipt(OpDepositReceipt {
                         inner: receipt,
                         deposit_receipt_version: is_deposit.then_some(1),
-                        deposit_nonce,
+                        deposit_nonce: depositor.map(|account| account.nonce),
                     })
                 }
             },
