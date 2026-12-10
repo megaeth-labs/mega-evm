@@ -21,6 +21,7 @@ use mega_evm2::{
     MegaSelector, MegaSpec, MegaTypes, TxLimits,
     error::{CandidateError, Refusal},
     factory::Simulation,
+    ledger::{EXECUTION_CAP, FRAME_MEMORY_LIMIT},
 };
 use op_evm2::OpTxEnvelope;
 
@@ -123,4 +124,37 @@ fn test_a_frames_memory_limit_is_the_references() {
     };
     assert_eq!(run(version.memory_limit), InstrStop::Stop);
     assert_eq!(run(100 << 20), InstrStop::MemoryLimitOOG);
+}
+
+/// An expansion past the frame memory limit that the frame cannot pay for halts `MemoryOOG`, not
+/// `MemoryLimitOOG`: evm2 charges an expansion before it checks the limit (alloy-rs/evm2#1131), and
+/// under the execution cap no frame can pay for memory past 2^32 - 1 bytes, so the charge fails
+/// first and the frame burns its gas. The reference checks the limit first and reports
+/// `MemoryLimitOOG`; the gate accepts the label as the class `memory_limit_label`. The affordable
+/// expansion past a limit, above, still halts on the limit.
+#[test]
+fn test_an_unaffordable_expansion_past_the_frame_memory_limit_runs_out_of_gas() {
+    let version = mega_evm2::satin_version();
+    assert_eq!(version.memory_limit, FRAME_MEMORY_LIMIT);
+
+    // MSTORE8(2^32, 1), STOP: one byte past the limit, about 2^45 gas of memory expansion.
+    let mut code = vec![op::PUSH1, 1, op::PUSH5];
+    code.extend_from_slice(&(FRAME_MEMORY_LIMIT + 1).to_be_bytes()[3..]);
+    code.extend([op::MSTORE8, op::STOP]);
+    let mut evm = Evm::<BaseEvmTypes>::new_with_execution_config(
+        ExecutionConfig::for_spec_and_version(SpecId::OSAKA, version),
+        SpecId::OSAKA,
+        BlockEnvExt::default(),
+        TxRegistry::new(),
+        InMemoryDB::default(),
+        Precompiles::base(SpecId::OSAKA),
+    );
+    let mut message = MessageExt {
+        gas_limit: EXECUTION_CAP,
+        code: Bytecode::new_legacy(Bytes::from(code)),
+        ..Default::default()
+    };
+    let result = Host::execute_message(&mut evm, &mut message).unwrap();
+    assert_eq!(result.stop, InstrStop::MemoryOOG);
+    assert_eq!(result.gas.remaining(), 0);
 }

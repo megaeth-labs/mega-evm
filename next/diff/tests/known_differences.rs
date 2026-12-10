@@ -3,11 +3,11 @@
 
 use mega_evm2_diff::gate::{
     AUTH_PREFLIGHT_READS, DELEGATE_REFUSAL, DEPOSIT_HISTORY, DUP_STACK_LABEL, HALTED_FIRST_FRAME,
-    INVALID_IMMEDIATE_LABEL, Known, LIMIT_EXCEEDED, MODEXP_FORMULA_PRICE, MST_PACKING_BUDGETS,
-    ONCE_PER_BLOCK_RESOLUTION, ORACLE_READ_BEFORE_CHARGE, REFUSAL_COSTS_NOTHING,
-    RESERVOIR_GIVE_BACK, SYSTEM_CONTRACT_DEPLOYMENT, VOLATILE_DATA_ACCESS_DISABLED, Verdict,
-    classify, compared_frames, delegate_refusal_outcome, known_classes, known_differences,
-    known_replay_differences,
+    INVALID_IMMEDIATE_LABEL, Known, LIMIT_EXCEEDED, MEMORY_LIMIT_LABEL, MODEXP_FORMULA_PRICE,
+    MST_PACKING_BUDGETS, ONCE_PER_BLOCK_RESOLUTION, ORACLE_READ_BEFORE_CHARGE,
+    REFUSAL_COSTS_NOTHING, RESERVOIR_GIVE_BACK, SYSTEM_CONTRACT_DEPLOYMENT,
+    VOLATILE_DATA_ACCESS_DISABLED, Verdict, classify, compared_frames, delegate_refusal_outcome,
+    known_classes, known_differences, known_replay_differences,
 };
 use serde_json::{Value, json};
 
@@ -205,6 +205,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
         [
             DUP_STACK_LABEL,
             INVALID_IMMEDIATE_LABEL,
+            MEMORY_LIMIT_LABEL,
             HALTED_FIRST_FRAME,
             AUTH_PREFLIGHT_READS,
             MODEXP_FORMULA_PRICE,
@@ -245,6 +246,9 @@ fn test_known_differences_file_lists_exactly_its_entries() {
     // The delegate refusal's class, signed off on 2026-11-16, and no entry of its own.
     assert_eq!(text.matches("owner sign-off 2026-11-16").count(), 1);
     assert_eq!(text.matches("2026-11-16").count(), 1);
+    // The memory-limit label's class, signed off on 2026-12-10, and no entry of its own.
+    assert_eq!(text.matches("owner sign-off 2026-12-10").count(), 1);
+    assert_eq!(text.matches("2026-12-10").count(), 1);
     // No entry waits for a fix.
     assert_eq!(text.matches("pending fix (").count(), 0);
 }
@@ -504,6 +508,67 @@ fn test_the_dup_class_accepts_exactly_its_label() {
     assert_eq!(classify(&[], &dupn(), "s", halt(), &r2, &c2, NO_FRAMES), Verdict::Differ(halt()));
     // A case with an entry of its own is held to it.
     assert_eq!(classify(&known(), &dupn(), "s", halt(), &r, &c, NO_FRAMES), Verdict::Known);
+}
+
+// --- the class `memory_limit_label`
+// -----------------------------------------------------------
+
+fn memory_limit() -> Vec<String> {
+    vec![MEMORY_LIMIT_LABEL.into()]
+}
+
+#[test]
+fn test_the_memory_limit_class_accepts_exactly_its_label() {
+    let (r, c) = (outcome("Base(OutOfGas(MemoryLimit))"), outcome("MemoryOOG"));
+    let halt = || vec!["halt".to_string()];
+    assert_eq!(
+        classify(&[], &memory_limit(), "s", halt(), &r, &c, NO_FRAMES),
+        Verdict::Class(MEMORY_LIMIT_LABEL)
+    );
+    // Off unless the file enables it.
+    assert_eq!(classify(&[], NO_CLASS, "s", halt(), &r, &c, NO_FRAMES), Verdict::Differ(halt()));
+    // Another difference with it, the labels the other way round, another label, or a run that
+    // did not halt.
+    let mut more = halt();
+    more.push("gas_used".into());
+    assert_eq!(
+        classify(&[], &memory_limit(), "s", more.clone(), &r, &c, NO_FRAMES),
+        Verdict::Differ(more)
+    );
+    for (a, b) in [
+        ("MemoryOOG", "Base(OutOfGas(MemoryLimit))"),
+        ("Base(OutOfGas(MemoryLimit))", "OutOfGas"),
+        ("Base(OutOfGas(Basic))", "MemoryOOG"),
+        ("Base(OutOfGas(Memory))", "OutOfGas"),
+    ] {
+        let (r, c) = (outcome(a), outcome(b));
+        assert_eq!(
+            classify(&[], &memory_limit(), "s", halt(), &r, &c, NO_FRAMES),
+            Verdict::Differ(halt()),
+            "{a} vs {b}"
+        );
+    }
+    let reverted = json!({"status": "revert", "halt": "MemoryOOG", "gas_used": 1});
+    assert_eq!(
+        classify(&[], &memory_limit(), "s", halt(), &r, &reverted, NO_FRAMES),
+        Verdict::Differ(halt())
+    );
+    // The other label classes do not take it, nor this class their labels.
+    assert_eq!(classify(&[], &dupn(), "s", halt(), &r, &c, NO_FRAMES), Verdict::Differ(halt()));
+    assert_eq!(classify(&[], &label(), "s", halt(), &r, &c, NO_FRAMES), Verdict::Differ(halt()));
+    let (r2, c2) = (outcome("Base(StackOverflow)"), outcome("StackUnderflow"));
+    assert_eq!(
+        classify(&[], &memory_limit(), "s", halt(), &r2, &c2, NO_FRAMES),
+        Verdict::Differ(halt())
+    );
+    // A case with an entry of its own is held to it.
+    let entry = vec![Known {
+        scenario: "s".into(),
+        field: "halt".into(),
+        reference: "MemoryLimitOOG".into(),
+        candidate: "MemoryOOG".into(),
+    }];
+    assert_eq!(classify(&entry, &memory_limit(), "s", halt(), &r, &c, NO_FRAMES), Verdict::Known);
 }
 
 // --- the classes checked by a run under the reference's rule: `auth_preflight_reads`,

@@ -272,7 +272,8 @@ The engine's inspector tests (`mega-evm2/tests/inspectors`) pin both through eve
 Upstream #1126 lowered `Version::memory_limit`'s default, a frame's memory, from 2^32 − 1 bytes to 100 MiB.
 Satin's version sets it back, to `FRAME_MEMORY_LIMIT` (`mega-evm2/src/ledger.rs`), 2^32 − 1 bytes: the reference's limit, revm's `CfgEnv` default, which the reference leaves as it is.
 Under the 200,000,000 execution cap a frame cannot pay for 100 MiB of memory (about 21 billion gas of expansion), so the two limits give the same outcomes; `test_a_frames_memory_limit_is_the_references` (`mega-evm2/tests/protocol_limits.rs`) pins the limit and runs a frame past 100 MiB on Satin's version.
-Taking upstream's 100 MiB would change the limit the Satin specification states, and is left to a decision of its own.
+The Satin specification states no frame memory limit (`SATIN-OUT-018`, `SATIN-LIM-009`): the gas a frame can pay bounds its memory, so the engine keeps the reference's limit only to report the same halt the reference reports for an expansion it can pay for.
+Since [#1131](https://github.com/alloy-rs/evm2/pull/1131) evm2 charges an expansion before it checks the limit, so an expansion past 2^32 − 1 bytes, which no frame can pay for, halts `MemoryOOG` where the reference reports `MemoryLimitOOG`, with the same gas and state; the gate accepts that label as the class `memory_limit_label` (`diff/known-differences.toml`), and `test_an_unaffordable_expansion_past_the_frame_memory_limit_runs_out_of_gas` pins it.
 `op-evm2`'s `op_version` takes upstream's default.
 
 ## Merged upstream

@@ -66,6 +66,18 @@ reference = "OpcodeNotFound"
 candidate = "InvalidImmediateEncoding"
 signoff = "owner sign-off 2026-11-05"
 
+# A frame memory expansion past the frame memory limit (2^32 - 1 bytes) that the frame cannot pay
+# for: revm checks the limit first and reports `MemoryLimitOOG`, evm2 charges the expansion first
+# (alloy-rs/evm2#1131) and reports `MemoryOOG`. Under the execution cap of 200,000,000 no frame can
+# pay for such an expansion, so both runs halt and burn the frame's gas: gas, output, state and read
+# set are equal, and only a top-level frame's label is compared. The owner accepted evm2's label as
+# a class of label differences with no scenario of its own: the class `memory_limit_label` takes
+# any case whose only difference is this label (`gate::memory_limit_label`).
+[[class]]
+name = "memory_limit_label"
+why = "A label difference only: revm reports MemoryLimitOOG for a frame memory expansion past the frame memory limit, which it checks before the charge, evm2 MemoryOOG, since it charges the expansion first and no frame can pay for one under the execution cap. Gas, output, state and read set are equal."
+signoff = "owner sign-off 2026-12-10"
+
 # evm2 #871's halted first frame, accepted as a class: a transaction whose first frame's runtime
 # gas phase cannot pay its gas (a SALT-priced state charge, a value call's new account or a
 # creation's account; a delegated recipient's delegate access; a deposit's first frame after its

@@ -12,10 +12,10 @@
 //! Accepted differences are listed by case (`[[difference]]`, `[[replay_difference]]`) or, for a
 //! class the owner signed off whose shape the gate checks in full, enabled by name (`[[class]]`,
 //! [`HALTED_FIRST_FRAME`], [`INVALID_IMMEDIATE_LABEL`], [`DUP_STACK_LABEL`],
-//! [`AUTH_PREFLIGHT_READS`], [`MODEXP_FORMULA_PRICE`], [`RESERVOIR_GIVE_BACK`],
-//! [`DEPOSIT_HISTORY`], [`ORACLE_READ_BEFORE_CHARGE`], [`REFUSAL_COSTS_NOTHING`],
-//! [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`], [`ONCE_PER_BLOCK_RESOLUTION`],
-//! [`DELEGATE_REFUSAL`]).
+//! [`MEMORY_LIMIT_LABEL`], [`AUTH_PREFLIGHT_READS`], [`MODEXP_FORMULA_PRICE`],
+//! [`RESERVOIR_GIVE_BACK`], [`DEPOSIT_HISTORY`], [`ORACLE_READ_BEFORE_CHARGE`],
+//! [`REFUSAL_COSTS_NOTHING`], [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`],
+//! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`]).
 use mega_evm2::ReferenceRule;
 use mega_evm2_scenarios::record::{self, Harness};
 use serde_json::{Value, json};
@@ -175,6 +175,15 @@ pub const INVALID_IMMEDIATE_LABEL: &str = "invalid_immediate_label";
 /// the engine's, both runs halted.
 pub const DUP_STACK_LABEL: &str = "dup_stack_label";
 
+/// The halt label of a frame memory expansion past the frame memory limit that the frame cannot pay
+/// for: revm checks the limit first and reports `MemoryLimitOOG`, evm2 charges the expansion first
+/// (alloy-rs/evm2#1131) and reports `MemoryOOG`. Under the execution cap no frame can pay for such
+/// an expansion, so both runs burn the frame's gas (the label only: gas, output and state are
+/// equal). Its shape, all of which [`memory_limit_label`] checks: the only difference of the case
+/// is `halt`, normalized `MemoryLimitOOG` on the reference's side and `MemoryOOG` on the engine's,
+/// both runs halted.
+pub const MEMORY_LIMIT_LABEL: &str = "memory_limit_label";
+
 /// The read set of an EIP-7702 transaction whose authorization list ran out of gas part-way: the
 /// engine simulates every list before applying it, whatever its length, so it loads every
 /// authority whose entry passes the chain-id, nonce and signature gates; the reference simulates
@@ -290,10 +299,11 @@ pub const ONCE_PER_BLOCK_RESOLUTION: &str = "once_per_block_resolution";
 pub const DELEGATE_REFUSAL: &str = "c2_delegate_refusal";
 
 /// The classes the gate knows the shape of; a `[[class]]` table names one of them.
-const CLASSES: [&str; 13] = [
+const CLASSES: [&str; 14] = [
     HALTED_FIRST_FRAME,
     INVALID_IMMEDIATE_LABEL,
     DUP_STACK_LABEL,
+    MEMORY_LIMIT_LABEL,
     AUTH_PREFLIGHT_READS,
     MODEXP_FORMULA_PRICE,
     RESERVOIR_GIVE_BACK,
@@ -363,6 +373,12 @@ pub fn dup_stack_label(diffs: &[String], reference: &Value, candidate: &Value) -
     halt_label_only(diffs, reference, candidate, ("StackOverflow", "StackUnderflow"))
 }
 
+/// Whether the differences `diffs` of one case, whose outcomes are `reference` and `candidate`
+/// (not normalized), are exactly the shape of [`MEMORY_LIMIT_LABEL`].
+pub fn memory_limit_label(diffs: &[String], reference: &Value, candidate: &Value) -> bool {
+    halt_label_only(diffs, reference, candidate, ("MemoryLimitOOG", "MemoryOOG"))
+}
+
 /// Whether the only difference `diffs` holds is the halt label, normalized `labels.0` on the
 /// reference's side and `labels.1` on the engine's, both runs halted.
 fn halt_label_only(
@@ -425,6 +441,9 @@ pub fn classify(
         }
         if enabled(DUP_STACK_LABEL) && dup_stack_label(&diffs, reference, candidate) {
             return Verdict::Class(DUP_STACK_LABEL);
+        }
+        if enabled(MEMORY_LIMIT_LABEL) && memory_limit_label(&diffs, reference, candidate) {
+            return Verdict::Class(MEMORY_LIMIT_LABEL);
         }
         return Verdict::Differ(diffs);
     }
