@@ -1,0 +1,237 @@
+# Differences between the reference (the Satin implementation under review) and the Satin engine
+# on evm2 that the gates accept: `[[difference]]` for the synthetic gate (by scenario),
+# `[[replay_difference]]` for the engine replay gate (by set, block and transaction index, checked
+# against the transaction hash). A gate passes only if its differences are exactly these: an
+# unlisted difference fails, and so does a listed entry that differs otherwise or no longer differs.
+#
+# A `frames` entry lists the inspector's frames on both sides as JSON, each frame cut to the keys
+# the frame comparison reads (a halted frame: kind, level, gas_limit, reservoir, value, status).
+# A `[[class]]` table enables a class of differences whose shape the gate checks in full; a case
+# with an entry of its own is held to that entry and never to a class.
+
+# revm labels a DUP whose operand is deeper than the stack as `StackOverflow`: its
+# `dup` returns false for both underflow and overflow, and its DUP instructions (`DUP1` to `DUP16`
+# and `DUPN`) map every false to overflow. evm2 tells them apart and reports `StackUnderflow`.
+# Gas, output and state are equal. The owner accepted evm2's `StackUnderflow` label on 2026-11-05
+# (the general rule for label-only differences), as a class: `p6_dupn` keeps its entry below, and
+# the class `dup_stack_label` takes any other case whose only difference is this label
+# (`gate::dup_stack_label`).
+[[class]]
+name = "dup_stack_label"
+why = "A label difference only: revm reports StackOverflow for every failed DUP (DUP1 to DUP16 or DUPN deeper than the stack), evm2 StackUnderflow. Gas, output, state and read set are equal."
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "p6_dupn"
+field = "halt"
+reference = "StackOverflow"
+candidate = "StackUnderflow"
+signoff = "owner sign-off 2026-11-05"
+
+# DUPN and SWAPN with an immediate EIP-8024 rejects, and EXCHANGE with one: revm reports
+# `OpcodeNotFound`, evm2 `InvalidImmediateEncoding`. Gas, output and state are equal. The owner
+# accepted evm2's label for these shapes on 2026-11-05, as a class of label differences: each
+# shape has its scenario and entry below, and the class `invalid_immediate_label` takes any other
+# case whose only difference is this label (`gate::invalid_immediate_label`).
+[[class]]
+name = "invalid_immediate_label"
+why = "A label difference only: revm reports OpcodeNotFound for DUPN, SWAPN and EXCHANGE with an immediate EIP-8024 rejects, evm2 InvalidImmediateEncoding. Gas, output, state and read set are equal."
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "p6_dupn_invalid_immediate"
+field = "halt"
+reference = "OpcodeNotFound"
+candidate = "InvalidImmediateEncoding"
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "p6_swapn_invalid_immediate"
+field = "halt"
+reference = "OpcodeNotFound"
+candidate = "InvalidImmediateEncoding"
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "p6_swapn_invalid_immediate_7f"
+field = "halt"
+reference = "OpcodeNotFound"
+candidate = "InvalidImmediateEncoding"
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "p6_exchange_invalid_immediate"
+field = "halt"
+reference = "OpcodeNotFound"
+candidate = "InvalidImmediateEncoding"
+signoff = "owner sign-off 2026-11-05"
+
+# evm2 #871's halted first frame, accepted as a class: a transaction whose first frame's runtime
+# gas phase cannot pay its gas (a SALT-priced state charge, a value call's new account or a
+# creation's account; a delegated recipient's delegate access; a deposit's first frame after its
+# created caller). evm2 reports that frame to the inspector as one halted level-0 frame
+# (go-ethereum's haltTopFrame); the reference opens no frame. The gate accepts a case without an
+# entry of its own when its differences are exactly that shape (`gate::halted_first_frame`): the
+# reference has no frame, the engine one halted level-0 `Call` or `Create` frame, the transaction
+# ran and failed (out of gas, or a failed deposit), and nothing else differs. The gates' summaries
+# count these cases as `class`.
+[[class]]
+name = "halted_first_frame"
+why = "The engine follows upstream evm2 for this class (owner decision of 2026-11-05): evm2 #871 reports a first frame whose runtime gas phase runs out of gas to the inspector as one halted level-0 frame; the reference opens no frame. Outcome, gas, state and read set are equal."
+signoff = "owner sign-off 2026-11-05"
+
+# Two recorded transactions of that class stay listed by identity, with their frames:
+# `d4:8064067` is in the sample, `d4:6780842` only in the full corpus.
+
+[[replay_difference]]
+set = "d4"
+block = 8064067
+index = 11
+hash = "0x3481ff33ebf63a5367091a13ffe2b7a740aa7283145f829e445591a7b38cbc7a"
+field = "frames"
+reference = '[]'
+candidate = '[{"kind": "Call", "level": 0, "gas_limit": 128200, "reservoir": 0, "value": "54860000000000", "status": "halt"}]'
+class = "frame count 0 vs 1, halted level-0 frame in the runtime gas phase"
+why = "evm2 #871 reports a first frame whose runtime gas phase runs out of gas to the inspector as one halted level-0 frame (go-ethereum's haltTopFrame); the reference opens no frame. Outcome, gas, state and read set are equal."
+signoff = "owner sign-off 2026-11-05"
+
+[[replay_difference]]
+set = "d4"
+block = 6780842
+index = 14807
+hash = "0xcb88346b618d53ac396e342f582674780469116bd460ca199055efb366c23dba"
+field = "frames"
+reference = '[]'
+candidate = '[{"kind": "Call", "level": 0, "gas_limit": 8200, "reservoir": 0, "value": "37000000000000", "status": "halt"}]'
+class = "frame count 0 vs 1, halted level-0 frame in the runtime gas phase"
+why = "evm2 #871 reports a first frame whose runtime gas phase runs out of gas to the inspector as one halted level-0 frame (go-ethereum's haltTopFrame); the reference opens no frame. Outcome, gas, state and read set are equal."
+signoff = "owner sign-off 2026-11-05"
+
+# The owner's decisions of 2026-11-08 change both implementations; the engine has made each change
+# and the reference (the other implementation) has not yet made two of them. Until it does, the
+# gates accept exactly the difference each change makes, and nothing else: a case is of a class
+# only when the engine, run again under the reference's rule, has no difference from the reference
+# at all (`gate::scenario_verdict`). Each class goes once the reference makes the change.
+
+# Every EIP-7702 list is simulated before it is applied, whatever its length, so every authority
+# whose entry passes the chain-id, nonce and signature gates is loaded: a list that runs out of gas
+# part-way leaves the engine's read set holding authorities the reference's never reached.
+[[class]]
+name = "auth_preflight_reads"
+why = "SATIN-AUTH-005: every authority the authorization preflight consults is loaded, whatever the list's length. The other implementation still skips the simulation for a list too short to cross a limit and has not made this change yet; a list that runs out of gas before its first frame then reads more accounts on the engine's side. A case is of this class only when the engine, run again without that simulation, has no difference from the reference at all."
+signoff = "owner decision 2026-11-08 (SATIN-AUTH-005)"
+
+# ModExp charges its 500 minimum, then its formula price, then checks EIP-7823's bound (evm2
+# upstream's order): an over-bound input is charged, and decided under gas detention, at its
+# formula price, where the reference charges and prices it at 500.
+[[class]]
+name = "modexp_formula_price"
+why = "SATIN-PCMP-007 and SATIN-DET-023: ModExp checks EIP-7823's bound after its whole formula price is charged, and an over-bound input is priced by its formula. The other implementation still checks the bound first and has not made this change yet; an over-bound input is then labelled PrecompileOOG against PrecompileError when its gas lies between the two prices, and a detained call whose two prices straddle its allowance or forward is decided the other way. A case is of this class only when the engine, run again with the bound checked first, has no difference from the reference at all."
+signoff = "owner decision 2026-11-08 (SATIN-PCMP-007)"
+
+# Every give-back of state and history gas credits a reservoir, never regular gas, and a fresh
+# slot, a new account and a creation's account take a flat legacy share from regular gas first.
+[[class]]
+name = "reservoir_give_back"
+why = "SATIN-HIST-012, SATIN-POOL-014 and SATIN-STATE-012: every give-back of state or history gas (a refill, the destruction table, a start's charge given back, a failed frame's rollback) credits a reservoir and never regular gas, and a fresh slot, a new account and a creation's account take a flat legacy share from regular gas first. The other implementation still credits a give-back to regular gas first, up to the state gas that gas paid, returns a failed frame's spill to its regular gas, and draws every state charge from the reservoir first, and has not made this change yet; what that moves (GAS, forwards, which charge runs out of gas, the split of the gas left between the pools, detention's compute, a keyless deployment's gasUsed) is the program's to decide. A case is of this class only when the engine, run again under EIP-8037's give-back rule without legacy shares, has no difference from the reference at all; a case that also meets another enabled class's change is that class's when the run under both rules has none."
+signoff = "owner decision 2026-11-09 (SATIN-POOL-014)"
+
+# The owner's later decisions of the same day that restore Rex6's rules for system contracts and
+# blocks change both implementations; the engine has made each change and the reference has not
+# yet. Each class is checked as the ones above: a case is of it only when the engine, run again
+# under the reference's rule, has no difference from the reference at all, alone or, for a case
+# that meets two or three of the decided changes, under all their rules. Each class goes once the
+# reference makes the change.
+
+# Deposits and system-originated transactions pay history gas; a failed deposit reports its body
+# and calldata as history bytes.
+[[class]]
+name = "deposit_history"
+why = "SATIN-HIST-016, SATIN-HIST-022 and SATIN-DEP-001: a deposit and a system-originated transaction (a Mega System Transaction among them) pay history gas as any transaction does, for their body and calldata in their validation, their start record, logs, records and deposited code, and a failed deposit reports no history gas but its body and calldata as history bytes; system calls stay exempt. The other implementation still prices no history for them and has not made this change yet; what that moves (a deposit's gas used, which deposit fails, its reservoir, a receipt's cumulative gas, the block's counters) is the transaction's to decide. A case, a recorded transaction or a recorded block is of this class only when the engine, run again with deposits and system-originated transactions exempt from history gas, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-HIST-016)"
+
+# An Oracle read is made before its cold access, its warm base included, is charged.
+[[class]]
+name = "oracle_read_before_charge"
+why = "SATIN-ORCL-004 and SATIN-DET-003: an Oracle SLOAD loads the slot, asks the service and marks the read, at the compute before its cold access, then charges the cold access, COLD_SLOAD_COST with its warm base, so a frame that cannot pay it, even one short of the warm base, still loads, asks and marks before it runs out of gas, the mark standing. The other implementation still charges the warm base first, as the opcode's static gas, runs out of gas before the load when the rest of the cold access cannot then be paid, and marks the read once both are paid; it has not made this change yet. A case is of this class only when the engine, run again with that order, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-ORCL-004)"
+
+# A refused volatile read costs nothing.
+[[class]]
+name = "refusal_costs_nothing"
+why = "SATIN-MAC-003, SATIN-MAC-004 and SATIN-MAC-007: in a frame whose volatile-data access is off, a refused read reverts on the gas the frame held when the opcode was reached, before its static gas and before its body charges or checks anything; an opcode volatile whatever its operands is refused before its operands, a BLOCKHASH on an empty stack included; a call target's EIP-7702 delegate is read for the check. The other implementation still charges the static gas first and refuses an account read where its body loads the beneficiary, after its earlier charges, and has not made this change yet. A case is of this class only when the engine, run again with that order, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-MAC-003)"
+
+# A Mega System Transaction is held to the block's packing budgets.
+[[class]]
+name = "mst_packing_budgets"
+why = "SATIN-BLK-003, SATIN-BLK-006, SATIN-BLK-007 and SATIN-MST-009: a Mega System Transaction is held to the block's data-size, KV-update and state-growth budgets and to building policy as any other non-deposit transaction is; deposits stay exempt. The other implementation still exempts it and has not made this change yet. A recorded block is of this class only when the engine, run again with the exemption, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-BLK-007)"
+
+# Every block deploys the system contracts before its transactions.
+[[class]]
+name = "system_contract_deployment"
+why = "SATIN-SYSC-003 and SATIN-REG-008: every block deploys the system contracts as steps of its pre-block sequence, on the state the earlier steps left: the Oracle, the High-Precision Timestamp, KeylessDeploy, MegaAccessControl and MegaLimitControl, each installed where its address holds no account and given its code where the account holds other code, nonce, balance and storage kept; then the SequencerRegistry, seeded when new and migrated in place from version 1.0.0. The other implementation still deploys none of them and has not made this change yet; a recorded block of an earlier spec, whose state holds an earlier Oracle or lacks a later contract, then leaves another post-state, and its transactions run on the code that block held. A recorded block is of this class only when the engine, run again without the deployments, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-SYSC-003)"
+
+# The live system address is resolved once, and no transaction warms the registry for its
+# classification.
+[[class]]
+name = "once_per_block_resolution"
+why = "SATIN-REG-002: a block resolves its live system address once, after its other pre-block steps, as a read-only pre-block state, and a single transaction's EVM once, when it is made, by a direct read of the state; every transaction is classified against it, and no transaction reads the registry, or finds its account or slot 0 warm, for its classification. The other implementation still reads both for every transaction, warm for the rest of it, and has not made this change yet; a transaction that reads the registry, as every Mega System Transaction does through the Oracle's check of its caller, then pays their cold access here, and what that moves (its gas used, a receipt's cumulative gas, which later transaction the block's gas limit refuses) is the transaction's or the block's to decide. A case, a recorded transaction or a recorded block is of this class only when the engine, run again with that per-transaction read, has no difference from the reference at all."
+signoff = "owner decision 2026-11-09 (SATIN-REG-002)"
+
+# A call refused at its target's EIP-7702 delegate pays its static cost, its memory expansion and
+# its target's access. The reference predates the rule; until it makes the change, the gates accept
+# exactly the difference the rule makes: a case is of the class only when the engine, run again
+# with the reference's settlement, has no difference from the reference at all, and its inspected
+# run holds the refusal's outcome (`gate::delegate_refusal_outcome`).
+[[class]]
+name = "c2_delegate_refusal"
+why = "SATIN-MAC-004, SATIN-MAC-007, SATIN-WIT-012, SATIN-OUT-008 and SATIN-DET-018: in a frame whose volatile-data access is off, a call whose target operand is not the block beneficiary makes its steps as with access on (static cost, static-context check, memory expansion, value-transfer cost, the target's load, the delegation guard) and is refused at its delegate's load when that delegate is the beneficiary; its gas is put back to what it held just after its memory expansion, the value-transfer cost given back, and its target's cold surcharge, COLD_ACCOUNT_ACCESS - WARM_STORAGE_READ_COST for a target that was not warm, is charged last: it reverts with VolatileDataAccessDisabled(10), or stops with MegaLimitExceeded(2, limit) when that surcharge is gas detention's crossing, its completed read of the target kept. The reference the gates pin predates this rule: it reverts such a call on the gas it held after its static cost, giving its memory expansion back and charging no surcharge. A case is of this class only when the engine, run again with that settlement, has no difference from the reference at all, and its inspected run holds a frame that reverted with VolatileDataAccessDisabled(10) or stopped with MegaLimitExceeded(2, limit)."
+signoff = "owner sign-off 2026-11-16"
+
+# --- refusal labels: cases found by the ported tests where both sides refuse the transaction
+# before it runs, with no state change, and only the error name differs (the owner's rule for
+# label-only differences). Each entry pins the two whole records of one case.
+
+[[difference]]
+scenario = "port_valid_calldata_cap_3124766"
+field = "record"
+why = "Both sides refuse the transaction before it runs, with no state change; the reference names the floor rule, the engine the intrinsic-gas-above-the-cap error. A label difference: neither side is wrong, so the owner's rule for label-only differences applies (both refuse before running, no state change, only the error name differs). This entry pins this one case and is not a class."
+reference = '{"error":"floor_gas"}'
+candidate = '{"error":"unmapped:IntrinsicGasGreaterThanCap { required: 200000024, cap: 200000000 }"}'
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "port_valid_body_data_limit_3124812"
+field = "record"
+why = "Both sides refuse the transaction before it runs, with no state change; the reference names the floor rule, the engine the intrinsic-gas-above-the-cap error. A label difference: neither side is wrong, so the owner's rule for label-only differences applies (both refuse before running, no state change, only the error name differs). This entry pins this one case and is not a class."
+reference = '{"error":"floor_gas"}'
+candidate = '{"error":"unmapped:IntrinsicGasGreaterThanCap { required: 200002968, cap: 200000000 }"}'
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "port_valid_body_data_limit_3124813"
+field = "record"
+why = "Both sides refuse the transaction before it runs, with no state change; the reference names the floor rule, the engine the intrinsic-gas-above-the-cap error. A label difference: neither side is wrong, so the owner's rule for label-only differences applies (both refuse before running, no state change, only the error name differs). This entry pins this one case and is not a class."
+reference = '{"error":"floor_gas"}'
+candidate = '{"error":"unmapped:IntrinsicGasGreaterThanCap { required: 200003032, cap: 200000000 }"}'
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "port_valid_auth_list_25587"
+field = "record"
+why = "Both sides refuse the transaction before it runs, with no state change; the reference names the floor rule, the engine the intrinsic-gas-above-the-cap error. A label difference: neither side is wrong, so the owner's rule for label-only differences applies (both refuse before running, no state change, only the error name differs). This entry pins this one case and is not a class."
+reference = '{"error":"floor_gas"}'
+candidate = '{"error":"unmapped:IntrinsicGasGreaterThanCap { required: 200002992, cap: 200000000 }"}'
+signoff = "owner sign-off 2026-11-05"
+
+[[difference]]
+scenario = "port_valid_auth_list_25588"
+field = "record"
+why = "Both sides refuse the transaction before it runs, with no state change; the reference names the floor rule, the engine the intrinsic-gas-above-the-cap error. A label difference: neither side is wrong, so the owner's rule for label-only differences applies (both refuse before running, no state change, only the error name differs). This entry pins this one case and is not a class."
+reference = '{"error":"floor_gas"}'
+candidate = '{"error":"unmapped:IntrinsicGasGreaterThanCap { required: 200010808, cap: 200000000 }"}'
+signoff = "owner sign-off 2026-11-05"
+
