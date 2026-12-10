@@ -55,12 +55,13 @@ jobs:
         with:
           # The CLI and the codspeed-criterion-compat crate are released in
           # lockstep and must agree on the major version — keep this pin in
-          # sync with the `criterion` dev-dependency in crates/mega-evm.
+          # sync with the `criterion` dev-dependency in crates/mega-evm and
+          # crates/mega-executor.
           tool: cargo-codspeed@5.0.1
-      # No --bench filter: every bench target in the crate is built, so newly
+      # No --bench filter: every bench target in these crates is built, so newly
       # added bench targets are picked up without touching this workflow.
       - name: Build benches under instrumentation
-        run: cargo codspeed build -p mega-evm
+        run: cargo codspeed build -p mega-evm -p mega-executor
       - name: Run benches
         uses: CodSpeedHQ/action@v4
         with:

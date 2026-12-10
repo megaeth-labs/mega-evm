@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Mutation-testing driver for mega-evm.
+# Mutation-testing driver for mega-evm, mega-executor and mega-hardforks.
 #
 # Subcommands:
 #   diff  <base-ref>   Mutate only lines changed vs <base-ref> (PR gate mode).
-#   full  [args...]    Mutate the whole mega-evm crate (nightly mode; slow).
+#   full  [args...]    Mutate the whole of the three crates (nightly mode; slow).
 #                      Extra arguments go to cargo-mutants (e.g. `-f <file>`,
 #                      `--shard k/n`).
 #   file  <glob>       Mutate files matching <glob> (local iteration).
@@ -47,7 +47,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/mutants}"
 SUPPRESS="${SUPPRESS:-$ROOT_DIR/mutants/suppressions.toml}"
 JOBS="${JOBS:-$(nproc)}"
-PKG="mega-evm"
+PKGS=(mega-evm mega-executor mega-hardforks)
+PKG_ARGS=()
+for pkg in "${PKGS[@]}"; do PKG_ARGS+=(--package "$pkg"); done
 BUDGET="${MUTANTS_BUDGET:-}"
 GRACE="${MUTANTS_GRACE:-120}"
 
@@ -58,7 +60,7 @@ shift || true
 
 # Source paths a mutant can live in. `diff` and `changed` scope the diff to them,
 # so a PR that touches only tests/, Cargo.toml, etc. has nothing to mutate.
-MUTATABLE=('crates/mega-evm/src/**')
+MUTATABLE=('crates/mega-evm/src/**' 'crates/mega-executor/src/**' 'crates/mega-hardforks/src/**')
 mutatable_diff() {
     git diff --no-color "$1"...HEAD -- "${MUTATABLE[@]}"
 }
@@ -79,7 +81,7 @@ require_cargo_mutants() {
     fi
 }
 
-# The mutant set every run and `list` share: the package (only mega-evm, or
+# The mutant set every run and `list` share: the packages (only these three, or
 # --list would also cover the CLI crates of the workspace's default members),
 # minus the functions of function-scoped suppressions (unless called with "all"),
 # which become --exclude-re so they are never generated. Line-scoped suppressions
@@ -100,7 +102,7 @@ load_mutant_set() {
             while IFS= read -r arg; do exclude_args+=("$arg"); done <<< "$exclude_re_output"
         fi
     fi
-    MUTANT_SET=(--package "$PKG" ${exclude_args[@]+"${exclude_args[@]}"})
+    MUTANT_SET=("${PKG_ARGS[@]}" ${exclude_args[@]+"${exclude_args[@]}"})
 }
 
 if [[ "$cmd" == list ]]; then
@@ -200,10 +202,10 @@ CLEARED=1
 run_mutants() {
     # Build the unmutated tests into ./target. `copy_target` copies it into every
     # scratch build directory, so the mutant builds reuse the compiled dependencies
-    # and, with incremental compilation, the compiled mega-evm too.
+    # and, with incremental compilation, the compiled crates under test too.
     echo "Warm build (CARGO_INCREMENTAL=${CARGO_INCREMENTAL-unset}, budget ${BUDGET:-none}s)"
     local rc=0
-    run_bounded cargo nextest run -p "$PKG" --all-features --no-run || rc=$?
+    run_bounded cargo nextest run "${PKG_ARGS[@]}" --all-features --no-run || rc=$?
     case "$rc" in
         0) ;;
         124) RESULT=stopped && return 0 ;;
@@ -242,7 +244,7 @@ case "$cmd" in
         mkdir -p "$(dirname "$diff_file")"
         mutatable_diff "$base" > "$diff_file"
         if [[ ! -s "$diff_file" ]]; then
-            echo "No changes under crates/mega-evm vs $base; nothing to mutate." >&2
+            echo "No changes under the mutated crates vs $base; nothing to mutate." >&2
             RESULT=empty
             exit 0
         fi
