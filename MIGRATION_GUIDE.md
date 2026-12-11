@@ -9,10 +9,11 @@ Sections follow the order a migration meets them, and "Behavior changes" at the 
 
 ## Crates and features (`mega-hardforks`, `mega-executor`)
 
-* `mega-hardforks` holds `MegaHardfork`, the `MegaHardforks` trait, `MegaHardforkConfig`, the per-fork params and the mainnet and testnet schedules, and depends on neither revm nor `mega-evm`.
+* `mega-hardforks` holds `MegaHardfork`, the `MegaHardforks` trait, `MegaHardforkConfig`, the per-fork params and the mainnet and testnet schedules, and depends on neither `revm` nor `mega-evm`.
 * `mega-executor` holds the fork → spec mapping, the block executor, block limits, the chain config, block environment derivation, roots, header assembly and the block-level entry points.
 * `mega-evm` depends on neither new crate; `mega-executor` depends on `mega-hardforks`, and on `mega-evm` only with its `evm` feature.
 * `mega-executor` features: `evm` (default) adds everything that runs the EVM; `std`; `serde`; `genesis` adds `ChainConfig::from_genesis_json` and implies `serde`; `test-utils`.
+* `mega-hardforks` features: `default` is empty (`no_std` by default, `serde` derives always enabled); `std` enables standard-library support (also enabled by `mega-executor/std`).
 * `mega-executor/std` enables `mega-evm/std` but not `mega-evm`'s default features, which carry the native crypto backends (`revm/default`, `op-revm/default`); keep a direct `mega-evm` dependency with default features if you relied on them.
 * `mega-executor/serde` adds no `Serialize` or `Deserialize` impl to the crate's own types.
 * `mega-evm/test-utils` no longer relaxes the block executor's checks; use `mega-executor/test-utils` and the `*_unchecked` constructors instead.
@@ -25,7 +26,9 @@ Sections follow the order a migration meets them, and "Behavior changes" at the 
 * `mega_evm::{all_activated_hardforks, hardfork_schedule}` → `mega_hardforks::{…}`; unknown chains still pin `Rex6`.
 * `mega_evm::{alloy_hardforks, alloy_op_hardforks}` → `mega_hardforks::{alloy_hardforks, alloy_op_hardforks}`.
 * Removed: `mega_evm::{HardforkParams, HardforkParamsError}`; params validate in their constructors and return `mega_hardforks::ParamsError`.
-* `MegaHardfork` keeps its variants, its derives (serde included), `VARIANTS`, `name`, `Display` and `FromStr`.
+* `MegaHardfork` keeps its variants, its derives (`serde` included), `Hardfork`, `VARIANTS`, `name`, `Display` and `FromStr`.
+* `MegaHardfork` is no longer `#[non_exhaustive]`, so a match outside `mega-hardforks` can list every fork without a `_` arm.
+  Remove a `_` arm that has become unreachable; a match without one fails to compile when a later release adds a fork.
 * New: `MegaHardfork::is_alias()` and `MegaHardfork::genesis_key()`, the fork's genesis JSON key such as `rex5Time`.
 * New: `known_hardfork_schedule(chain_id)`, which returns `None` for chains other than mainnet and testnet.
 
@@ -39,7 +42,7 @@ Sections follow the order a migration meets them, and "Behavior changes" at the 
 * `mega_evm::op_alloy_flz` → `mega_executor::op_alloy_flz`.
 * `mega_evm::{BlockMegaTransactionOutcome, MegaBlockTxResult}` → `mega_executor::BlockTxOutcome` (see "Block executor").
 * Removed: the type aliases `mega_evm::{BlockExecutor, BlockExecutorFactory}`; name `mega_executor::{MegaBlockExecutor, MegaBlockExecutorFactory}` instead.
-* Unchanged: `mega_evm::alloy_evm`, `mega_evm::test_utils`, the other re-exports, and the aliases `mega_evm::{Evm, EvmFactory, Context, Handler, Instructions, TxType}`.
+* Unchanged: `mega_evm::alloy_evm`, `mega_evm::test_utils`, the other re-exports, and the remaining `mega_evm` type aliases (`Transaction`, `SpecId`, `HaltReason`, `TransactionError`, `Precompiles`, `TxType`, `Instructions`, `Handler`, `Evm`, `EvmFactory`, `Context`).
 
 ## Fork → spec mapping (`mega-executor`, `mega-hardforks`)
 
@@ -54,7 +57,7 @@ Sections follow the order a migration meets them, and "Behavior changes" at the 
 
 * `.with(fork, condition)` → `.with_mega(..)`, `.with_op(..)` or `.with_ethereum(..)`, matching the fork's enum.
 * `insert(fork, condition)` → reassign with the matching `with_*` call.
-* `get(fork)` → `mega_fork_activation(fork)`, `op_fork_activation(fork)` or `ethereum_fork_activation(fork)`, which return `ForkCondition::Never` for an absent fork instead of `None`.
+* `get(fork)` → `mega_fork_activation(fork)`, `op_fork_activation(fork)` or `ethereum_fork_activation(fork)` (from `MegaHardforks`, `OpHardforks` and `EthereumHardforks`), which return `ForkCondition::Never` by value for an absent fork instead of `None`.
 * `MegaHardforkConfig::from(iter)` → `MegaHardforkConfig::empty()` followed by `with_*` calls.
   `from` kept the first entry of a fork listed twice; the `with_*` calls keep the last.
 * `with_*(fork, ForkCondition::Never)` removes the fork.
@@ -74,9 +77,9 @@ Sections follow the order a migration meets them, and "Behavior changes" at the 
 * Removed: `HardforkParams::validate()`; an invalid config can no longer be built, so handle `ParamsError` (or a zero `NonZeroU64`) where you build it.
 * A decoder that reads the rotation delay as a plain integer reports a zero as `ParamsError::ZeroMinRotationDelay`.
 
-## System-contract helpers take a spec (`mega-evm`)
+## System-contract and EVM helpers (`mega-evm`)
 
-The helpers no longer read a hardfork schedule: resolve the spec once with `spec_id_at(&hardforks, ts)` and pass it.
+The system-contract helpers no longer read a hardfork schedule: resolve the spec once with `spec_id_at(&hardforks, ts)` and pass it.
 
 * `flat_system_contract_specs(hardforks, ts)` → `flat_system_contract_specs(spec)`.
 * `transact_deploy_oracle_contract`, `transact_deploy_high_precision_timestamp_oracle`, `transact_deploy_keyless_deploy_contract`, `transact_deploy_access_control_contract` and `transact_deploy_limit_control_contract`: `(hardforks, ts, db)` → `(spec, db)`.
@@ -85,8 +88,8 @@ The helpers no longer read a hardfork schedule: resolve the spec once with `spec
 * New: `SequencerRegistrySeed { initial_sequencer, initial_admin, min_rotation_delay }`, filled from `sequencer_registry_config()` and, from Rex6, `sequencer_registry_rex6_config()`.
 * New: `SequencerRegistryError::{Database, Validation}`.
 * Newly public: `is_apply_pending_changes_due`, `transact_apply_pending_changes`, `MegaContext::set_system_address` and `MegaEvm::set_system_address`.
+* The block executor does all of this itself; only code that called these system-contract helpers directly changes.
 * New: `MegaEvmFactory::create_evm_with_external_envs(db, evm_env, external_envs)` builds the EVM `create_evm` builds, over external environments you supply.
-* The block executor does all of this itself; only code that called these helpers directly changes.
 
 ## Block executor (`mega-executor`)
 
@@ -114,29 +117,29 @@ The helpers no longer read a hardfork schedule: resolve the spec once with `spec
 
 ## Engine-neutral block core (`mega-executor`)
 
-New; everything here except the `evm` feature bullets builds without that feature and pulls in no revm.
+New; everything here except the `evm` feature bullets builds without that feature and pulls in no `revm`.
 
 * `ChainConfig { chain_id, hardforks, base_fee_params, min_base_fee }` implements `EthereumHardforks`, `OpHardforks` and `MegaHardforks`.
 * `ChainConfig` constructors: `mainnet()`, `testnet()`, `from_chain_id(chain_id)` and, with the `genesis` feature, `from_genesis_json(json)`; `base_fee_params_at_timestamp(ts)` selects the fee parameters.
 * `derive_block_env(&parent, &attrs, &chain)` derives the environment of a block built from `BlockAttributes`, returning `Result<DerivedBlockEnv, EnvDerivationError>`.
 * `derive_block_env_from_header(&header, &chain)` derives the environment of an existing block and cannot fail.
 * `roots::{calculate_transactions_root, calculate_raw_transactions_root, calculate_receipt_root, encode_receipt_for_trie, calculate_logs_bloom}`.
-* The receipt functions take any `roots::TrieReceipt`, which `OpReceipt` and `OpReceiptEnvelope` implement with the same encoding.
+* `calculate_receipt_root` and `encode_receipt_for_trie` take any `roots::TrieReceipt`, which `OpReceipt` and `OpReceiptEnvelope` implement with the same encoding; `calculate_logs_bloom` takes any `TxReceipt`.
 * `assemble_header(&env, &commitments, &chain)` returns `Result<Header, HeaderAssemblyError>` from `BlockCommitments { state_root, transactions_root, receipts_root, logs_bloom, gas_used, withdrawals_root }`.
 * The `CommitmentEngine` trait computes a block's `CommitmentOutput { state_root, withdrawals_root }` from its state diff.
-* With the `evm` feature: `ChainConfig::spec_id(ts)` and `build_evm_env(&env)`, the revm environment at the spec of `env.active_hardfork`.
+* With the `evm` feature: `ChainConfig::spec_id(ts)` and `build_evm_env(&env)`, the `revm` environment at the spec of `env.active_hardfork`.
 * With the `evm` feature: `ChainConfig::with_fixed_spec(spec)`, a chain that runs `spec` from genesis with the chain's params.
   Derive environments from the unforced chain and set `env.active_hardfork = fixed.hardfork(env.timestamp)` before passing them with the fixed chain, or the entry points fail with `SpecMismatch`.
 
 ## Block-level entry points (`mega-executor`, `evm` feature)
 
-New; each runs one block through `MegaBlockExecutor`, which stays the interface for anything they do not cover.
+New; the block entry points run one block through `MegaBlockExecutor`, which stays the interface for anything they do not cover.
 
-* `build_block_on_state(env, chain, &mut state, retention, ext_envs, txs, &options, &mut commitment)` returns `BlockBuildOutcome { header, receipts }` or `BuildBlockError`.
-* `build_block(env, chain, db, ext_envs, txs, &options, &mut commitment)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-* `replay_block_on_state(env, chain, &mut state, retention, ext_envs, txs, &options, inspector)` returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, inspector }` or `ReplayBlockError`.
-* `replay_block(env, chain, db, ext_envs, txs, &options, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-* `execute_single_tx(env, &mut db, ext_envs, limits, tx, inspector)` runs one transaction without committing it and returns `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
+* `build_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options, &mut commitment)` returns `BlockBuildOutcome { header, receipts }` or `BuildBlockError`.
+* `build_block(&env, &chain, db, ext_envs, txs, &options, &mut commitment)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
+* `replay_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspector)` returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, inspector }` or `ReplayBlockError`.
+* `replay_block(&env, &chain, db, ext_envs, txs, &options, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
+* `execute_single_tx(&env, &mut db, ext_envs, limits, tx, inspector)` runs one `MegaTransaction` under `EvmTxRuntimeLimits` in a fresh EVM without committing it, returning `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
 * `retention` is a `BundleRetention` for building and an `Option<BundleRetention>` for replay, where `None` leaves the block's transitions unmerged.
 * `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at, inspect_from }` are `#[non_exhaustive]`, so start from `Default`.
 * `block_limits: None` runs the block under `BlockLimits::from_spec` at its spec and gas limit, as the block executor does on chain.
@@ -144,7 +147,7 @@ New; each runs one block through `MegaBlockExecutor`, which stays the interface 
 * `build_block_on_state` needs a `State` built `with_bundle_update()` that holds no changes yet, and a commitment engine with `StateDiff = BundleState`.
 * The inspector sees transactions only, never the pre- and post-block system calls or the nested `KeylessDeploy` sandbox; for the sandbox, drive `MegaBlockExecutor` and use `set_keyless_sandbox_hook`.
 * The database and the external environments (`ExternalEnvs`) are separate handles; pass the environments of the block being executed.
-* Transactions are anything implementing `ExecutableTxParts<MegaTransaction, MegaTxEnvelope>`, such as `Recovered<MegaTxEnvelope>`.
+* Block `txs` items are anything implementing `ExecutableTxParts<MegaTransaction, MegaTxEnvelope>`, such as `Recovered<MegaTxEnvelope>`.
 
 ## Behavior changes
 
@@ -152,16 +155,17 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
 
 * `MegaBlockExecutor::new` and the factory's `create_executor` and `create_executor_with_inspector` now check the spec and the block gas limit in every build.
   With `mega-evm/test-utils` enabled they used to skip these two checks, so a test that pairs a spec or limits with a block no chain builds now panics; switch it to the `*_unchecked` constructors.
-* SequencerRegistry validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(SequencerRegistryValidationError)` with the same message.
-  Code that matched the old variant must downcast instead.
+* `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message.
+  Code that matched the old variant must match `BlockValidationError::Other(err)` and call `err.downcast_ref::<mega_executor::SequencerRegistryValidationError>()` instead.
 * `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
   The block executor still fails such a block in its pre-block deploy, but a direct caller must check the params itself.
 * `with_all_activated_through` keeps the per-fork params; it used to drop the params of the forks it unscheduled.
 * `ChainConfig::from_genesis_json` is strict: among other rules, it rejects a missing `config.chainId`, a MegaETH fork scheduled without every behavior-introducing fork below it (alias forks may be skipped), and a malformed recognized OP schedule or fee key.
+  It returns `mega_executor::GenesisError`, whose variants name each rejection, such as `UnknownMegaHardfork` for an unknown or miscased MegaETH fork key and `UnsupportedOpHardfork` for an OP fork beyond Isthmus.
   `crates/mega-executor/tests/fixtures/genesis/README.md` lists the rules with fixtures.
 * `ChainConfig::from_chain_id` for a chain other than mainnet and testnet uses Ethereum base-fee parameters (denominator 8, elasticity 2).
 * `derive_block_env` floors the base fee at `ChainConfig::min_base_fee`, which is 1,000,000 wei on every chain `ChainConfig` builds, and rejects a payload `min_base_fee` before Jovian with `EnvDerivationError::UnsupportedMinBaseFee`.
-* Both derivations price blobs at the minimum from Ecotone (`excess_blob_gas` 0, `blob_gasprice` 1) and set difficulty 0.
+* Both `derive_block_env` and `derive_block_env_from_header` price blobs at the minimum from Ecotone (`excess_blob_gas` 0, `blob_gasprice` 1) and set difficulty 0.
   `mega-evme replay` keeps pricing blobs from the header's `excess_blob_gas`.
 * From Isthmus the commitment engine must report the `L2ToL1MessagePasser` storage root even when the block leaves that storage untouched, by carrying the parent's; otherwise building fails with `HeaderAssemblyError::MissingWithdrawalsRoot`.
 * `execute_single_tx` reads the system address from the database, which should already hold the block's pre-block changes.
