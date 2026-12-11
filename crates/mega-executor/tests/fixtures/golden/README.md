@@ -12,13 +12,13 @@ For synthetic headers, fill fields missing from the parent or header input with 
 The above-floor base fee case reuses the binding case with the listed parent base fee override.
 The rejection case applies its genesis config overrides to the environment fixture.
 Select the fork in each extra-data case explicitly when constructing the test schedule.
-Jovian encoding was captured from the helper called by the sequencer's dormant Jovian branch.
-The fork-boundary oracle and test insert the synthetic Jovian activation directly into a valid schedule.
+Jovian encoding follows op-alloy's `get_jovian_extra_data` (see Provenance).
+The fork-boundary fixture and its test insert the synthetic Jovian activation directly into a valid schedule.
 Genesis loading still rejects a scheduled Jovian fork.
 
 The assembly cases share the transaction, receipt, gas and state-root inputs under `inputs`.
 For Isthmus, pass the parent withdrawals root when there is no storage change.
-When storage changes, the L2ToL1MessagePasser slot 1 moves from 0 to 7 and the upstream assembler reads the zero root returned by `NoopProvider`.
+When storage changes, the L2ToL1MessagePasser slot 1 moves from 0 to 7, and the case supplies the zero root in `inputs.computed_withdrawals_root_when_storage_changes`.
 That root is a stand-in for a commitment engine result and tests the header's preference for the supplied root over the distinct parent root.
 
 ## Mainnet coverage
@@ -34,9 +34,7 @@ Equal header values by themselves do not identify the assembler's internal stora
 The synthetic fixture explicitly exercises both Isthmus paths.
 
 The floor of 1,000,000 binds for all 63 parent/child pairs.
-The upstream run compared the delegate's lower result to the floored MegaETH result and the child's `baseFeePerGas`.
-The SV archive at `c0b07704:test_data/mainnet.tar.zst` contains the same 63 child hashes and all 63 parents.
-Its paired headers and decoded transaction types corroborate the map and add no additional block cases.
+For each pair, the OP base-fee rule applied to the parent gives less than 1,000,000, at most 996,823, and the child's `baseFeePerGas` equals the floor.
 
 | Block | Manifest member | Spec rung | Parent captured | Parent root | Deposits | Empty |
 | --- | --- | --- | --- | --- | ---: | --- |
@@ -109,29 +107,20 @@ It also lacks a block where the unfloored next base fee exceeds 1,000,000.
 
 ## Provenance
 
-The synthetic oracle ran in `/Users/cz/work/mega-executor/scratch/j0` with the copied mega-reth lockfile and path dependencies into `ro-mega-reth`.
-Paths under `crates/` in the table refer to mega-reth `c426b89c`; paths under `rust/` refer to its locked Optimism revision `f67d87cd5c9992b62d215c043917b94e3f019629`.
+The expected values were computed by an independent implementation of the upstream header, receipt and fee rules, and the mainnet values were then compared with the captured mainnet headers.
+Paths in the table are in the Optimism monorepo (`https://github.com/ethereum-optimism/optimism`) at `f67d87cd5c9992b62d215c043917b94e3f019629`, the revision `Cargo.lock` pins.
 
-```sh
-# From the worktree.
-zstd -dc ../ro-sv/test_data/mainnet.tar.zst | python3 ../../scratch/j0/corpus.py
-# From the scratch directory.
-cargo +nightly-2026-04-23 run --offline --locked --bin j0-upstream-oracle -- ../../repos/wt-b/crates/mega-executor/tests/fixtures/genesis/mainnet.json
-cargo +nightly-2026-04-23 run --offline --locked --bin round3 > round3-oracle.json
-cmp round3-oracle.json ../../repos/wt-b/crates/mega-executor/tests/fixtures/golden/fork-boundaries.json
-```
-
-| Fixture and expected fields | Upstream source |
+| Fixture and expected fields | Source or reason |
 | --- | --- |
-| `mainnet.json`, each listed `expected_header_fields` entry | Captured child header field of the same name and block number in the listed manifest member. The scratch run also verified `Header::hash_slow()` against all 63 child hashes and every parent's hash against the child's `parentHash`. |
-| Coverage map spec, parent, roots, extra data, blob fields, requests, deposits, and empty flag | Per-row manifest `spec`, captured parent/child `hash` and `parentHash`, child/parent `withdrawalsRoot`, child `extraData`/`excessBlobGas`/`blobGasUsed`/`requestsHash`, and child `transactions` and their `type` fields. OP activations are from SV `test_data/mainnet/genesis.json:21–28`. The floor check uses mega-reth `crates/megaeth/chainspec/src/spec.rs:279–285` on each captured pair. |
-| `receipt-root.json`, `expected_receipts_root` at timestamps 9, 10, and 20 | Scratch output of `calculate_receipt_root_no_memo_optimism` in `rust/op-reth/crates/consensus/src/proof.rs:45–77`, called by the MegaETH assembler at `crates/megaeth/primitives/src/evm/block.rs:239–243`. Only the Regolith-before-Canyon case strips the nonce. |
-| `environment.json`, both `expected_base_fee_per_gas` values and `expected_unfloored_base_fee_per_gas` | Scratch output of `MegaethEvmConfig::next_evm_env` at `crates/megaeth/primitives/src/evm/config.rs:243–250` and the unfloored OP delegate at `rust/op-reth/crates/chainspec/src/lib.rs:294–302`. The floor is applied at `crates/megaeth/chainspec/src/spec.rs:279–285,319–322`. |
-| `environment.json`, header-mode `excess_blob_gas` and `blob_gasprice` | Scratch output of `MegaethEvmConfig::evm_env` at `crates/megaeth/primitives/src/evm/config.rs:238–241`, through `rust/alloy-op-evm/src/env.rs:97–104,136–139`. |
-| `environment.json`, four `expected_extra_data` values | Scratch output of `get_holocene_extra_data` and `get_jovian_extra_data` at `rust/op-alloy/crates/rpc-types-engine/src/attributes.rs:112–149`, called by `crates/megaeth/engine/src/mini_block/context.rs:305–318`. Each fork has an explicit params case and a zero params case using the supplied defaults. |
-| `environment.json`, pre-Jovian `outcome` and `field` | The mega-reth test supplies `Some(0)` and asserts rejection names `minBaseFee` at `crates/megaeth/node/src/add_ons.rs:975–990`. |
-| `header-assembly.json`, `expected` for all four cases | Scratch output of `MegaethBlockAssembler::assemble` at `crates/megaeth/primitives/src/evm/block.rs:218–314`, including header hash and RLP encoded using the locked Alloy header. The `blob_env` comes from `MegaethEvmConfig::next_evm_env` (`crates/megaeth/primitives/src/evm/config.rs:243–250)). The updated case uses the upstream provider stand-in at `crates/storage/storage-api/src/noop.rs:569–576`. |
-| `fork-boundaries.json`, child base fees | `MegaethEvmConfig::next_evm_env` in `crates/megaeth/primitives/src/evm/config.rs:243–250` with the synthetic fork schedule. Jovian fee calculation is in `rust/op-reth/crates/chainspec/src/basefee.rs:42–75`. |
-| `fork-boundaries.json`, pre-Holocene fee rejection | The oracle compiles and runs the guard extracted verbatim from `crates/megaeth/node/src/add_ons.rs:770–774` with the upstream `EngineObjectValidationError` type. |
-| `fork-boundaries.json`, pre-Holocene extra data | `MegaethEvmConfig::context_for_next_block` in `crates/megaeth/primitives/src/evm/config.rs:168–187` forwards the supplied bytes into the block execution context. |
+| `mainnet.json`, each listed `expected_header_fields` entry | The captured child header field of the same name in the listed manifest member. When the coverage map was built, `Header::hash_slow()` matched all 63 child hashes and every parent's hash matched the child's `parentHash`. The test repeats the hash check for the six listed blocks. |
+| Coverage map spec, parent, roots, extra data, blob fields, requests, deposits, and empty flag | Per-row manifest `spec`, captured parent/child `hash` and `parentHash`, child/parent `withdrawalsRoot`, child `extraData`/`excessBlobGas`/`blobGasUsed`/`requestsHash`, and child `transactions` and their `type` fields. OP activations are from [the mainnet genesis fixture](../genesis/mainnet.json). The floor check applies `MIN_BASE_FEE` to the OP base-fee rule's result for each captured pair. |
+| `receipt-root.json`, `expected_receipts_root` at timestamps 9, 10, and 20 | `calculate_receipt_root_no_memo_optimism` in `rust/op-reth/crates/consensus/src/proof.rs:45–77`. Only the Regolith-before-Canyon case strips the nonce. |
+| `environment.json`, both `expected_base_fee_per_gas` values and `expected_unfloored_base_fee_per_gas` | OP's next-block base fee, `OpChainSpec::next_block_base_fee` in `rust/op-reth/crates/chainspec/src/lib.rs:294–302`, gives the unfloored value. The expected value is the larger of that and the 1,000,000 floor. |
+| `environment.json`, header-mode `excess_blob_gas` and `blob_gasprice` | `evm_env_for_op_block` in `rust/alloy-op-evm/src/env.rs:97–104`, which sets excess blob gas 0 and blob gas price 1 from Cancun on (`env.rs:136–139`). |
+| `environment.json`, four `expected_extra_data` values | `get_holocene_extra_data` and `get_jovian_extra_data` in `rust/op-alloy/crates/rpc-types-engine/src/attributes.rs:112–149`. Each fork has an explicit params case and a zero params case using the supplied defaults. |
+| `environment.json`, pre-Jovian `outcome` and `field` | Payload attributes carry a minimum base fee only from Jovian on, so attributes that supply one earlier, even `Some(0)`, are rejected and the error names `minBaseFee`. |
+| `header-assembly.json`, `expected` for all four cases | The OP header rules in `OpBlockAssembler::assemble_block` (`rust/op-reth/crates/evm/src/build.rs:34–130`): the empty withdrawals root from Canyon, zero blob fields from Ecotone, and from Isthmus the empty requests hash and the L2ToL1MessagePasser storage root as the withdrawals root. The header hash and RLP use the Alloy header of `alloy-consensus@2.0.5`. The `blob_env` follows `evm_env_for_op_next_block` (`rust/alloy-op-evm/src/env.rs:107–119`). |
+| `fork-boundaries.json`, child base fees | OP's `next_block_base_fee` (`rust/op-reth/crates/chainspec/src/lib.rs:294–302`) under the synthetic fork schedule, raised to the 1,000,000 floor. The Jovian rule, including the minimum base fee carried in the parent's extra data, is `compute_jovian_base_fee` in `rust/op-reth/crates/chainspec/src/basefee.rs:35–60`. |
+| `fork-boundaries.json`, pre-Holocene fee rejection | The same rule as the pre-Jovian case: a minimum base fee in the attributes is rejected before Jovian, here before Holocene as well. `upstream_error` holds the independent implementation's message, and the test checks that the error names its first word, `minBaseFee`. |
+| `fork-boundaries.json`, pre-Holocene extra data | Before Holocene the extra data is not derived from fee params, so the supplied bytes pass through unchanged. |
 | `fork-boundaries.json`, Regolith receipt root | `calculate_receipt_root_no_memo_optimism` in `rust/op-reth/crates/consensus/src/proof.rs:45–77` with a failed deposit, log bloom, nonce, and version. |
