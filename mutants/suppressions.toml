@@ -756,7 +756,7 @@ line = 81
 column = 5
 mutant = "replace alias_set_matches_specs -> bool with true"
 justification = "Equivalent: the function is true on every input, because the property is per fork and the compile-time assertion over MegaHardfork::VARIANTS (every fork, pinned by follows_declaration_order and the exhaustive name match) proves it for each one."
-reviewer = "pending"
+reviewer = "RealiCZ (cz)"
 
 [[suppress]]
 kind = "line"
@@ -766,7 +766,7 @@ line = 82
 column = 13
 mutant = "replace < with == in alias_set_matches_specs"
 justification = "Equivalent: on a non-empty slice the loop body never runs and the function returns true, which is what the unmutated function returns on every input (see the replace-with-true entry above); on an empty slice the loop indexes past the end."
-reviewer = "pending"
+reviewer = "RealiCZ (cz)"
 
 [[suppress]]
 kind = "line"
@@ -776,7 +776,7 @@ line = 82
 column = 13
 mutant = "replace < with > in alias_set_matches_specs"
 justification = "Equivalent: the loop body never runs and the function returns true, which is what the unmutated function returns on every input (see the replace-with-true entry above)."
-reviewer = "pending"
+reviewer = "RealiCZ (cz)"
 
 [[suppress]]
 kind = "line"
@@ -786,4 +786,4 @@ line = 36
 column = 11
 mutant = "replace += with *= in spec_id_to_hardfork"
 justification = "Non-terminating, not a test gap: the index starts at 0, so i *= 1 never advances and the first call that misses forks[0] (any spec other than MINI_REX) loops forever; test_spec_id_to_hardfork_inverts_hardfork_to_spec_id makes such calls and hangs, which the run reports as a timeout."
-reviewer = "pending"
+reviewer = "RealiCZ (cz)"
