@@ -144,6 +144,21 @@ fn test_next_block_fee_binds_only_below_the_chain_floor() {
 }
 
 #[test]
+fn test_derive_block_env_rejects_a_parent_with_the_last_block_number() {
+    let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
+    let chain = fixture_chain(&fixture["genesis"]);
+    let base = &fixture["base_fee_floor"];
+    let attrs = BlockAttributes::from(parse::<Attributes>(&base["attributes"]));
+    let parent = Header::from(parse::<HeaderFields>(&base["parent"]));
+
+    let last = derive_block_env(&Header { number: u64::MAX - 1, ..parent.clone() }, &attrs, &chain);
+    let overflow = derive_block_env(&Header { number: u64::MAX, ..parent }, &attrs, &chain);
+
+    assert_eq!(last.unwrap().number, u64::MAX);
+    assert!(matches!(overflow, Err(EnvDerivationError::BlockNumberOverflow)), "{overflow:?}");
+}
+
+#[test]
 fn test_ecotone_header_mode_uses_the_op_blob_environment() {
     let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
     let chain = fixture_chain(&fixture["genesis"]);
