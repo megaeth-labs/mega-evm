@@ -1,0 +1,15 @@
+{
+  "config": {
+    "chainId": 123,
+    "ecotoneTime": 1,
+    "graniteTime": 2,
+    "holoceneTime": 3,
+    "miniRexTime": 3,
+    "isthmusTime": 6,
+    "blockTime": 1,
+    "optimism": {
+      "eip1559Elasticity": 6,
+      "eip1559Denominator": 50
+    }
+  }
+}

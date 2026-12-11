@@ -11,7 +11,11 @@ description = "Mutate spec gates and per-spec dispatch to surface backward-compa
 mode = "comby"
 
 # Candidate source files. Globs are matched from the repo root.
-targets = ["crates/mega-evm/src/**/*.rs"]
+targets = [
+    "crates/mega-evm/src/**/*.rs",
+    "crates/mega-executor/src/**/*.rs",
+    "crates/mega-hardforks/src/**/*.rs",
+]
 
 # Only mutate files whose contents match this regex (skips files with no gates,
 # saving build/test time). Optional.
@@ -25,4 +29,4 @@ rules = "spec-gate.rules"
 
 # Test command whose non-zero exit means a mutant was killed (caught).
 # Optional; defaults to the engine default if omitted.
-test_cmd = "cargo nextest run -p mega-evm --all-features"
+test_cmd = "cargo nextest run -p mega-evm -p mega-executor -p mega-hardforks --all-features"

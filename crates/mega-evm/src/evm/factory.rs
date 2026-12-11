@@ -1,10 +1,11 @@
 use alloy_evm::{precompiles::PrecompilesMap, Database, EvmEnv};
 use op_revm::L1BlockInfo;
-use revm::{context::result::EVMError, Inspector};
+use revm::{context::result::EVMError, inspector::NoOpInspector, Inspector};
 
 use crate::{
-    DynPrecompilesBuilder, EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory, MegaContext,
-    MegaEvm, MegaHaltReason, MegaSpecId, MegaTransaction,
+    DynPrecompilesBuilder, EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvFactory,
+    ExternalEnvTypes, ExternalEnvs, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId,
+    MegaTransaction,
 };
 
 /// Factory for creating `MegaETH` EVM instances.
@@ -115,6 +116,39 @@ impl<ExtEnvFactory> MegaEvmFactory<ExtEnvFactory> {
     }
 }
 
+impl<ExtEnvFactory> MegaEvmFactory<ExtEnvFactory> {
+    /// Creates an EVM that reads `external_envs` instead of the factory's environments for the
+    /// block.
+    pub fn create_evm_with_external_envs<DB: Database, ExtEnvs: ExternalEnvTypes>(
+        &self,
+        db: DB,
+        evm_env: EvmEnv<MegaSpecId>,
+        external_envs: ExternalEnvs<ExtEnvs>,
+    ) -> MegaEvm<DB, NoOpInspector, ExtEnvs> {
+        let spec_id = *evm_env.spec_id();
+        let runtime_limits = EvmTxRuntimeLimits::from_spec(spec_id);
+        // The handler reloads the L1 block info from state whenever `l2_block` is not the
+        // executing block number. `L1BlockInfo::default()` leaves `l2_block` unset, so the info is
+        // loaded for every block number, block 0 included.
+        let ctx = MegaContext::new(db, spec_id)
+            .with_external_envs(external_envs)
+            .with_tx(MegaTransaction::default())
+            .with_block(evm_env.block_env)
+            .with_cfg(evm_env.cfg_env)
+            .with_chain(L1BlockInfo::default())
+            .with_tx_runtime_limits(runtime_limits);
+        // The builder is an external closure with no exhaustive match over `MegaSpecId`, so it
+        // receives the behavior projection: dynamic precompiles are execution semantics, and a
+        // builder keyed on exact specs must not see an alias rung during a rollback window. The
+        // context above keeps the raw rung.
+        MegaEvm::new(ctx).with_dyn_precompiles(
+            self.dyn_precompiles_builder
+                .as_ref()
+                .map_or_else(Default::default, |builder| builder(spec_id.behavior())),
+        )
+    }
+}
+
 impl<ExtEnvFactory: ExternalEnvFactory + Clone> alloy_evm::EvmFactory
     for MegaEvmFactory<ExtEnvFactory>
 {
@@ -151,28 +185,8 @@ impl<ExtEnvFactory: ExternalEnvFactory + Clone> alloy_evm::EvmFactory
         db: DB,
         evm_env: EvmEnv<Self::Spec>,
     ) -> Self::Evm<DB, revm::inspector::NoOpInspector> {
-        let spec_id = *evm_env.spec_id();
-        let block_number = evm_env.block_env.number.to();
-        let runtime_limits = EvmTxRuntimeLimits::from_spec(spec_id);
-        // The handler reloads the L1 block info from state whenever `l2_block` is not the
-        // executing block number. `L1BlockInfo::default()` leaves `l2_block` unset, so the info is
-        // loaded for every block number, block 0 included.
-        let ctx = MegaContext::new(db, spec_id)
-            .with_external_envs(self.external_env_factory.external_envs(block_number))
-            .with_tx(MegaTransaction::default())
-            .with_block(evm_env.block_env)
-            .with_cfg(evm_env.cfg_env)
-            .with_chain(L1BlockInfo::default())
-            .with_tx_runtime_limits(runtime_limits);
-        // The builder is an external closure with no exhaustive match over `MegaSpecId`, so it
-        // receives the behavior projection: dynamic precompiles are execution semantics, and a
-        // builder keyed on exact specs must not see an alias rung during a rollback window. The
-        // context above keeps the raw rung.
-        MegaEvm::new(ctx).with_dyn_precompiles(
-            self.dyn_precompiles_builder
-                .as_ref()
-                .map_or_else(Default::default, |builder| builder(spec_id.behavior())),
-        )
+        let external_envs = self.external_env_factory.external_envs(evm_env.block_env.number.to());
+        self.create_evm_with_external_envs(db, evm_env, external_envs)
     }
 
     fn create_evm_with_inspector<DB: Database, I: Inspector<Self::Context<DB>>>(
@@ -384,6 +398,16 @@ mod tests {
     /// Executes one transaction into [`SSTORE_FRESH_SLOT_CODE`] planted at [`TARGET`] and returns
     /// its gas used.
     fn run_sstore_tx(cfg: CfgEnv<MegaSpecId>) -> u64 {
+        let result = sstore_tx_outcome(|db| MegaEvmFactory::new().create_evm(db, evm_env(cfg)));
+        assert!(result.result.is_success(), "probe transaction must succeed: {:?}", result.result);
+        result.result.tx_gas_used()
+    }
+
+    /// Executes one transaction into [`SSTORE_FRESH_SLOT_CODE`] planted at [`TARGET`] on the EVM
+    /// `build` returns.
+    fn sstore_tx_outcome<Ext: ExternalEnvTypes>(
+        build: impl FnOnce(&mut MemoryDatabase) -> MegaEvm<&mut MemoryDatabase, NoOpInspector, Ext>,
+    ) -> revm::context::result::ResultAndState<MegaHaltReason> {
         let mut db = MemoryDatabase::default();
         let code = Bytes::from_static(&SSTORE_FRESH_SLOT_CODE);
         db.insert_account_info(
@@ -395,7 +419,7 @@ mod tests {
             },
         );
 
-        let mut evm = MegaEvmFactory::new().create_evm(&mut db, evm_env(cfg));
+        let mut evm = build(&mut db);
         evm.ctx.modify_chain(|chain| {
             chain.operator_fee_scalar = Some(U256::ZERO);
             chain.operator_fee_constant = Some(U256::ZERO);
@@ -409,9 +433,31 @@ mod tests {
         let mut tx = crate::MegaTransaction(op_revm::OpTransaction::new(tx));
         tx.enveloped_tx = Some(Bytes::new());
 
-        let result = evm.transact_raw(tx).expect("probe transaction must execute");
-        assert!(result.result.is_success(), "probe transaction must succeed: {:?}", result.result);
-        result.result.tx_gas_used()
+        evm.transact_raw(tx).expect("probe transaction must execute")
+    }
+
+    /// An EVM built over caller-supplied external environments runs a transaction exactly as one
+    /// the factory builds from its own environment factory for the same block.
+    #[test]
+    fn test_evm_over_given_external_envs_matches_the_factory_built_evm() {
+        let crowded = crate::TestExternalEnvs::<core::convert::Infallible>::new()
+            .with_default_bucket_capacity(4 * crate::MIN_BUCKET_SIZE as u64);
+        let factory = MegaEvmFactory::new().with_external_env_factory(crowded.clone());
+        let env = || evm_env(embedder_cfg(MAINNET_TX_TOKEN_COST, true));
+
+        let from_factory = sstore_tx_outcome(|db| factory.create_evm(db, env()));
+        let from_given = sstore_tx_outcome(|db| {
+            factory.create_evm_with_external_envs(db, env(), crowded.external_envs(1))
+        });
+        let uncrowded = sstore_tx_outcome(|db| MegaEvmFactory::new().create_evm(db, env()));
+
+        assert!(from_factory.result.is_success(), "{:?}", from_factory.result);
+        assert_eq!(from_given.result, from_factory.result);
+        assert_eq!(from_given.state, from_factory.state);
+        assert!(
+            from_factory.result.tx_gas_used() > uncrowded.result.tx_gas_used(),
+            "the crowded buckets must reach the EVM for the comparison to bite"
+        );
     }
 
     /// EIP-8037 is the one `CfgEnv` field an embedder does not own. `MegaETH`'s gas accounting

@@ -16,6 +16,8 @@ cargo build --release -p mega-evme       # CLI tool
 # Test
 cargo test --workspace                    # all tests
 cargo test -p mega-evm                    # core crate only
+cargo test -p mega-executor               # block execution crate only
+cargo test -p mega-executor --no-default-features  # engine-neutral core only, without revm
 cargo test -p mega-evm -- test_name       # single test
 
 # Check compiler errors (preferred over clippy for quick checks)
@@ -29,10 +31,14 @@ cargo sort --check --workspace --grouped --order package,workspace,lints,profile
 
 # Benchmarks
 cargo bench -p mega-evm --bench transact                                  # wall-clock + HTML report
+cargo bench -p mega-executor --bench block_bench                          # block-level benches
 cargo codspeed build -p mega-evm --bench <target> && cargo codspeed run   # instruction counts (Linux only)
 
 # no_std check (run against riscv target)
+cargo check -p mega-hardforks --target riscv64imac-unknown-none-elf --no-default-features
 cargo check -p mega-evm --target riscv64imac-unknown-none-elf --no-default-features
+cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features
+cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm
 
 # System contracts
 mise run system-contracts:attest          # attest Solidity bytecode (requires Foundry)
@@ -47,6 +53,8 @@ Initialize git submodules for the Foundry commands with `git submodule update --
 | Crate                       | Path                      | Purpose                                                                                     |
 | --------------------------- | ------------------------- | ------------------------------------------------------------------------------------------- |
 | `mega-evm`                  | `crates/mega-evm`         | Core EVM implementation                                                                     |
+| `mega-hardforks`            | `crates/mega-hardforks`   | Hardfork identities, fork-order schedule trait, per-fork params, canonical chain schedules  |
+| `mega-executor`             | `crates/mega-executor`    | Block execution: fork→spec mapping, block executor, block-level limits                      |
 | `mega-system-contracts`     | `crates/system-contracts` | Versioned system-contract bytecode and Rust ABI bindings                                    |
 | `system-contract-artifacts` | `tools/system-contracts`  | Attests Solidity deployments and regenerates the checked-in Rust bytecode constants         |
 | `mega-state-test`           | `crates/mega-state-test`  | State-test fixtures + runner library (EEST-compatible, published; imported as `state_test`) |
@@ -68,13 +76,13 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
     New EVM behavior requires introducing a new spec.
     When a new spec is introduced, this line should be updated to indicate the unstable spec.
   - Frozen and activated are separate properties.
-    `REX6` is frozen and activated on both networks (see `block/chain.rs`).
-    Freezing forbids further semantic change; scheduling is a later, separate decision made in the node chainspecs and mirrored here in `block/chain.rs` for replay tooling.
+    `REX6` is frozen and activated on both networks (see `crates/mega-hardforks/src/chain.rs`).
+    Freezing forbids further semantic change; scheduling is a later, separate decision made in the node chainspecs and mirrored here in `crates/mega-hardforks/src/chain.rs` for replay tooling.
   - Specifications of each behavior-introducing spec can be found in the upgrade pages under `docs/spec/upgrades/`; alias rungs have no page of their own and are recorded in the upgrade overview and `docs/spec/hardfork-spec.md`.
 - **Hardfork** (`MegaHardfork`) defines network upgrade events (when specs activate).
   Every hardfork schedules a spec rung of its own — the fork→spec mapping is 1:1.
   `MiniRex1` and `MiniRex2` schedule the alias specs `MINI_REX_1` and `MINI_REX_2`, whose `behavior()` projects to `EQUIVALENCE` and `MINI_REX` respectively.
-  Defined in `crates/mega-evm/src/block/hardfork.rs`.
+  Defined in `crates/mega-hardforks/src/hardfork.rs`; the fork→spec mapping (`hardfork_to_spec_id`, `spec_id_at`) lives in `crates/mega-executor/src/evm/spec.rs`.
 - All specs use `OpSpecId::ISTHMUS` as the Optimism base layer.
   But this is subject to change in the future.
 
@@ -82,13 +90,6 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
 
 - **`evm/`** — Core mega-evm logic: spec definitions, context, factory, execution pipeline, modified opcodes (LOG, SELFDESTRUCT), host hooks, precompiles.
   This module collects all our modifications and customizations of EVM's behavior for mega-evm based on the revm.
-- **`block/`** — Block execution: executor, factory, hardfork-to-spec mapping, limit enforcement, and the canonical per-chain hardfork schedules.
-  This module defines how a block in MegaETH block should be executed.
-  `block/chain.rs` is the single source of truth for the mainnet/testnet chain IDs and activation-timestamp schedules (`hardfork_schedule(chain_id)`, `MAINNET_CHAIN_ID`, `TESTNET_CHAIN_ID`, `mainnet_hardforks()`, `testnet_hardforks()`); look there to find or change when a fork activates on a given chain.
-  Its unknown-chain fallback pins a named spec (currently `REX6`) rather than following the latest one, so introducing a spec does not move chains that run from genesis; advancing that pin is a deliberate edit made when a spec is sealed.
-  Forks map 1:1 onto an ascending spec ladder, so the resolved `spec_id` is monotone; rollbacks are alias specs (`MINI_REX_1`, `MINI_REX_2`) whose `behavior()` projects to an earlier spec.
-  One value, two projections that must not be confused: `is_enabled` compares behavior and gates EVM semantics (rolls back in alias windows); `reaches` compares ladder position and gates one-way chain setup such as predeploys and pre-block rules (never rolls back).
-  The `is_<fork>_active_at_timestamp` predicates are position projections for behavior-introducing forks and raw event queries for alias forks, and `MegaHardforks::validate_schedule` is the load-time check that a published schedule climbs the ladder without gaps.
 - **`limit/`** — Resource limit tracking: compute gas, data size, KV updates, state growth (each in its own module).
   MegaETH introduces additional resource metering mechanism and this module implements their logic as utility structs to be used by mega-evm.
 - **`access/`** — Block env access tracking and volatile data detection for parallel execution.
@@ -102,6 +103,19 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
 - **`sandbox/`** — Isolated EVM execution
 - **`constants.rs`** — All numeric constants organized by spec
 - **`types.rs`** — Shared type definitions
+
+### Hardforks and Block Execution (`crates/mega-hardforks/`, `crates/mega-executor/`)
+
+- **`mega-hardforks`** — Hardfork identities and schedules, with no EVM dependency.
+  `MegaHardfork`, the fork-order `MegaHardforks` trait (`has_reached`, the `is_<fork>_active_at_timestamp` predicates, `validate_schedule`), `MegaHardforkConfig`, and the per-fork params (`SequencerRegistryConfig`, `SequencerRegistryRex6Config`), validated by their constructors and read through typed `MegaHardforks` methods.
+  `chain.rs` is the single source of truth for the mainnet/testnet chain IDs and activation-timestamp schedules (`MAINNET_CHAIN_ID`, `TESTNET_CHAIN_ID`, `mainnet_hardforks()`, `testnet_hardforks()`, `known_hardfork_schedule(chain_id)`, and `hardfork_schedule(chain_id)`, which falls back to `all_activated_hardforks()` for unknown chains); look there to find or change when a fork activates on a given chain.
+- **`mega-executor`** — How a `MegaETH` block is executed.
+  Its engine-neutral modules (`config`, `env`, `roots`, `header`, `commitment`) build without an EVM; the `evm` feature (on by default) adds `evm/`: the block executor, its factory, block-level limit enforcement, the fork→spec mapping in `evm/spec.rs` (`hardfork_to_spec_id`, `spec_id_at`), and the block-level entry points in `evm/run.rs` (`build_evm_env`, `build_block_on_state` and `replay_block_on_state` over a caller-owned `State`, their owned-database wrappers `build_block` and `replay_block`, and `execute_single_tx`), thin wrappers over the stepwise executor.
+  The unknown-chain fallback pins a named fork (currently `Rex6`) rather than following the latest one, so introducing a spec does not move chains that run from genesis; advancing that pin is a deliberate edit made when a spec is sealed.
+  Forks map 1:1 onto an ascending spec ladder (pinned at compile time by `climbs_the_spec_ladder` and `alias_set_matches_specs`), so the resolved spec is monotone; rollbacks are alias specs (`MINI_REX_1`, `MINI_REX_2`) whose `behavior()` projects to an earlier spec.
+  One value, two projections that must not be confused: `is_enabled` compares behavior and gates EVM semantics (rolls back in alias windows); `reaches` compares ladder position and gates one-way chain setup such as predeploys and pre-block rules (never rolls back).
+  The `is_<fork>_active_at_timestamp` predicates are fork-order projections for behavior-introducing forks and raw event queries for alias forks, and `MegaHardforks::validate_schedule` is the load-time check that a published schedule climbs the ladder without gaps.
+- `mega-evm` depends on neither crate; `mega-executor` depends on both.
 
 ### Key Concepts
 
@@ -173,7 +187,7 @@ The storage gas stipend is subject to the general gas leakage pitfalls described
 #### System Contracts
 
 MegaETH pre-deploys system contracts at well-known addresses (`0x634200...0001`, `0002`, `0003`, etc.).
-They are deployed idempotently during `pre_execution_changes()` in `block/executor.rs`, gated by hardfork activation:
+They are deployed idempotently during `pre_execution_changes()` in `crates/mega-executor/src/evm/executor.rs`, gated by hardfork activation:
 
 | Contract                 | Address suffix | Purpose                                             |
 | ------------------------ | -------------- | --------------------------------------------------- |
@@ -249,10 +263,12 @@ The sub-tracker checks are non-mutating, so the guard compiles out of release bu
 
 When adding an opcode or mutation site that touches a non-compute dimension, decide whether it records after or before its inner instruction, follow the matching case above, and add a test asserting the exceed halts at that opcode.
 
-## Test Organization (`crates/mega-evm/tests/`)
+## Test Organization (`crates/mega-evm/tests/`, `crates/mega-executor/tests/`)
 
-Tests are organized by spec: `equivalence/`, `mini_rex/`, `rex/`, `rex2/`, `rex3/`, `rex4/`, `rex5/`, `rex6/`, plus `block_executor/`, `compute_gas/` (cross-spec compute-gas snapshot harness), and `mutation/` (mutation-killing system tests).
+Tests are organized by spec: `equivalence/`, `mini_rex/`, `rex/`, `rex2/`, `rex3/`, `rex4/`, `rex5/`, `rex6/`, plus `compute_gas/` (cross-spec compute-gas snapshot harness) and `mutation/` (mutation-killing system tests).
 Each spec module tests specific features of that spec.
+Tests that drive the block executor or a hardfork schedule live under `crates/mega-executor/tests/`, in the same spec modules plus `block_executor/`; transaction-level tests stay in `crates/mega-evm/tests/`.
+`mega-executor`'s integration tests and benches require its `evm` feature; the engine-neutral core's tests (`crates/mega-executor/src/tests/`) also run without it, and CI runs them under `--no-default-features`.
 
 ## Version Control
 
@@ -324,13 +340,13 @@ When the agent is requested to implement a new feature or bug fix, it should con
   Never change what an existing stable spec does.
 - **System contract changes require a new spec.**
   Do not modify system contract Solidity sources or their Rust integration without also introducing a new spec for backward compatibility.
-- **Override `HardforkParams::validate()` for every new params type.**
-  The default implementation accepts any value silently.
-  Override it with field-level invariant checks (e.g., non-zero addresses) so that `with_params()` panics loudly at chain-config load time rather than allowing the error to surface at the first block where the fork activates.
+- **Validate every new params type in its constructor.**
+  Give it a `new` returning `Result<_, ParamsError>` with field-level invariant checks (e.g., non-zero addresses), and use non-zero types where possible, so an invalid value fails at chain-config load time rather than at the first block where the fork activates.
+  Read it through a typed accessor on `MegaHardforks`.
   Also register the fork-requires-params rule in `MegaHardforks::validate_schedule` so a schedule that activates the fork without its params fails validation, not the fork's first block.
 - **Reset new per-transaction state in `MegaContext::discard_tx`.**
   An embedder that catches a panic out of transaction execution calls `MegaBlockExecutor::discard_transaction` (which forwards to `MegaEvm::discard_tx`) before the next transaction, because the unwind skips the handler's own cleanup.
-  A new per-transaction field on `MegaContext` must be reset there as well, unless every transaction overwrites it before reading it, and the case belongs in `tests/block_executor/discard_transaction.rs`.
+  A new per-transaction field on `MegaContext` must be reset there as well, unless every transaction overwrites it before reading it, and the case belongs in `crates/mega-executor/tests/block_executor/discard_transaction.rs`.
   State the next transaction inherits from the previous one (the pre-REX1 detained compute gas limit) is recorded in `MegaContext::on_tx_end` at the end of every run, not snapshotted at `on_new_tx`: the panic can land before `on_new_tx` runs, as in the block executor's deposit sender read.
 - **Pre-block helpers must return state, not commit directly.**
   Any helper participating in `pre_execution_changes` (system contract deploys, pre-block system calls, etc.) MUST return `Option<EvmState>` and never call `db.commit(...)` directly.

@@ -43,7 +43,5 @@
 //! methodology.
 
 mod access_evm;
-mod block;
 mod constants;
-mod external_exec;
 mod limit;

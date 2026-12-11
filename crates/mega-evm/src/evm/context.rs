@@ -584,7 +584,7 @@ impl<DB: Database, ExtEnvs: ExternalEnvTypes> MegaContext<DB, ExtEnvs> {
     }
 
     /// Sets the system address for the current block.
-    pub(crate) fn set_system_address(&mut self, address: Address) {
+    pub fn set_system_address(&mut self, address: Address) {
         self.system_address = address;
     }
 

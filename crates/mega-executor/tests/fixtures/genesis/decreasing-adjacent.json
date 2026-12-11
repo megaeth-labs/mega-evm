@@ -1,0 +1,8 @@
+{
+  "config": {
+    "chainId": 123,
+    "miniRexTime": 0,
+    "rexTime": 10,
+    "rex1Time": 5
+  }
+}

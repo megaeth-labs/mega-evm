@@ -1,0 +1,206 @@
+{
+  "genesis": {
+    "config": {
+      "chainId": 123,
+      "bedrockBlock": 0,
+      "londonBlock": 0,
+      "regolithTime": 0,
+      "canyonTime": 20,
+      "ecotoneTime": 30,
+      "holoceneTime": 40,
+      "isthmusTime": 50,
+      "optimism": {
+        "eip1559Elasticity": 6,
+        "eip1559Denominator": 50,
+        "eip1559DenominatorCanyon": 250
+      }
+    }
+  },
+  "synthetic_jovian_time": 60,
+  "base_fee_cases": [
+    {
+      "name": "canyon_activation",
+      "parent": {
+        "number": 10,
+        "timestamp": 19,
+        "gasLimit": 30000000,
+        "gasUsed": 30000000,
+        "baseFeePerGas": 1000000000,
+        "blobGasUsed": null,
+        "extraData": "0x"
+      },
+      "attributes": {
+        "timestamp": 20,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": null,
+        "min_base_fee": null,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 1020000000
+    },
+    {
+      "name": "holocene_activation",
+      "parent": {
+        "number": 10,
+        "timestamp": 39,
+        "gasLimit": 30000000,
+        "gasUsed": 30000000,
+        "baseFeePerGas": 1000000000,
+        "blobGasUsed": null,
+        "extraData": "0x"
+      },
+      "attributes": {
+        "timestamp": 40,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": null,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 1020000000
+    },
+    {
+      "name": "holocene_parent_without_base_fee",
+      "parent": {
+        "number": 10,
+        "timestamp": 40,
+        "gasLimit": 30000000,
+        "gasUsed": 30000000,
+        "baseFeePerGas": null,
+        "blobGasUsed": null,
+        "extraData": "0x00000000fa00000006"
+      },
+      "attributes": {
+        "timestamp": 41,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": null,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 1000000
+    },
+    {
+      "name": "jovian_activation",
+      "parent": {
+        "number": 10,
+        "timestamp": 59,
+        "gasLimit": 30000000,
+        "gasUsed": 30000000,
+        "baseFeePerGas": 1000000000,
+        "blobGasUsed": null,
+        "extraData": "0x00000000fa00000006"
+      },
+      "attributes": {
+        "timestamp": 60,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": 0,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 1020000000
+    },
+    {
+      "name": "jovian_parent_minimum",
+      "parent": {
+        "number": 10,
+        "timestamp": 60,
+        "gasLimit": 30000000,
+        "gasUsed": 15000000,
+        "baseFeePerGas": 1000000000,
+        "blobGasUsed": 0,
+        "extraData": "0x01000000fa000000060000000077359400"
+      },
+      "attributes": {
+        "timestamp": 61,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": 0,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 2000000000
+    },
+    {
+      "name": "jovian_blob_gas",
+      "parent": {
+        "number": 10,
+        "timestamp": 60,
+        "gasLimit": 30000000,
+        "gasUsed": 5000000,
+        "baseFeePerGas": 1000000000,
+        "blobGasUsed": 30000000,
+        "extraData": "0x01000000fa000000060000000000000000"
+      },
+      "attributes": {
+        "timestamp": 61,
+        "gas_limit": 30000000,
+        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "eip1559_params": "0x0000000000000000",
+        "min_base_fee": 0,
+        "parent_beacon_block_root": null,
+        "extra_data": null
+      },
+      "expected_base_fee_per_gas": 1020000000
+    }
+  ],
+  "pre_holocene_min_base_fee": {
+    "attributes": {
+      "timestamp": 19,
+      "gas_limit": 30000000,
+      "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+      "parent_beacon_block_root": null,
+      "eip1559_params": null,
+      "min_base_fee": 0,
+      "extra_data": "0xa1b2c3"
+    },
+    "upstream_error": "minBaseFee is not supported: Jovian does not activate on this chain"
+  },
+  "pre_holocene_extra_data": {
+    "attributes": {
+      "timestamp": 19,
+      "gas_limit": 30000000,
+      "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
+      "parent_beacon_block_root": null,
+      "eip1559_params": null,
+      "min_base_fee": null,
+      "extra_data": "0xa1b2c3"
+    },
+    "expected_extra_data": "0xa1b2c3"
+  },
+  "regolith_receipt": {
+    "timestamp": 19,
+    "receipt": {
+      "type": "0x7e",
+      "status": false,
+      "cumulative_gas_used": 21321,
+      "logs": [
+        {
+          "address": "0x1010101010101010101010101010101010101010",
+          "topics": [
+            "0x0202020202020202020202020202020202020202020202020202020202020202"
+          ],
+          "data": "0xaabbcc"
+        }
+      ],
+      "deposit_nonce": 7,
+      "deposit_receipt_version": 1
+    },
+    "expected_receipts_root": "0x2bff2c43bcb085ede47c967d36daca55624f1d62431acc5817be020abff2924d"
+  }
+}

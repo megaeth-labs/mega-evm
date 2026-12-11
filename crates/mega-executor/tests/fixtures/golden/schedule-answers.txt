@@ -1,0 +1,411 @@
+[new]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[empty]
+ethereum: Frontier=Never Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=Never Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[mainnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(1764845637) MiniRex2=Timestamp(1764849932) Rex=Timestamp(1764851940) Rex1=Timestamp(1766282400) Rex2=Timestamp(1770246000) Rex3=Timestamp(1771639200) Rex4=Timestamp(1776659200) Rex5=Timestamp(1780632000) Rex6=Timestamp(1787626800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764845636=Some(MiniRex) 1764845637=Some(MiniRex1) 1764845638=Some(MiniRex1) 1764849931=Some(MiniRex1) 1764849932=Some(MiniRex2) 1764849933=Some(MiniRex2) 1764851939=Some(MiniRex2) 1764851940=Some(Rex) 1764851941=Some(Rex) 1766282399=Some(Rex) 1766282400=Some(Rex1) 1766282401=Some(Rex1) 1770245999=Some(Rex1) 1770246000=Some(Rex2) 1770246001=Some(Rex2) 1771639199=Some(Rex2) 1771639200=Some(Rex3) 1771639201=Some(Rex3) 1776659199=Some(Rex3) 1776659200=Some(Rex4) 1776659201=Some(Rex4) 1780631999=Some(Rex4) 1780632000=Some(Rex5) 1780632001=Some(Rex5) 1787626799=Some(Rex5) 1787626800=Some(Rex6) 1787626801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x7a49197dd1ebb8d38c67e4eb7626af6ade432445, 0x92e0e0b15e3e99b32c9ed9ad284f939553c7b7d6)) rex6=Some(21600)
+validate: Ok(())
+[testnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(1764694618) Rex1=Timestamp(1766147599) Rex2=Timestamp(1770116400) Rex3=Timestamp(1771380000) Rex4=Timestamp(1776400000) Rex5=Timestamp(1780459200) Rex6=Timestamp(1786330800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764694617=Some(MiniRex) 1764694618=Some(Rex) 1764694619=Some(Rex) 1766147598=Some(Rex) 1766147599=Some(Rex1) 1766147600=Some(Rex1) 1770116399=Some(Rex1) 1770116400=Some(Rex2) 1770116401=Some(Rex2) 1771379999=Some(Rex2) 1771380000=Some(Rex3) 1771380001=Some(Rex3) 1776399999=Some(Rex3) 1776400000=Some(Rex4) 1776400001=Some(Rex4) 1780459199=Some(Rex4) 1780459200=Some(Rex5) 1780459201=Some(Rex5) 1786330799=Some(Rex5) 1786330800=Some(Rex6) 1786330801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0xb8db54eba7ae650d14f362de461516a4ff1551fc, 0x1d9bd232c44b39341e670b735c7f423c40426b34)) rex6=Some(21600)
+validate: Ok(())
+[all_activated]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0xa887dcb9d5f39ef79272801d05abdf707cfbbd1d, 0xa887dcb9d5f39ef79272801d05abdf707cfbbd1d)) rex6=Some(1)
+validate: Ok(())
+[with_all_activated]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=None rex6=None
+validate: Err(MissingParams { fork: Rex5, params: "SequencerRegistryConfig" })
+[override]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(20) MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 19=None 20=Some(MiniRex) 21=Some(MiniRex) 18446744073709551615=Some(MiniRex)
+params: rex5=None rex6=None
+validate: Ok(())
+[never_gap]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Never Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=None rex6=None
+validate: Err(SkippedRung { missing: Rex4, scheduled: Rex5 })
+[block_numbered]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Block(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(0) Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex) 1=Some(Rex) 18446744073709551615=Some(Rex)
+params: rex5=None rex6=None
+validate: Err(NonTimestampActivation { fork: MiniRex })
+[upstream_overrides]
+ethereum: Frontier=Block(3) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Timestamp(7) Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Never Jovian=Timestamp(5) Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 4=None 5=None 6=None 7=None 8=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[through None]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through None]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(MiniRex)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 18446744073709551615=Some(MiniRex)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(MiniRex)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 18446744073709551615=Some(MiniRex)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(MiniRex1)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex1) 1=Some(MiniRex1) 18446744073709551615=Some(MiniRex1)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(MiniRex1)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex1) 1=Some(MiniRex1) 18446744073709551615=Some(MiniRex1)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(MiniRex2)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex2) 1=Some(MiniRex2) 18446744073709551615=Some(MiniRex2)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(MiniRex2)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex2) 1=Some(MiniRex2) 18446744073709551615=Some(MiniRex2)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex) 1=Some(Rex) 18446744073709551615=Some(Rex)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(Rex)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex) 1=Some(Rex) 18446744073709551615=Some(Rex)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex1)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex1) 1=Some(Rex1) 18446744073709551615=Some(Rex1)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(Rex1)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex1) 1=Some(Rex1) 18446744073709551615=Some(Rex1)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex2)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex2) 1=Some(Rex2) 18446744073709551615=Some(Rex2)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(Rex2)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex2) 1=Some(Rex2) 18446744073709551615=Some(Rex2)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex3)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex3) 1=Some(Rex3) 18446744073709551615=Some(Rex3)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(Rex3)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex3) 1=Some(Rex3) 18446744073709551615=Some(Rex3)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex4)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex4) 1=Some(Rex4) 18446744073709551615=Some(Rex4)
+params: rex5=None rex6=None
+validate: Ok(())
+[activated then through Some(Rex4)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Never Rex6=Never
+hardfork: 0=Some(Rex4) 1=Some(Rex4) 18446744073709551615=Some(Rex4)
+params: rex5=None rex6=None
+validate: Ok(())
+[through Some(Rex5)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Never
+hardfork: 0=Some(Rex5) 1=Some(Rex5) 18446744073709551615=Some(Rex5)
+params: rex5=None rex6=None
+validate: Err(MissingParams { fork: Rex5, params: "SequencerRegistryConfig" })
+[activated then through Some(Rex5)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Never
+hardfork: 0=Some(Rex5) 1=Some(Rex5) 18446744073709551615=Some(Rex5)
+params: rex5=None rex6=None
+validate: Err(MissingParams { fork: Rex5, params: "SequencerRegistryConfig" })
+[through Some(Rex6)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=None rex6=None
+validate: Err(MissingParams { fork: Rex5, params: "SequencerRegistryConfig" })
+[activated then through Some(Rex6)]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=None rex6=None
+validate: Err(MissingParams { fork: Rex5, params: "SequencerRegistryConfig" })
+[chain mainnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(1764845637) MiniRex2=Timestamp(1764849932) Rex=Timestamp(1764851940) Rex1=Timestamp(1766282400) Rex2=Timestamp(1770246000) Rex3=Timestamp(1771639200) Rex4=Timestamp(1776659200) Rex5=Timestamp(1780632000) Rex6=Timestamp(1787626800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764845636=Some(MiniRex) 1764845637=Some(MiniRex1) 1764845638=Some(MiniRex1) 1764849931=Some(MiniRex1) 1764849932=Some(MiniRex2) 1764849933=Some(MiniRex2) 1764851939=Some(MiniRex2) 1764851940=Some(Rex) 1764851941=Some(Rex) 1766282399=Some(Rex) 1766282400=Some(Rex1) 1766282401=Some(Rex1) 1770245999=Some(Rex1) 1770246000=Some(Rex2) 1770246001=Some(Rex2) 1771639199=Some(Rex2) 1771639200=Some(Rex3) 1771639201=Some(Rex3) 1776659199=Some(Rex3) 1776659200=Some(Rex4) 1776659201=Some(Rex4) 1780631999=Some(Rex4) 1780632000=Some(Rex5) 1780632001=Some(Rex5) 1787626799=Some(Rex5) 1787626800=Some(Rex6) 1787626801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x7a49197dd1ebb8d38c67e4eb7626af6ade432445, 0x92e0e0b15e3e99b32c9ed9ad284f939553c7b7d6)) rex6=Some(21600)
+validate: Ok(())
+[chain testnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(1764694618) Rex1=Timestamp(1766147599) Rex2=Timestamp(1770116400) Rex3=Timestamp(1771380000) Rex4=Timestamp(1776400000) Rex5=Timestamp(1780459200) Rex6=Timestamp(1786330800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764694617=Some(MiniRex) 1764694618=Some(Rex) 1764694619=Some(Rex) 1766147598=Some(Rex) 1766147599=Some(Rex1) 1766147600=Some(Rex1) 1770116399=Some(Rex1) 1770116400=Some(Rex2) 1770116401=Some(Rex2) 1771379999=Some(Rex2) 1771380000=Some(Rex3) 1771380001=Some(Rex3) 1776399999=Some(Rex3) 1776400000=Some(Rex4) 1776400001=Some(Rex4) 1780459199=Some(Rex4) 1780459200=Some(Rex5) 1780459201=Some(Rex5) 1786330799=Some(Rex5) 1786330800=Some(Rex6) 1786330801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0xb8db54eba7ae650d14f362de461516a4ff1551fc, 0x1d9bd232c44b39341e670b735c7f423c40426b34)) rex6=Some(21600)
+validate: Ok(())
+[chain 1337]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Block(0) Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Never Berlin=Block(0) London=Block(0) ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0xa887dcb9d5f39ef79272801d05abdf707cfbbd1d, 0xa887dcb9d5f39ef79272801d05abdf707cfbbd1d)) rex6=Some(1)
+validate: Ok(())
+[genesis alias-only-gap]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(10) Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 9=Some(MiniRex) 10=Some(Rex) 11=Some(Rex) 18446744073709551615=Some(Rex)
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis alias-without-base]
+rejected
+[genesis complete-mega-schedule]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(1) MiniRex1=Timestamp(2) MiniRex2=Timestamp(3) Rex=Timestamp(4) Rex1=Timestamp(5) Rex2=Timestamp(6) Rex3=Timestamp(7) Rex4=Timestamp(8) Rex5=Timestamp(9) Rex6=Timestamp(10)
+hardfork: 0=None 1=Some(MiniRex) 2=Some(MiniRex1) 3=Some(MiniRex2) 4=Some(Rex) 5=Some(Rex1) 6=Some(Rex2) 7=Some(Rex3) 8=Some(Rex4) 9=Some(Rex5) 10=Some(Rex6) 11=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=Some(3600)
+validate: Ok(())
+[genesis decreasing-across-gap]
+rejected
+[genesis decreasing-adjacent]
+rejected
+[genesis empty-schedule]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis equal-timestamps]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(0) Rex6=Timestamp(0)
+hardfork: 0=Some(Rex6) 1=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=Some(7200)
+validate: Ok(())
+[genesis jovian-time]
+rejected
+[genesis karst-time]
+rejected
+[genesis lagoon-time]
+rejected
+[genesis mainnet-schedule-before-rex6]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(1764845637) MiniRex2=Timestamp(1764849932) Rex=Timestamp(1764851940) Rex1=Timestamp(1766282400) Rex2=Timestamp(1770246000) Rex3=Timestamp(1771639200) Rex4=Timestamp(1776659200) Rex5=Timestamp(1780632000) Rex6=Never
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764845636=Some(MiniRex) 1764845637=Some(MiniRex1) 1764845638=Some(MiniRex1) 1764849931=Some(MiniRex1) 1764849932=Some(MiniRex2) 1764849933=Some(MiniRex2) 1764851939=Some(MiniRex2) 1764851940=Some(Rex) 1764851941=Some(Rex) 1766282399=Some(Rex) 1766282400=Some(Rex1) 1766282401=Some(Rex1) 1770245999=Some(Rex1) 1770246000=Some(Rex2) 1770246001=Some(Rex2) 1771639199=Some(Rex2) 1771639200=Some(Rex3) 1771639201=Some(Rex3) 1776659199=Some(Rex3) 1776659200=Some(Rex4) 1776659201=Some(Rex4) 1780631999=Some(Rex4) 1780632000=Some(Rex5) 1780632001=Some(Rex5) 18446744073709551615=Some(Rex5)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=None
+validate: Ok(())
+[genesis mainnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Never Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Block(0) Berlin=Block(0) London=Block(0) ArrowGlacier=Block(0) GrayGlacier=Block(0) Paris=TTD { activation_block_number: 0, fork_block: Some(0), total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(1764845637) MiniRex2=Timestamp(1764849932) Rex=Timestamp(1764851940) Rex1=Timestamp(1766282400) Rex2=Timestamp(1770246000) Rex3=Timestamp(1771639200) Rex4=Timestamp(1776659200) Rex5=Timestamp(1780632000) Rex6=Timestamp(1787626800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764845636=Some(MiniRex) 1764845637=Some(MiniRex1) 1764845638=Some(MiniRex1) 1764849931=Some(MiniRex1) 1764849932=Some(MiniRex2) 1764849933=Some(MiniRex2) 1764851939=Some(MiniRex2) 1764851940=Some(Rex) 1764851941=Some(Rex) 1766282399=Some(Rex) 1766282400=Some(Rex1) 1766282401=Some(Rex1) 1770245999=Some(Rex1) 1770246000=Some(Rex2) 1770246001=Some(Rex2) 1771639199=Some(Rex2) 1771639200=Some(Rex3) 1771639201=Some(Rex3) 1776659199=Some(Rex3) 1776659200=Some(Rex4) 1776659201=Some(Rex4) 1780631999=Some(Rex4) 1780632000=Some(Rex5) 1780632001=Some(Rex5) 1787626799=Some(Rex5) 1787626800=Some(Rex6) 1787626801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x7a49197dd1ebb8d38c67e4eb7626af6ade432445, 0x92e0e0b15e3e99b32c9ed9ad284f939553c7b7d6)) rex6=Some(21600)
+validate: Ok(())
+[genesis miscased-mini-rex-time]
+rejected
+[genesis miscased-rex6-prefix]
+rejected
+[genesis miscased-rex6-suffix]
+rejected
+[genesis missing-chain-id]
+rejected
+[genesis mixed-op-and-mega-forks]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Timestamp(1) Prague=Timestamp(6) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Timestamp(1) Fjord=Never Granite=Timestamp(2) Holocene=Timestamp(3) Isthmus=Timestamp(6) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(3) MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 2=None 3=Some(MiniRex) 4=Some(MiniRex) 5=Some(MiniRex) 6=Some(MiniRex) 7=Some(MiniRex) 18446744073709551615=Some(MiniRex)
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis optimism-canyon-fee-params]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Timestamp(10) Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(10) Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 1=None 9=None 10=None 11=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis rex5-bootstrap-absent]
+rejected
+[genesis rex5-bootstrap-admin-only]
+rejected
+[genesis rex5-bootstrap-malformed-admin]
+rejected
+[genesis rex5-bootstrap-malformed-sequencer]
+rejected
+[genesis rex5-bootstrap-sequencer-only]
+rejected
+[genesis rex5-bootstrap-zero-admin]
+rejected
+[genesis rex5-bootstrap-zero-sequencer]
+rejected
+[genesis rex5-rex6-equal-timestamps]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(5) Rex6=Timestamp(5)
+hardfork: 0=Some(Rex4) 1=Some(Rex4) 4=Some(Rex4) 5=Some(Rex6) 6=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=Some(3600)
+validate: Ok(())
+[genesis rex5-time-malformed]
+rejected
+[genesis rex5-time-null]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis rex6-before-rex5]
+rejected
+[genesis rex6-bootstrap-absent]
+rejected
+[genesis rex6-bootstrap-malformed]
+rejected
+[genesis rex6-bootstrap-valid]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(5) Rex6=Timestamp(10)
+hardfork: 0=Some(Rex4) 1=Some(Rex4) 4=Some(Rex4) 5=Some(Rex5) 6=Some(Rex5) 9=Some(Rex5) 10=Some(Rex6) 11=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=Some(3600)
+validate: Ok(())
+[genesis rex6-bootstrap-zero]
+rejected
+[genesis rex6-time-malformed]
+rejected
+[genesis rex6-unscheduled-bootstrap-ignored]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Timestamp(0) MiniRex2=Timestamp(0) Rex=Timestamp(0) Rex1=Timestamp(0) Rex2=Timestamp(0) Rex3=Timestamp(0) Rex4=Timestamp(0) Rex5=Timestamp(5) Rex6=Never
+hardfork: 0=Some(Rex4) 1=Some(Rex4) 4=Some(Rex4) 5=Some(Rex5) 6=Some(Rex5) 18446744073709551615=Some(Rex5)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=None
+validate: Ok(())
+[genesis rex6-without-rex5]
+rejected
+[genesis skipped-behavior-fork]
+rejected
+[genesis testnet-v2-schedule-before-rex6]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(1764694618) Rex1=Timestamp(1766147599) Rex2=Timestamp(1770116400) Rex3=Timestamp(1771380000) Rex4=Timestamp(1776400000) Rex5=Timestamp(1780459200) Rex6=Never
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764694617=Some(MiniRex) 1764694618=Some(Rex) 1764694619=Some(Rex) 1766147598=Some(Rex) 1766147599=Some(Rex1) 1766147600=Some(Rex1) 1770116399=Some(Rex1) 1770116400=Some(Rex2) 1770116401=Some(Rex2) 1771379999=Some(Rex2) 1771380000=Some(Rex3) 1771380001=Some(Rex3) 1776399999=Some(Rex3) 1776400000=Some(Rex4) 1776400001=Some(Rex4) 1780459199=Some(Rex4) 1780459200=Some(Rex5) 1780459201=Some(Rex5) 18446744073709551615=Some(Rex5)
+params: rex5=Some((0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333)) rex6=None
+validate: Ok(())
+[genesis testnet]
+ethereum: Frontier=Block(0) Homestead=Block(0) Dao=Never Tangerine=Block(0) SpuriousDragon=Block(0) Byzantium=Block(0) Constantinople=Block(0) Petersburg=Block(0) Istanbul=Block(0) MuirGlacier=Block(0) Berlin=Block(0) London=Block(0) ArrowGlacier=Block(0) GrayGlacier=Block(0) Paris=TTD { activation_block_number: 0, fork_block: Some(0), total_difficulty: 0 } Shanghai=Timestamp(0) Cancun=Timestamp(0) Prague=Timestamp(0) Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Block(0) Regolith=Timestamp(0) Canyon=Timestamp(0) Ecotone=Timestamp(0) Fjord=Timestamp(0) Granite=Timestamp(0) Holocene=Timestamp(0) Isthmus=Timestamp(0) Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Timestamp(0) MiniRex1=Never MiniRex2=Never Rex=Timestamp(1764694618) Rex1=Timestamp(1766147599) Rex2=Timestamp(1770116400) Rex3=Timestamp(1771380000) Rex4=Timestamp(1776400000) Rex5=Timestamp(1780459200) Rex6=Timestamp(1786330800)
+hardfork: 0=Some(MiniRex) 1=Some(MiniRex) 1764694617=Some(MiniRex) 1764694618=Some(Rex) 1764694619=Some(Rex) 1766147598=Some(Rex) 1766147599=Some(Rex1) 1766147600=Some(Rex1) 1770116399=Some(Rex1) 1770116400=Some(Rex2) 1770116401=Some(Rex2) 1771379999=Some(Rex2) 1771380000=Some(Rex3) 1771380001=Some(Rex3) 1776399999=Some(Rex3) 1776400000=Some(Rex4) 1776400001=Some(Rex4) 1780459199=Some(Rex4) 1780459200=Some(Rex5) 1780459201=Some(Rex5) 1786330799=Some(Rex5) 1786330800=Some(Rex6) 1786330801=Some(Rex6) 18446744073709551615=Some(Rex6)
+params: rex5=Some((0xb8db54eba7ae650d14f362de461516a4ff1551fc, 0x1d9bd232c44b39341e670b735c7f423c40426b34)) rex6=Some(21600)
+validate: Ok(())
+[genesis unknown-mini-rex-time]
+rejected
+[genesis unknown-rex-time]
+rejected
+[genesis unrelated-config-key]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())
+[genesis unscheduled-bootstrap-ignored]
+ethereum: Frontier=Block(0) Homestead=Never Dao=Never Tangerine=Never SpuriousDragon=Never Byzantium=Never Constantinople=Never Petersburg=Never Istanbul=Never MuirGlacier=Never Berlin=Never London=Never ArrowGlacier=Never GrayGlacier=Never Paris=TTD { activation_block_number: 0, fork_block: None, total_difficulty: 0 } Shanghai=Never Cancun=Never Prague=Never Osaka=Never Bpo1=Never Bpo2=Never Bpo3=Never Bpo4=Never Bpo5=Never Amsterdam=Never
+op: Bedrock=Never Regolith=Never Canyon=Never Ecotone=Never Fjord=Never Granite=Never Holocene=Never Isthmus=Never Jovian=Never Karst=Never Lagoon=Never
+mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Never Rex3=Never Rex4=Never Rex5=Never Rex6=Never
+hardfork: 0=None 18446744073709551615=None
+params: rex5=None rex6=None
+validate: Ok(())

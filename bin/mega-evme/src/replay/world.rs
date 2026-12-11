@@ -9,50 +9,51 @@
 //! the pieces rather than one assembled world.
 
 use alloy_consensus::BlockHeader;
-use alloy_primitives::{B256, U256};
+use alloy_primitives::B256;
 use alloy_rpc_types_eth::Block;
-use mega_evm::{
-    revm::{context::BlockEnv, primitives::eip4844},
-    MegaBlockExecutionCtx,
+use mega_evm::{alloy_evm::EvmEnv, revm::primitives::eip4844, MegaSpecId};
+use mega_executor::{
+    build_evm_env, derive_block_env_from_header, ChainConfig, MegaBlockExecutionCtx,
 };
 use op_alloy_rpc_types::Transaction;
 use tracing::trace;
 
 use super::{ReplayError, ReplayHardforks, Result};
 
-/// Build a [`BlockEnv`] from the RPC block header.
+/// Build the EVM environment `block` executes in under `spec`, as a node derives it from the
+/// header.
 ///
-/// Reads `excess_blob_gas` directly from the header rather than using a
-/// hardcoded default, so blob-fee-sensitive opcodes (e.g. `BLOBBASEFEE`)
-/// match on-chain semantics during replay.
-pub(super) fn retrieve_block_env(block: &Block<Transaction>) -> Result<BlockEnv> {
-    let mut block_env = BlockEnv {
-        number: U256::from(block.number()),
-        beneficiary: block.header.beneficiary(),
-        timestamp: U256::from(block.header.timestamp()),
-        gas_limit: block.header.gas_limit(),
-        basefee: block.header.base_fee_per_gas().unwrap_or_default(),
-        difficulty: block.header.difficulty(),
-        prevrandao: block.header.mix_hash(),
-        blob_excess_gas_and_price: None,
-        slot_num: 0,
-    };
-
+/// The blob fee is the one exception: it is priced from the header's `excess_blob_gas` rather
+/// than the node's fixed minimum, so blob-fee-sensitive opcodes (e.g. `BLOBBASEFEE`) match
+/// on-chain semantics during replay, and a header without the field is rejected.
+pub(super) fn retrieve_block_env(
+    block: &Block<Transaction>,
+    chain: &ChainConfig,
+    spec: MegaSpecId,
+) -> Result<EvmEnv<MegaSpecId>> {
     let excess_blob_gas = block.header.excess_blob_gas().ok_or_else(|| {
         ReplayError::Other(format!(
             "block header missing excess_blob_gas (block {})",
             block.number()
         ))
     })?;
-    block_env.set_blob_excess_gas_and_price(
+
+    let derived = derive_block_env_from_header(&block.header.inner, chain);
+    let mut evm_env = build_evm_env(&derived);
+    evm_env.cfg_env.set_spec_and_mainnet_gas_params(spec);
+    evm_env.block_env.set_blob_excess_gas_and_price(
         excess_blob_gas,
         eip4844::BLOB_BASE_FEE_UPDATE_FRACTION_CANCUN,
     );
 
     // Logged under the replay command's target, where this line has always
     // come from, so existing `RUST_LOG` filters keep matching it.
-    trace!(target: "mega_evme::replay::cmd", block_env = ?block_env, "Block environment retrieved");
-    Ok(block_env)
+    trace!(
+        target: "mega_evme::replay::cmd",
+        block_env = ?evm_env.block_env,
+        "Block environment retrieved"
+    );
+    Ok(evm_env)
 }
 
 /// Build the block-level execution context `block` executes under, forked from
@@ -95,7 +96,9 @@ mod tests {
         let excess_blob_gas: u64 = 786_432;
         let block = make_block(Some(excess_blob_gas));
 
-        let env = retrieve_block_env(&block).expect("should build block env");
+        let env = retrieve_block_env(&block, &ChainConfig::mainnet(), MegaSpecId::REX6)
+            .expect("should build block env")
+            .block_env;
 
         let expected = BlobExcessGasAndPrice::new(
             excess_blob_gas,
@@ -108,7 +111,9 @@ mod tests {
     fn test_retrieve_block_env_zero_excess_blob_gas_yields_min_price() {
         let block = make_block(Some(0));
 
-        let env = retrieve_block_env(&block).expect("should build block env");
+        let env = retrieve_block_env(&block, &ChainConfig::mainnet(), MegaSpecId::REX6)
+            .expect("should build block env")
+            .block_env;
 
         let blob = env.blob_excess_gas_and_price.expect("blob fields populated");
         assert_eq!(blob.excess_blob_gas, 0);
@@ -119,7 +124,8 @@ mod tests {
     fn test_retrieve_block_env_missing_excess_blob_gas_errors() {
         let block = make_block(None);
 
-        let err = retrieve_block_env(&block).expect_err("should reject pre-Cancun header");
+        let err = retrieve_block_env(&block, &ChainConfig::mainnet(), MegaSpecId::REX6)
+            .expect_err("should reject pre-Cancun header");
         match err {
             ReplayError::Other(msg) => assert!(
                 msg.contains("excess_blob_gas"),

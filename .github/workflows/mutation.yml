@@ -97,8 +97,8 @@ jobs:
         # (b) cargo-mutants' `copy_target` seeds each scratch build from this warm
         # target — so per-mutant builds skip recompiling dependencies.
         env:
-          # setup-rust-toolchain exports CARGO_INCREMENTAL=0. Every mutant rebuilds
-          # mega-evm and all of its test binaries; incremental compilation, for the
+          # setup-rust-toolchain exports CARGO_INCREMENTAL=0. Every mutant rebuilds the
+          # mutated crates and all of their test binaries; incremental compilation, for the
           # warm build and the mutant builds alike, lets each of those rebuilds
           # reuse what the mutation did not touch.
           CARGO_INCREMENTAL: "1"
@@ -137,7 +137,7 @@ jobs:
             try {
               body = fs.readFileSync('mutation-report.md', 'utf8');
             } catch {
-              body = '## 🧬 Mutation testing\n\nNo report produced (no mega-evm changes to mutate).';
+              body = '## 🧬 Mutation testing\n\nNo report produced (no changes to mutate).';
             }
             const marker = '<!-- mutation-testing-report -->';
             body = `${marker}\n${body}`;
@@ -338,7 +338,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        subsystem: [evm, limit, block, access, external, system, sandbox]
+        include:
+          - { subsystem: evm, files: "crates/mega-evm/src/evm/*" }
+          - { subsystem: limit, files: "crates/mega-evm/src/limit/*" }
+          - { subsystem: access, files: "crates/mega-evm/src/access/*" }
+          - { subsystem: external, files: "crates/mega-evm/src/external/*" }
+          - { subsystem: system, files: "crates/mega-evm/src/system/*" }
+          - { subsystem: sandbox, files: "crates/mega-evm/src/sandbox/*" }
+          - { subsystem: executor, files: "crates/mega-executor/src/*" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -361,7 +368,7 @@ jobs:
       - name: Run spec-gate mutation (${{ matrix.subsystem }})
         run: |
           python3 scripts/umutate.py run --packs spec-gate \
-            --files "crates/mega-evm/src/${{ matrix.subsystem }}/*" \
+            --files "${{ matrix.files }}" \
             --output "target/umutate/${{ matrix.subsystem }}"
       - name: Score (informational)
         # --informational exits 0 on survivors, timeouts and an incomplete run.
@@ -401,6 +408,8 @@ jobs:
               - 'mutants/suppressions.toml'
               - 'mutants/operators/**'
               - 'crates/mega-evm/src/**'
+              - 'crates/mega-executor/src/**'
+              - 'crates/mega-hardforks/src/**'
               - '.cargo/mutants.toml'
               - 'scripts/mutation_test.sh'
               - 'scripts/mutation_gate.py'
@@ -442,7 +451,7 @@ jobs:
           # function-scoped suppressions: the universe to check suppressions against.
           scripts/mutation_test.sh list --all > universe.txt
           python3 scripts/umutate.py plan --packs spec-gate \
-            | grep -oE 'crates/mega-evm/[^:]+:[0-9]+:[0-9]+: spec-gate .*' >> universe.txt
+            | grep -oE 'crates/mega-(evm|executor|hardforks)/[^:]+:[0-9]+:[0-9]+: spec-gate .*' >> universe.txt
           echo "universe: $(wc -l < universe.txt) mutants"
       - name: Check for orphan suppressions
         run: |

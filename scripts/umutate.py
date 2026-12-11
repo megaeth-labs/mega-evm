@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Custom-operator mutation driver (universalmutator + comby) for mega-evm.
+"""Custom-operator mutation driver (universalmutator + comby) for mega-evm, mega-executor and
+mega-hardforks.
 
 This is the engine for *custom operator packs* — the domain-specific complement
 to cargo-mutants. Each pack lives under `mutants/operators/<name>/` with a
@@ -47,7 +48,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OPERATORS_DIR = ROOT / "mutants" / "operators"
-DEFAULT_TEST_CMD = "cargo nextest run -p mega-evm --all-features"
+DEFAULT_TEST_CMD = "cargo nextest run -p mega-evm -p mega-executor -p mega-hardforks --all-features"
 ANALYZE_TIMEOUT = "600"  # seconds per mutant; generous for a full nextest run
 
 
@@ -102,7 +103,7 @@ def changed_files_and_lines(base: str) -> tuple[set[str], dict[str, set[int]]]:
     """Parse `git diff --unified=0 <base>...HEAD` into changed files and the set
     of new-side line numbers per file (the lines the PR added/modified)."""
     r = _run(["git", "diff", "--unified=0", "--no-color", f"{base}...HEAD", "--",
-              "crates/mega-evm/**"])
+              "crates/mega-evm/**", "crates/mega-executor/**", "crates/mega-hardforks/**"])
     if r.returncode != 0:
         sys.exit(f"git diff failed:\n{r.stderr}")
     files: set[str] = set()

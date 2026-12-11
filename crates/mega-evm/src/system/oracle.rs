@@ -5,7 +5,7 @@ use alloy_evm::Database;
 use alloy_primitives::{address, b256, bytes, Address, Bytes, B256};
 use revm::state::EvmState;
 
-use crate::{MegaHardforks, MegaSpecId, SystemContractSpec};
+use crate::{MegaSpecId, SystemContractSpec};
 
 /// The address of the oracle system contract.
 pub const ORACLE_CONTRACT_ADDRESS: Address = address!("0x6342000000000000000000000000000000000001");
@@ -42,13 +42,10 @@ pub use mega_system_contracts::oracle::IOracle;
 /// - Rex2 to Rex4: v1.1.0 bytecode (with `sendHint` function for oracle hints)
 /// - Rex5+: v2.0.0 bytecode (reads the system address from the `SequencerRegistry`)
 pub fn transact_deploy_oracle_contract<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     db: &mut DB,
 ) -> Result<Option<EvmState>, DB::Error> {
-    oracle_spec(hardforks.spec_id(block_timestamp))
-        .map(|s| crate::transact_deploy(db, &s))
-        .transpose()
+    oracle_spec(spec).map(|s| crate::transact_deploy(db, &s)).transpose()
 }
 
 /// Builds the [`SystemContractSpec`] for the Oracle contract active under `spec`,
@@ -104,13 +101,10 @@ pub const HIGH_PRECISION_TIMESTAMP_ORACLE_CODE: Bytes = bytes!("0x60806040523480
 /// returns the state changes. Note that the database `db` is not modified in this function. The
 /// caller is responsible to commit the changes to database.
 pub fn transact_deploy_high_precision_timestamp_oracle<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     db: &mut DB,
 ) -> Result<Option<EvmState>, DB::Error> {
-    high_precision_timestamp_oracle_spec(hardforks.spec_id(block_timestamp))
-        .map(|s| crate::transact_deploy(db, &s))
-        .transpose()
+    high_precision_timestamp_oracle_spec(spec).map(|s| crate::transact_deploy(db, &s)).transpose()
 }
 
 /// Builds the [`SystemContractSpec`] for the high-precision timestamp Oracle
@@ -129,8 +123,6 @@ pub(crate) fn high_precision_timestamp_oracle_spec(spec: MegaSpecId) -> Option<S
 
 #[cfg(test)]
 mod tests {
-    use crate::MegaHardforkConfig;
-
     use super::*;
     use alloy_primitives::keccak256;
     use revm::{
@@ -169,11 +161,9 @@ mod tests {
         // Create a fresh in-memory database
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        // with_all_activated() includes Rex5, so we expect Rex5 (v2.0.0) bytecode
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
-
+        // The default spec reaches Rex5, so we expect Rex5 (v2.0.0) bytecode
         // Deploy the oracle contract
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -221,11 +211,9 @@ mod tests {
         );
 
         let mut state = State::builder().with_database(&mut db).build();
-        // with_all_activated() includes Rex5
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
-
+        // The default spec reaches Rex5
         // Deploy should return state with the account marked as read (no update needed)
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
         assert_eq!(
@@ -263,11 +251,9 @@ mod tests {
         );
 
         let mut state = State::builder().with_database(&mut db).build();
-        // with_all_activated() includes Rex2
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
-
+        // The default spec reaches Rex2
         // Deploy should update the contract with correct code (Rex5 = v2.0.0 bytecode)
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -287,10 +273,9 @@ mod tests {
         // Create a fresh in-memory database
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
         // Deploy the oracle contract
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -309,10 +294,8 @@ mod tests {
     fn test_deploy_oracle_contract_pre_rex2() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        // A complete ladder topping out at Rex1 (pre-Rex2, pre-Rex5).
-        let hardforks = MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX1);
 
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::REX1, &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -328,10 +311,7 @@ mod tests {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
         // Activate Rex2 but not Rex5
-        // A complete ladder topping out at Rex4: Rex2 reached, Rex5 not.
-        let hardforks = MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX4);
-
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::REX4, &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -347,9 +327,7 @@ mod tests {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
         // Activate all including Rex5
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
-
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -376,10 +354,7 @@ mod tests {
 
         let mut state = State::builder().with_database(&mut db).build();
         // Rex2 active, Rex5 not active
-        // A complete ladder topping out at Rex4: Rex2 reached, Rex5 not.
-        let hardforks = MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX4);
-
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::REX4, &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -410,9 +385,8 @@ mod tests {
         );
 
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -433,12 +407,12 @@ mod tests {
         // Create a fresh in-memory database
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
         // Deploy the high precision timestamp oracle contract
-        let result = transact_deploy_high_precision_timestamp_oracle(&hardforks, 0, &mut state)
-            .expect("Deployment should succeed")
-            .expect("Should return state");
+        let result =
+            transact_deploy_high_precision_timestamp_oracle(MegaSpecId::default(), &mut state)
+                .expect("Deployment should succeed")
+                .expect("Should return state");
 
         // Verify that state changes were returned
         assert_eq!(result.len(), 1, "Should have state changes for one account");
@@ -503,10 +477,7 @@ mod tests {
 
         let mut state = State::builder().with_database(&mut db).build();
         // Rex2 active, Rex5 NOT active → pre-Rex5 path → old behaviour preserved.
-        // A complete ladder topping out at Rex4: Rex2 reached, Rex5 not.
-        let hardforks = MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX4);
-
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::REX4, &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -554,9 +525,7 @@ mod tests {
 
         let mut state = State::builder().with_database(&mut db).build();
         // Rex5 active → upgrade target is v2.0.0.
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
-
-        let result = transact_deploy_oracle_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_oracle_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -594,11 +563,11 @@ mod tests {
         );
 
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result = transact_deploy_high_precision_timestamp_oracle(&hardforks, 0, &mut state)
-            .expect("Deployment should succeed")
-            .expect("Should return state");
+        let result =
+            transact_deploy_high_precision_timestamp_oracle(MegaSpecId::default(), &mut state)
+                .expect("Deployment should succeed")
+                .expect("Should return state");
 
         let account =
             result.get(&HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS).expect("Account should exist");

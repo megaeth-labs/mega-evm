@@ -379,16 +379,14 @@ async fn test_override_downgrade_switches_the_predeploy_version() {
 /// A forced spec needs the chain's parameters for every fork it activates. Where
 /// the chain's schedule carries them the what-if runs; where it does not, the
 /// pre-block deploy fails closed with the missing-parameter error rather than
-/// inventing a value the chain never published. Mainnet carries the Rex5
-/// parameters but not the Rex6 ones, so which arm applies is read from the
-/// chain configuration instead of being assumed here.
+/// inventing a value the chain never published. Which arm applies is read from
+/// the chain configuration instead of being assumed here.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_override_needs_the_chain_params_of_every_fork_it_activates() {
-    use mega_evm::{MegaHardforks, SequencerRegistryRex6Config};
+    use mega_hardforks::MegaHardforks;
 
-    let configured = mega_evm::hardfork_schedule(CHAIN_ID)
-        .fork_params::<SequencerRegistryRex6Config>()
-        .is_some();
+    let configured =
+        mega_hardforks::hardfork_schedule(CHAIN_ID).sequencer_registry_rex6_config().is_some();
 
     let server = mock_chain(SEQUENCER_REGISTRY, VERSION_SELECTOR, MINI_REX_TIMESTAMP).await;
     let run = replay(&server, &["--override.spec", "Rex6"]);
@@ -409,6 +407,49 @@ async fn test_override_needs_the_chain_params_of_every_fork_it_activates() {
             run.stderr,
         );
     }
+}
+
+/// What an `--override.spec` replay prints, pinned for every spec: the JSON
+/// summary with the state dump and the call trace, for a call to
+/// `MegaLimitControl` (the forced block limits) and one to the
+/// `SequencerRegistry` (the forced predeploys and the chain's registry
+/// parameters). The forced world is synthesized in `mega-executor`; rebuilding
+/// it there must not move any of this output. `MEGA_EVME_BLESS=1` rewrites the
+/// golden.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_override_output_is_pinned_for_every_spec() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/replay_override_spec_outputs.snap");
+    let limit_control = remaining_compute_gas_selector();
+
+    let mut rendered = String::new();
+    for spec in mega_evm::MegaSpecId::ALL {
+        for (to, input) in
+            [(LIMIT_CONTROL, limit_control.as_str()), (SEQUENCER_REGISTRY, VERSION_SELECTOR)]
+        {
+            let server = mock_chain(to, input, MINI_REX_TIMESTAMP).await;
+            let spec = spec.to_string();
+            let run = replay(
+                &server,
+                &["--override.spec", &spec, "--dump", "--trace", "--tracer", "call"],
+            );
+            rendered.push_str(&format!(
+                "## {spec} {to} {input}\nexit: {:?}\n{}\n",
+                run.code,
+                run.stdout.trim_end()
+            ));
+        }
+    }
+
+    if std::env::var("MEGA_EVME_BLESS").is_ok_and(|value| value == "1") {
+        std::fs::write(&golden, &rendered).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&golden).unwrap();
+    for (line, (actual, expected)) in rendered.lines().zip(expected.lines()).enumerate() {
+        assert_eq!(actual, expected, "{}:{}", golden.display(), line + 1);
+    }
+    assert_eq!(rendered.lines().count(), expected.lines().count(), "{}", golden.display());
 }
 
 /// A spec's per-transaction compute gas budget, which the block limits carry

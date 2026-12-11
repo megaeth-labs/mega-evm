@@ -287,19 +287,19 @@ The genesis value MUST NOT be configurable on `SequencerRegistryConfig`.
 Until the registry is active, the payload executor, txpool, and replay paths all assume the system-transaction sender equals `MEGA_SYSTEM_ADDRESS`, so the initial value is seeded at the activation boundary rather than being freely configurable, to avoid silently breaking those invariants at chain bootstrap.
 Once the registry is active, the system address MAY be rotated via `scheduleNextSystemAddressChange` and `applyPendingChanges`.
 
-**Validation constraints:** Both configurable address fields — `rex5_initial_sequencer` and `rex5_initial_admin` — MUST be non-zero.
+**Validation constraints:** Both configurable addresses — the chain configuration's `rex5InitialSequencer` and `rex5InitialAdmin` — MUST be non-zero.
 The chain configuration MUST reject either zero address before the first block using this registry is executed.
-A zero `rex5_initial_admin` would permanently lock all admin-only registry operations.
-A zero `rex5_initial_sequencer` produces an invalid initial sequencer state.
+A zero `rex5InitialAdmin` would permanently lock all admin-only registry operations.
+A zero `rex5InitialSequencer` produces an invalid initial sequencer state.
 
-The `rex5_` prefix on these field names is deliberate: the values seed the registry at the activation boundary of the spec that introduces it, and blocks before that boundary ignore them entirely.
+The `rex5` prefix on these keys is deliberate: the values seed the registry at the activation boundary of the spec that introduces it, and blocks before that boundary ignore them entirely.
 
-The node MUST also seed the `_minRotationDelay` slot from `SequencerRegistryRex6Config.rex6_min_rotation_delay` on the chain's hardfork configuration:
+The node MUST also seed the `_minRotationDelay` slot from the chain configuration's `rex6MinRotationDelay`:
 
 - On a fresh deploy of version 2.0.0 (registry never existed), the node MUST write all 6 bootstrap slots plus `_minRotationDelay` and install the version 2.0.0 bytecode directly.
 - On the in-place version 1.0.0 → 2.0.0 upgrade, the node MUST write only `_minRotationDelay` and MUST leave every other slot untouched.
 
-`rex6_min_rotation_delay` MUST be non-zero; the chain configuration MUST reject a zero value at load time, because a zero delay disables the reaction window the field exists to guarantee.
+`rex6MinRotationDelay` MUST be non-zero; the chain configuration MUST reject a zero value at load time, because a zero delay disables the reaction window the field exists to guarantee.
 
 ## Constants
 

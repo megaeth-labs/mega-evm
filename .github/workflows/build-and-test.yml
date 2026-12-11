@@ -61,6 +61,12 @@ jobs:
         run: cargo build
       - name: Run Test
         run: cargo test --workspace
+      - name: Run Executor Tests per Feature Set
+        run: |
+          cargo test -p mega-executor --all-features --locked
+          cargo test -p mega-executor --no-default-features --locked
+          cargo test -p mega-executor --no-default-features --features genesis --locked
+          cargo test -p mega-executor --no-default-features --features evm --locked
 
   no-std:
     runs-on: ubuntu-24.04
@@ -74,6 +80,40 @@ jobs:
       - name: Install RISC-V target
         run: rustup target add riscv64imac-unknown-none-elf
       - name: Check for riscv64imac-unknown-none-elf target
-        run: cargo check -p mega-evm --target riscv64imac-unknown-none-elf --no-default-features
+        run: |
+          cargo check -p mega-hardforks --target riscv64imac-unknown-none-elf --no-default-features
+          cargo check -p mega-evm --target riscv64imac-unknown-none-elf --no-default-features
+          cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features
+          cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm
+          cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm,test-utils
       - name: Check with std feature
-        run: cargo check -p mega-evm --features std
+        run: |
+          cargo check -p mega-hardforks --features std
+          cargo check -p mega-evm --features std
+          cargo check -p mega-executor --features std
+      - name: Check with test-utils feature
+        run: cargo check -p mega-executor --features test-utils
+      - name: Check the crate dependency graph
+        shell: bash
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          hardforks=$(cargo tree --locked -p mega-hardforks --all-features -e normal --prefix none)
+          if grep -qE '^(revm|op-revm|mega-evm)' <<<"$hardforks"; then
+            fail "mega-hardforks must not depend on revm or mega-evm"
+          fi
+          evm_direct=$(cargo tree --locked -p mega-evm --all-features -e normal --depth 1 --prefix none)
+          if grep -qE '^(mega-hardforks|alloy-hardforks|alloy-op-hardforks|op-alloy-flz) ' <<<"$evm_direct"; then
+            fail "mega-evm must not depend directly on hardfork or block-execution crates"
+          fi
+          evm_tree=$(cargo tree --locked -p mega-evm --all-features -e normal --prefix none)
+          if grep -qE '^(mega-hardforks|op-alloy-flz) ' <<<"$evm_tree"; then
+            fail "mega-evm must not pull in mega-hardforks or op-alloy-flz"
+          fi
+          executor_core=$(cargo tree --locked -p mega-executor --no-default-features -e normal --prefix none)
+          if grep -qE '^(revm|op-revm|mega-evm)' <<<"$executor_core"; then
+            fail "mega-executor without the evm feature must not depend on revm or mega-evm"
+          fi
+          executor_test_features=$(cargo tree --locked -p mega-executor --no-default-features -e normal,dev -f '{f}' --depth 0)
+          if grep -qw evm <<<"$executor_test_features"; then
+            fail "mega-executor's dev-dependency on itself must not enable the evm feature"
+          fi

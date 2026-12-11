@@ -1,0 +1,27 @@
+[package]
+name = "mega-hardforks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "MegaETH hardfork identities, schedules, and per-fork parameters"
+
+[lints]
+workspace = true
+
+[dependencies]
+# alloy
+alloy-hardforks.workspace = true
+alloy-op-hardforks.workspace = true
+alloy-primitives.workspace = true
+
+# misc
+auto_impl.workspace = true
+derive_more = { workspace = true, features = ["display", "error"] }
+serde = { workspace = true, features = ["derive"] }
+
+[features]
+default = []
+std = ["alloy-primitives/std", "derive_more/std", "serde/std"]

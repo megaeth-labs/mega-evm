@@ -30,7 +30,8 @@ use std::{
     },
 };
 
-use mega_evm::{mainnet_hardforks, MegaHardforks, MAINNET_CHAIN_ID};
+use mega_executor::spec_id_at;
+use mega_hardforks::{mainnet_hardforks, MAINNET_CHAIN_ID};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -240,7 +241,7 @@ fn check_capture(entry: &Entry, capture: &Path) -> Result<(), String> {
         .as_str()
         .and_then(|hex| u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok())
         .ok_or("the captured header has no timestamp")?;
-    let spec = mainnet_hardforks().spec_id(timestamp).to_string();
+    let spec = spec_id_at(&mainnet_hardforks(), timestamp).to_string();
     if spec != entry.spec {
         return Err(format!("the manifest names spec {}, the mainnet schedule {spec}", entry.spec));
     }

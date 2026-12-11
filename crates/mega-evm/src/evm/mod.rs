@@ -298,6 +298,12 @@ impl<DB: Database, INSP, ExtEnvs: ExternalEnvTypes> MegaEvm<DB, INSP, ExtEnvs> {
         self.inner.ctx.clear_keyless_sandbox_hook();
     }
 
+    /// Sets the system address for the current block; forwards to
+    /// [`MegaContext::set_system_address`].
+    pub fn set_system_address(&mut self, address: Address) {
+        self.inner.ctx.set_system_address(address);
+    }
+
     /// Provides a reference to the `MegaSpecId`-typed configuration environment.
     ///
     /// This is the `MegaEvm`-owned copy of the configuration, carrying the `MegaSpecId` the

@@ -17,13 +17,10 @@ workspace = true
 alloy-consensus = { workspace = true, features = ["k256"] }
 alloy-eips.workspace = true
 alloy-evm.workspace = true
-alloy-hardforks.workspace = true
 alloy-op-evm.workspace = true
-alloy-op-hardforks.workspace = true
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
 op-alloy-consensus.workspace = true
-op-alloy-flz.workspace = true
 op-revm = { workspace = true, features = ["dev", "serde"] }
 
 # revm
@@ -70,19 +67,11 @@ name = "attack_replay"
 harness = false
 
 [[bench]]
-name = "block_bench"
-harness = false
-
-[[bench]]
 name = "comp_cost"
 harness = false
 
 [[bench]]
 name = "ctt"
-harness = false
-
-[[bench]]
-name = "enriched_tx"
 harness = false
 
 [[bench]]
