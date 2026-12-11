@@ -767,7 +767,7 @@ where
             let mut seen = HashSet::new();
             block.transactions.hashes().any(|hash| !seen.insert(hash)).then_some(number)
         });
-        let outcome = replay_block(provider, chain_id, job, external_envs.clone(), &report).await;
+        let outcome = run_block_job(provider, chain_id, job, external_envs.clone(), &report).await;
         for entry in outcome.entries {
             if let BatchEntry::Executed(tx) = &entry {
                 match &tx.fixture {
@@ -836,7 +836,7 @@ where
 ///
 /// Grouping is by block number only. Each target keeps the inclusion hash its
 /// own lookup reported; agreement with the fetched block is checked later in
-/// [`replay_block`], so two same-height targets that disagree with each other
+/// [`run_block_job`], so two same-height targets that disagree with each other
 /// still get independent outcomes instead of a first-seen race.
 async fn resolve_targets<P>(provider: &P, hashes: &[B256]) -> (Vec<BlockJob>, Vec<FailedTx>)
 where
@@ -992,7 +992,7 @@ fn order_block_entries(
 /// target for fidelity and BLOCKHASH, and written only after the block
 /// `finish()` succeeds — so a commit-time rejection or finish failure cannot
 /// leave a fixture file on disk.
-async fn replay_block<P>(
+async fn run_block_job<P>(
     provider: &P,
     chain_id: u64,
     job: BlockJob,
