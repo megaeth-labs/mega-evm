@@ -3,7 +3,7 @@
 //! These tests verify that inspectors work correctly when executing transactions
 //! using `MegaBlockExecutor`.
 
-use std::{cell::Cell, convert::Infallible};
+use std::{cell::Cell, convert::Infallible, mem};
 
 use alloy_consensus::{Signed, TxLegacy};
 use alloy_evm::{block::BlockExecutor, EvmEnv};
@@ -18,13 +18,15 @@ use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{ADD, CALL, GAS, PUSH0, SLOAD, SSTORE},
     context::{BlockEnv, ContextTr, JournalTr},
-    database::State,
+    database::{Database, State},
     interpreter::{
         CallInputs, CallOutcome, CreateInputs, CreateOutcome, Gas, InstructionResult,
         InterpreterResult, InterpreterTypes,
     },
     Inspector,
 };
+
+use crate::run::StepCounter;
 
 const CALLER: Address = address!("2000000000000000000000000000000000000002");
 const CONTRACT: Address = address!("1000000000000000000000000000000000000001");
@@ -422,4 +424,48 @@ fn test_inspector_early_return_create_with_additional_limits() {
 
     let (_, receipts) = block_result.unwrap();
     assert_eq!(receipts.receipts.len(), 1, "Should have 1 receipt");
+}
+
+#[test]
+fn test_inspector_accessors_read_and_replace_the_inspector_between_transactions() {
+    use alloy_hardforks::ForkCondition;
+    use mega_hardforks::MegaHardfork;
+
+    let mut db = MemoryDatabase::default();
+    db.set_account_code(CONTRACT, create_test_contract());
+    db.set_account_balance(CALLER, U256::from(1_000_000_000_000_000u64));
+    let mut state = State::builder().with_database(&mut db).build();
+    let factory = MegaBlockExecutorFactory::new(
+        MegaHardforkConfig::default().with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(0)),
+        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new()),
+        OpAlloyReceiptBuilder::default(),
+    );
+    let mut cfg_env = revm::context::CfgEnv::default();
+    cfg_env.spec = MegaSpecId::MINI_REX;
+    let block_env = BlockEnv {
+        number: U256::from(1000),
+        timestamp: U256::from(1_800_000_000),
+        gas_limit: 30_000_000,
+        ..Default::default()
+    };
+    let mut executor = factory.create_executor_with_inspector_unchecked(
+        &mut state,
+        MegaBlockExecutionCtx::new(B256::ZERO, None, Bytes::new(), BlockLimits::no_limits()),
+        EvmEnv::new(cfg_env, block_env),
+        StepCounter::default(),
+    );
+
+    executor.execute_transaction(&create_transaction(0, 10_000_000)).unwrap();
+    let steps = executor.inspector().0;
+    let first = mem::take(executor.inspector_mut());
+
+    assert!(steps > 0);
+    assert_eq!(first, StepCounter(steps));
+    assert_eq!(executor.inspector(), &StepCounter(0));
+
+    executor.execute_transaction(&create_transaction(1, 10_000_000)).unwrap();
+
+    assert_eq!(executor.inspector(), &StepCounter(steps));
+    assert!(executor.receipts().iter().all(|receipt| receipt.status()));
+    assert_eq!(executor.evm_mut().db_mut().storage(CONTRACT, U256::ZERO).unwrap(), U256::from(2));
 }

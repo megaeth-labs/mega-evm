@@ -7,21 +7,26 @@ use std::convert::Infallible;
 
 use alloy_consensus::{Signed, Transaction, TxLegacy};
 use alloy_eips::eip2718::Encodable2718;
-use alloy_evm::{block::BlockExecutor, Evm, EvmEnv, EvmFactory};
+use alloy_evm::{
+    block::{BlockExecutionError, BlockExecutor, BlockValidationError, CommitChanges, TxResult},
+    Evm, EvmEnv, EvmFactory,
+};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
     test_utils::{BytecodeBuilder, MemoryDatabase},
-    MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
+    ExternalEnvFactory, MegaEvm, MegaEvmFactory, MegaSpecId, MegaTxEnvelope, TestExternalEnvs,
 };
 use mega_executor::{
     BlockLimits, EnrichedMegaTx, MegaBlockExecutionCtx, MegaBlockExecutor, MegaTransactionExt,
+    MegaTxLimitExceededError,
 };
 use mega_hardforks::MegaHardforkConfig;
 use revm::{
     bytecode::opcode::{ADD, DUP1, LOG0, PUSH0, SLOAD, SSTORE},
     context::BlockEnv,
     database::{Database, State},
+    inspector::NoOpInspector,
 };
 
 const CALLER: alloy_primitives::Address = address!("2000000000000000000000000000000000000002");
@@ -1233,6 +1238,47 @@ fn create_race_evm_env() -> EvmEnv<MegaSpecId> {
     EvmEnv::new(cfg_env, block_env)
 }
 
+type RaceExecutor<'a> = MegaBlockExecutor<
+    MegaHardforkConfig,
+    MegaEvm<
+        &'a mut State<MemoryDatabase>,
+        NoOpInspector,
+        <TestExternalEnvs<Infallible> as ExternalEnvFactory>::EnvTypes,
+    >,
+    OpAlloyReceiptBuilder,
+>;
+
+fn race_state() -> State<MemoryDatabase> {
+    State::builder().with_database(create_race_database()).build()
+}
+
+fn race_executor(state: &mut State<MemoryDatabase>) -> RaceExecutor<'_> {
+    let evm = MegaEvmFactory::new()
+        .with_external_env_factory(TestExternalEnvs::<Infallible>::new())
+        .create_evm(state, create_race_evm_env());
+    let (block_ctx, chain_spec) = create_race_block_ctx();
+    MegaBlockExecutor::new(evm, block_ctx, chain_spec, OpAlloyReceiptBuilder::default())
+}
+
+/// Asserts that `err` rejects the transaction `hash` for a gas limit above `limit`.
+fn assert_tx_gas_limit_rejection(
+    err: BlockExecutionError,
+    hash: B256,
+    tx_gas_limit: u64,
+    limit: u64,
+) {
+    let BlockExecutionError::Validation(BlockValidationError::InvalidTx { hash: rejected, error }) =
+        err
+    else {
+        panic!("expected an invalid-transaction rejection: {err}")
+    };
+    assert_eq!(rejected, hash);
+    assert_eq!(
+        error.to_string(),
+        MegaTxLimitExceededError::TransactionGasLimit { tx_gas_limit, limit }.to_string()
+    );
+}
+
 /// Tests the fallible commit path of the split execute/commit API: a transaction admitted at
 /// execution time but no longer admissible once the block filled up is rejected with an error,
 /// never a panic, and nothing about it is committed.
@@ -1425,4 +1471,92 @@ fn test_execute_transaction_rejects_up_front_without_latching() {
     );
     let (_, block_result) = executor.finish().expect("Block should finish successfully");
     assert_eq!(block_result.receipts.len(), 2, "Should have 2 receipts (tx3 was rejected)");
+}
+
+#[test]
+fn test_block_limiter_reports_usage_and_enforces_a_limit_changed_mid_block() {
+    let mut state = race_state();
+    let mut executor = race_executor(&mut state);
+    let tx1 = create_transaction_with_caller(CALLER, 0, RACE_TX_GAS_LIMIT);
+    let tx2 = create_transaction_with_caller(CALLER2, 0, RACE_TX_GAS_LIMIT);
+
+    let gas = executor.execute_transaction(&tx1).unwrap().tx_gas_used();
+
+    let limiter = executor.block_limiter();
+    assert_eq!(limiter.block_gas_used, gas);
+    assert_eq!(limiter.block_tx_size_used, tx1.encode_2718_len() as u64);
+    assert_eq!(limiter.block_da_size_used, tx1.estimated_da_size());
+
+    executor.block_limiter_mut().limits.tx_gas_limit = RACE_TX_GAS_LIMIT - 1;
+    let err = executor.execute_transaction(&tx2).unwrap_err();
+
+    assert_tx_gas_limit_rejection(err, tx2.tx_hash(), RACE_TX_GAS_LIMIT, RACE_TX_GAS_LIMIT - 1);
+    assert_eq!(executor.receipts().len(), 1);
+}
+
+#[test]
+fn test_commit_transaction_outcome_rechecks_by_value_carriers_by_their_own_parts() {
+    let mut state = race_state();
+    let mut executor = race_executor(&mut state);
+    let tx1 = create_transaction_with_caller(CALLER, 0, RACE_TX_GAS_LIMIT);
+    let tx2 = create_transaction_with_caller(CALLER2, 0, RACE_TX_GAS_LIMIT - 1);
+    let recovered = executor.run_transaction(tx1.as_recovered_ref()).unwrap();
+    let enriched =
+        executor.run_transaction(EnrichedMegaTx::new_slow(tx2.as_recovered_ref())).unwrap();
+
+    let limit = RACE_TX_GAS_LIMIT - 2;
+    executor.block_limiter_mut().limits.tx_gas_limit = limit;
+    let recovered_err = executor.commit_transaction_outcome(recovered.clone()).unwrap_err();
+    let enriched_err = executor.commit_transaction_outcome(enriched.clone()).unwrap_err();
+
+    assert_tx_gas_limit_rejection(recovered_err, tx1.tx_hash(), RACE_TX_GAS_LIMIT, limit);
+    assert_tx_gas_limit_rejection(enriched_err, tx2.tx_hash(), RACE_TX_GAS_LIMIT - 1, limit);
+    assert!(executor.receipts().is_empty());
+
+    executor.block_limiter_mut().limits.tx_gas_limit = RACE_TX_GAS_LIMIT;
+    executor.commit_transaction_outcome(recovered).unwrap();
+    executor.commit_transaction_outcome(enriched).unwrap();
+    assert_eq!(executor.receipts().len(), 2);
+}
+
+#[test]
+fn test_block_tx_outcome_returns_the_result_and_state_execution_produced() {
+    let mut state = race_state();
+    let mut executor = race_executor(&mut state);
+    let tx = create_transaction_with_caller(CALLER, 0, RACE_TX_GAS_LIMIT);
+
+    let outcome = executor.execute_transaction_without_commit(&tx).unwrap();
+    let produced = outcome.inner.result_and_state.clone();
+
+    assert!(produced.result.is_success());
+    assert_eq!(produced.result.logs().len(), 1);
+    assert_eq!(produced.state[&CALLER].info.nonce, 1);
+    assert_eq!(outcome.result(), &produced);
+    assert_eq!(outcome.into_result(), produced);
+}
+
+#[test]
+fn test_commit_condition_no_executes_the_transaction_without_committing_it() {
+    let mut state = race_state();
+    let mut executor = race_executor(&mut state);
+    let tx = create_transaction_with_caller(CALLER, 0, RACE_TX_GAS_LIMIT);
+
+    let mut seen = None;
+    let skipped = executor
+        .execute_transaction_with_commit_condition(&tx, |outcome| {
+            seen = Some(outcome.result().result.tx_gas_used());
+            CommitChanges::No
+        })
+        .unwrap();
+
+    assert!(skipped.is_none());
+    assert!(seen.is_some_and(|gas| gas > 0));
+    assert!(executor.receipts().is_empty());
+    assert_eq!(executor.block_limiter().block_gas_used, 0);
+
+    let committed =
+        executor.execute_transaction_with_commit_condition(&tx, |_| CommitChanges::Yes).unwrap();
+
+    assert_eq!(committed.map(|gas| gas.tx_gas_used()), seen);
+    assert_eq!(executor.receipts().len(), 1);
 }

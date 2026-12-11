@@ -162,7 +162,7 @@ fn reference_evm_env(env: &DerivedBlockEnv, spec: MegaSpecId) -> EvmEnv<MegaSpec
 
 /// Counts interpreter steps, so an inspector that was not wired in shows up as zero.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct StepCounter(u64);
+pub(crate) struct StepCounter(pub(crate) u64);
 
 impl<CTX: ContextTr> Inspector<CTX> for StepCounter {
     fn step(&mut self, _interp: &mut Interpreter, _context: &mut CTX) {
@@ -172,7 +172,7 @@ impl<CTX: ContextTr> Inspector<CTX> for StepCounter {
 
 /// Records each call's target and how it ended.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct CallLog(Vec<(Address, InstructionResult)>);
+pub(crate) struct CallLog(pub(crate) Vec<(Address, InstructionResult)>);
 
 impl<CTX: ContextTr> Inspector<CTX> for CallLog {
     fn call_end(&mut self, _context: &mut CTX, inputs: &CallInputs, outcome: &mut CallOutcome) {
@@ -574,6 +574,34 @@ fn test_replay_block_reports_a_block_limit_rejection() {
         panic!("expected an execution error: {err}")
     };
     assert_eq!(err.to_string(), expected.to_string());
+    assert!(err.to_string().contains("1500000"), "{err}");
+}
+
+#[test]
+fn test_build_block_enforces_the_given_block_limits() {
+    let txs = vec![transaction(0, 1_000_000), transaction(1, 2_000_000)];
+    let build = |options: &BuildOptions| {
+        build_block(
+            &env(),
+            &chain(),
+            database(),
+            ext_envs(),
+            &txs,
+            options,
+            &mut FixedCommitment {
+                withdrawals_root: Some(MESSAGE_PASSER_ROOT),
+                ..Default::default()
+            },
+        )
+    };
+
+    let (built, _) = build(&build_options()).unwrap();
+    let err =
+        build(&build_options().with_block_limits(block_limits().with_tx_gas_limit(1_500_000)))
+            .unwrap_err();
+
+    assert_eq!(built.receipts.len(), 2);
+    let BuildBlockError::Execution(err) = err else { panic!("expected an execution error: {err}") };
     assert!(err.to_string().contains("1500000"), "{err}");
 }
 
