@@ -6,7 +6,7 @@
 //!
 //! # Overview
 //!
-//! `MegaEVM` enforces **6 types of limits**, each with both **transaction-level** and
+//! `MegaEVM` enforces **7 types of limits**, each with both **transaction-level** and
 //! **block-level** variants:
 //!
 //! 1. **Gas Limit** - Traditional EVM gas consumption
@@ -15,6 +15,7 @@
 //! 4. **Compute Gas Limit** - Actual computational cost (separate from standard gas)
 //! 5. **Data Size Limit** - Total execution data generated
 //! 6. **KV Update Limit** - Storage operations count
+//! 7. **State Growth Limit** - Net new accounts and storage slots
 //!
 //! # Two-Phase Checking Strategy
 //!
@@ -37,10 +38,11 @@
 //! - **Reason**: Including this transaction would exceed block capacity
 //! - **Example**: Block has 5M gas remaining, transaction needs 10M gas
 //!
-//! ## Phase 2: Post-execution Checks (Limits 4-6)
+//! ## Phase 2: Post-execution Limits (Limits 4-7)
 //!
-//! **When**: After transaction execution, before state commitment
-//! **What**: Validates compute gas, data size, and KV updates
+//! **When**: Transaction-level limits during execution, block-level limits before the next
+//! transaction
+//! **What**: Compute gas, data size, KV updates, and state growth
 //! **Purpose**: Enforce limits based on actual execution results
 //!
 //! ### Transaction-level Enforcement (During Execution)
@@ -50,14 +52,19 @@
 //! - **Reason**: Failed transactions consume resources and must be recorded on-chain
 //!
 //! ### Block-level Enforcement (Before Next Transaction)
-//! - The first transaction that causes the block to exceed limits is **allowed to execute and be
-//!   included**
-//! - **Pre-execution check**: Before executing the next transaction, check if block limit has
-//!   already been exceeded
-//! - **Action**: If limit already exceeded, reject transaction before execution
+//! - The transaction that crosses a block limit is **still committed**
+//! - **Pre-execution check**: Before executing the next transaction, check if the committed
+//!   transactions have already reached a block limit
+//! - **Action**: If a limit is already reached, reject transaction before execution
 //! - **Reason**: Maximize block utilization by not wasting valid transaction execution
 //! - **Example**: Block has 10MB data limit. TX1 uses 6MB (included), TX2 uses 8MB (included, total
 //!   14MB exceeds limit), TX3 is rejected before execution
+//!
+//! ## Re-check at Commit
+//!
+//! [`crate::MegaBlockExecutor::commit_transaction_outcome`] runs the pre-execution check again,
+//! because other transactions may have been committed since this one executed. A transaction
+//! rejected there adds no receipt, no usage, and no state changes.
 //!
 //! # Architecture
 //!
@@ -83,7 +90,7 @@
 //!    - Block-level: `block_da_size_limit` - Total compressed DA size in block
 //!    - **Note**: Deposit transactions are exempt from DA size limit checks
 //!
-//! ## Post-execution Limits (Checked during/after execution)
+//! ## Post-execution Limits (Measured by execution)
 //!
 //! 4. **Compute Gas Limit**
 //!    - Tx-level: `tx_compute_gas_limit` - Maximum compute gas per transaction
@@ -99,6 +106,11 @@
 //!    - Block-level: `block_kv_update_limit` - Total storage updates in block
 //!    - Tracks: SSTORE operations and account updates
 //!
+//! 7. **State Growth Limit**
+//!    - Tx-level: `tx_state_growth_limit` - Maximum state growth per transaction
+//!    - Block-level: `block_state_growth_limit` - Total state growth in block
+//!    - Tracks: Net new accounts and storage slots
+//!
 //! # Deposit Transaction Exemptions
 //!
 //! Deposit transactions (Optimism Layer 1 to Layer 2 deposits) receive special treatment:
@@ -111,7 +123,7 @@
 //!   (`post_execution_update` skips them), so `block_da_size_used` reflects non-deposit
 //!   transactions only
 //! - **Other Limits**: Deposit transactions are still subject to all other limits (gas, tx size,
-//!   compute gas, data size, KV updates)
+//!   compute gas, data size, KV updates, state growth)
 //!
 //! # Block Building Workflow
 //!
@@ -122,7 +134,7 @@
 //!    - If block-level violation → Skip, try next transaction
 //!
 //! 2. **Execute transaction** - [`crate::MegaBlockExecutor::run_transaction`]
-//!    - During execution, tx-level limits (4-6) are enforced in EVM
+//!    - During execution, tx-level limits (4-7) are enforced in EVM
 //!    - If exceeded → Transaction fails but continues to step 3
 //!
 //! 3. **Post-execution update** - [`BlockLimiter::post_execution_update_raw`]
@@ -136,27 +148,20 @@
 //!
 //! # Configuration
 //!
-//! ## For EQUIVALENCE Specification (Optimism Isthmus Compatible)
+//! [`BlockLimits::from_spec`] gives the limits of a spec:
 //!
 //! ```rust,ignore
-//! let limits = BlockLimits::no_limits()
-//!     .with_block_gas_limit(block_env.gas_limit)
-//!     .fit_equivalence();
+//! use mega_executor::BlockLimits;
+//!
+//! let limits = BlockLimits::from_spec(spec, block_env.gas_limit);
 //! ```
 //!
-//! ## For `MINI_REX` Specification (Enhanced with Additional Limits)
+//! Limits can also be set one by one. Those not set stay at `u64::MAX`:
 //!
 //! ```rust,ignore
 //! use mega_evm::constants::mini_rex;
+//! use mega_executor::BlockLimits;
 //!
-//! let limits = BlockLimits::no_limits()
-//!     .with_block_gas_limit(block_env.gas_limit)
-//!     .fit_mini_rex();  // Sets all MINI_REX limits automatically
-//! ```
-//!
-//! Or configure manually:
-//!
-//! ```rust,ignore
 //! let limits = BlockLimits::no_limits()
 //!     .with_block_gas_limit(block_env.gas_limit)
 //!     .with_tx_compute_gas_limit(mini_rex::TX_COMPUTE_GAS_LIMIT)
@@ -172,9 +177,10 @@
 //! - [`MegaTxLimitExceededError::DataAvailabilitySizeLimit`] - DA size too large
 //!
 //! ## Block-level Errors (Skip and Try Next)
-//! - [`MegaBlockLimitExceededError::ComputeGasLimit`] - Would exceed block compute gas
-//! - [`MegaBlockLimitExceededError::TransactionDataLimit`] - Would exceed block data limit
-//! - [`MegaBlockLimitExceededError::KVUpdateLimit`] - Would exceed block KV updates
+//! - [`MegaBlockLimitExceededError::ComputeGasLimit`] - Block compute gas limit already reached
+//! - [`MegaBlockLimitExceededError::TransactionDataLimit`] - Block data limit already reached
+//! - [`MegaBlockLimitExceededError::KVUpdateLimit`] - Block KV update limit already reached
+//! - [`MegaBlockLimitExceededError::StateGrowthLimit`] - Block state growth limit already reached
 //! - [`MegaBlockLimitExceededError::TransactionEncodeSizeLimit`] - Would exceed block tx size
 //! - [`MegaBlockLimitExceededError::DataAvailabilitySizeLimit`] - Would exceed block DA size
 //! - [`BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas`] - Insufficient gas
@@ -200,25 +206,31 @@ use mega_hardforks::MegaHardfork;
 /// a block executing a spec runs under; the builder methods adjust them.
 ///
 /// This struct defines the thresholds for various resource limits that govern transaction
-/// inclusion and block construction. Limits are categorized into two groups:
+/// inclusion and block construction. The limit types fall into two groups:
 ///
-/// 1. **Pre-execution limits**: Checked before transaction execution (gas, size, DA size)
-/// 2. **Post-execution limits**: Checked after execution (data size, KV updates)
+/// 1. **Pre-execution limits** (gas limit, transaction size, DA size): a transaction that would
+///    exceed one is rejected.
+/// 2. **Post-execution limits** (compute gas, data size, KV updates, state growth): the EVM
+///    enforces the transaction-level limit during execution. Once the block reaches its block-level
+///    limit, further transactions are rejected.
 ///
-/// # Default Behavior
+/// # Construction
 ///
-/// By default, most limits are set to `u64::MAX` (effectively unlimited) except for:
-/// - `block_txs_data_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT`]
-/// - `block_kv_update_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT`]
-/// - `block_gas_limit`: Must equal the EVM block environment's gas limit; see
-///   [`with_block_gas_limit`](Self::with_block_gas_limit)
+/// - [`from_spec`](Self::from_spec): the limits of a spec, with the given block gas limit
+/// - [`no_limits`](Self::no_limits): every limit at `u64::MAX`
+///
+/// `block_gas_limit` must equal the EVM block environment's gas limit; see
+/// [`with_block_gas_limit`](Self::with_block_gas_limit).
 ///
 /// # Builder Pattern
 ///
 /// Use builder methods to configure specific limits:
 ///
-/// ```rust,ignore
-/// let limits = BlockLimits::default()
+/// ```rust,no_run
+/// use mega_executor::BlockLimits;
+///
+/// # let (spec, block_gas_limit) = (mega_evm::MegaSpecId::REX6, 30_000_000);
+/// let limits = BlockLimits::from_spec(spec, block_gas_limit)
 ///     .with_tx_gas_limit(15_000_000)
 ///     .with_block_txs_encode_size_limit(1_000_000)
 ///     .with_block_txs_data_limit(5_000);
@@ -285,13 +297,9 @@ pub struct BlockLimits {
     /// Maximum cumulative data size (in bytes) of all transactions' execution outcomes from block
     /// execution.
     ///
-    /// This limit is checked **after** transaction execution but **before** committing state
-    /// changes. It tracks the total data produced by all transactions in the block, including
-    /// logs, return data, and other execution artifacts.
-    ///
-    /// Transactions that would cause the cumulative block data to exceed this limit are
-    /// rejected with [`MegaBlockLimitExceededError::TransactionDataLimit`], and their state
-    /// changes are **not committed**.
+    /// Once the committed transactions reach this limit, further transactions are rejected with
+    /// [`MegaBlockLimitExceededError::TransactionDataLimit`]. The transaction that crosses the
+    /// limit is still committed.
     ///
     /// Note: Transaction-level data limits are enforced separately in the `MegaEVM`.
     /// Transactions exceeding transaction-level limits may still be included but marked
@@ -303,13 +311,9 @@ pub struct BlockLimits {
 
     /// Maximum cumulative key-value updates allowed in a block.
     ///
-    /// This limit is checked **after** transaction execution but **before** committing state
-    /// changes. It tracks the total number of storage slot updates (SSTORE operations) across
-    /// all transactions in the block.
-    ///
-    /// Transactions that would cause the cumulative KV updates to exceed this limit are
-    /// rejected with [`MegaBlockLimitExceededError::KVUpdateLimit`], and their state changes
-    /// are **not committed**.
+    /// Once the committed transactions reach this limit, further transactions are rejected with
+    /// [`MegaBlockLimitExceededError::KVUpdateLimit`]. The transaction that crosses the limit is
+    /// still committed.
     ///
     /// Note: Transaction-level KV update limits are enforced separately in the `MegaEVM`.
     /// Transactions exceeding transaction-level limits may still be included but marked
@@ -321,12 +325,9 @@ pub struct BlockLimits {
 
     /// Maximum cumulative compute gas limit for all transactions in a block.
     ///
-    /// This limit is checked **after** transaction execution but **before** committing state
-    /// changes. It tracks the total compute gas consumed by all transactions in the block.
-    ///
-    /// Transactions that would cause the cumulative block compute gas to exceed this limit are
-    /// rejected with [`MegaBlockLimitExceededError::ComputeGasLimit`], and their state changes
-    /// are **not committed**.
+    /// Once the committed transactions reach this limit, further transactions are rejected with
+    /// [`MegaBlockLimitExceededError::ComputeGasLimit`]. The transaction that crosses the limit is
+    /// still committed.
     pub block_compute_gas_limit: u64,
 
     /// Maximum state growth limit for a single transaction.
@@ -334,12 +335,9 @@ pub struct BlockLimits {
 
     /// Maximum cumulative state growth limit for all transactions in a block.
     ///
-    /// This limit is checked **after** transaction execution but **before** committing state
-    /// changes. It tracks the total state growth consumed by all transactions in the block.
-    ///
-    /// Transactions that would cause the cumulative block state growth to exceed this limit are
-    /// rejected with [`MegaBlockLimitExceededError::StateGrowthLimit`], and their state changes
-    /// are **not committed**.
+    /// Once the committed transactions reach this limit, further transactions are rejected with
+    /// [`MegaBlockLimitExceededError::StateGrowthLimit`]. The transaction that crosses the limit
+    /// is still committed.
     pub block_state_growth_limit: u64,
 
     /// Compute gas limit when accessing block environment data.
@@ -441,9 +439,11 @@ impl BlockLimits {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// let limits = BlockLimits::default()
-    ///     .with_tx_gas_limit(15_000_000);
+    /// ```rust,no_run
+    /// use mega_executor::BlockLimits;
+    ///
+    /// # let (spec, block_gas_limit) = (mega_evm::MegaSpecId::REX6, 30_000_000);
+    /// let limits = BlockLimits::from_spec(spec, block_gas_limit).with_tx_gas_limit(15_000_000);
     /// ```
     pub fn with_tx_gas_limit(mut self, limit: u64) -> Self {
         self.tx_gas_limit = limit;
@@ -602,9 +602,11 @@ impl BlockLimits {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// let limits = BlockLimits::default().with_block_txs_data_limit(5_000);
-    /// let limiter = limits.to_block_limiter();
+    /// ```rust,no_run
+    /// use mega_executor::BlockLimits;
+    ///
+    /// # let (spec, block_gas_limit) = (mega_evm::MegaSpecId::REX6, 30_000_000);
+    /// let limiter = BlockLimits::from_spec(spec, block_gas_limit).to_block_limiter();
     /// ```
     pub fn to_block_limiter(self) -> BlockLimiter {
         BlockLimiter {
@@ -634,38 +636,61 @@ impl BlockLimits {
 
 /// Stateful block resource limiter that tracks usage and enforces limits.
 ///
-/// This struct maintains cumulative resource usage throughout block execution and validates
-/// that each transaction stays within both transaction-level and block-level limits. It
-/// provides a two-phase checking mechanism:
+/// This struct maintains cumulative resource usage throughout block execution. It works in two
+/// steps:
 ///
-/// 1. **Pre-execution**: Validates limits that can be determined before execution (gas limit,
-///    transaction size, DA size)
-/// 2. **Post-execution**: Validates limits based on execution results (data size, KV updates) and
-///    updates the usage accumulators
+/// 1. [`pre_execution_check`](Self::pre_execution_check) validates a transaction against the limits
+///    and the usage so far
+/// 2. [`post_execution_update_raw`](Self::post_execution_update_raw) adds a transaction's usage to
+///    the counters, without validating it
 ///
 /// # Resource Tracking
 ///
-/// The limiter tracks five cumulative metrics:
+/// The limiter tracks seven cumulative metrics:
 /// - Gas consumed by all transactions
 /// - Total transaction body size
 /// - Total data availability size
 /// - Total execution data generated
 /// - Total key-value storage updates
+/// - Total compute gas
+/// - Total state growth
 ///
 /// # Usage Pattern
 ///
-/// ```rust,ignore
-/// let mut limiter = BlockLimits::default().to_block_limiter();
+/// [`crate::MegaBlockExecutor`] makes both calls itself. To drive the limiter directly:
 ///
-/// for tx in transactions {
-///     // Pre-execution check
-///     limiter.pre_execution_check(tx.hash(), tx.gas_limit(), tx.size(), tx.da_size(), is_deposit)?;
+/// ```rust,no_run
+/// # use alloy_consensus::Transaction;
+/// # use alloy_evm::block::BlockExecutionError;
+/// # use mega_evm::{MegaTransactionOutcome, MegaTxEnvelope};
+/// # use mega_executor::{BlockLimits, MegaTransactionExt};
+/// # fn run(
+/// #     limits: BlockLimits,
+/// #     transactions: Vec<MegaTxEnvelope>,
+/// #     execute_transaction: impl Fn(&MegaTxEnvelope) -> MegaTransactionOutcome,
+/// # ) -> Result<(), BlockExecutionError> {
+/// let mut limiter = limits.to_block_limiter();
+///
+/// for tx in &transactions {
+///     let (tx_size, da_size) = (tx.tx_size(), tx.estimated_da_size());
+///     let is_deposit = tx.is_deposit();
+///     limiter.pre_execution_check(tx.tx_hash(), tx.gas_limit(), tx_size, da_size, is_deposit)?;
 ///
 ///     let outcome = execute_transaction(tx);
 ///
-///     // Post-execution update (the executor commit path drives this internally)
-///     limiter.post_execution_update_raw(gas, tx_size, da_size, data, kv, compute, growth, is_deposit);
+///     limiter.post_execution_update_raw(
+///         outcome.result.tx_gas_used(),
+///         tx_size,
+///         da_size,
+///         outcome.data_size,
+///         outcome.kv_updates,
+///         outcome.compute_gas_used,
+///         outcome.state_growth_used,
+///         is_deposit,
+///     );
 /// }
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone)]
 pub struct BlockLimiter {
@@ -724,16 +749,20 @@ impl BlockLimiter {
         }
     }
 
-    /// Validate transaction against pre-execution limits.
+    /// Validate a transaction against the limits and the block's usage so far.
     ///
-    /// This method validates that a transaction can be included in the block by checking
-    /// limits that are known before execution:
+    /// This method validates that a transaction can be included in the block by checking:
     /// - Single transaction gas limit
     /// - Remaining block gas capacity
     /// - Single transaction size limit
     /// - Remaining block transaction size capacity
     /// - Single transaction DA size limit
     /// - Remaining block DA size capacity
+    /// - Whether the block has already reached its compute gas, data size, KV update, or state
+    ///   growth limit
+    ///
+    /// The transaction's own use of those last four is not checked, so the transaction that crosses
+    /// one of these block limits passes.
     ///
     /// **Important**: This method does **not** modify any state. It only performs validation.
     /// Call [`post_execution_update_raw`](Self::post_execution_update_raw) after execution to
@@ -756,22 +785,30 @@ impl BlockLimiter {
     ///
     /// Returns [`BlockExecutionError::Validation`] containing either:
     /// - [`MegaTxLimitExceededError`]: Transaction exceeds its own limits (invalid transaction)
-    /// - [`MegaBlockLimitExceededError`]: Transaction would exceed block capacity
+    /// - [`MegaBlockLimitExceededError`]: Transaction would exceed block capacity, or the block has
+    ///   already reached a limit
     /// - [`BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas`][] - Insufficient
     ///   remaining gas in block
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// let mut limiter = BlockLimits::default().to_block_limiter();
+    /// ```rust,no_run
+    /// # use alloy_consensus::Transaction;
+    /// # use alloy_evm::block::BlockExecutionError;
+    /// # use mega_evm::MegaTxEnvelope;
+    /// # use mega_executor::{BlockLimits, MegaTransactionExt};
+    /// # fn run(limits: BlockLimits, tx: MegaTxEnvelope) -> Result<(), BlockExecutionError> {
+    /// let limiter = limits.to_block_limiter();
     ///
     /// limiter.pre_execution_check(
-    ///     tx.hash(),
+    ///     tx.tx_hash(),
     ///     tx.gas_limit(),
-    ///     tx.encode_2718_len() as u64,
+    ///     tx.tx_size(),
     ///     tx.estimated_da_size(),
     ///     tx.is_deposit(),
     /// )?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn pre_execution_check(
         &self,

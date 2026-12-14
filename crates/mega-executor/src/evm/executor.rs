@@ -43,9 +43,9 @@ use mega_hardforks::MegaHardforks;
 /// Block executor for the `MegaETH` chain.
 ///
 /// A block executor that processes transactions within a block using `MegaETH`-specific
-/// EVM specifications and optimizations. This executor wraps the Optimism block executor
-/// and provides access to `MegaETH` features such as enhanced security measures, increased
-/// contract size limits, and block environment access tracking for parallel execution.
+/// EVM specifications and optimizations. This executor provides access to `MegaETH` features such
+/// as enhanced security measures, increased contract size limits, and block environment access
+/// tracking for parallel execution.
 ///
 /// # Generic Parameters
 ///
@@ -55,10 +55,9 @@ use mega_hardforks::MegaHardforks;
 ///
 /// # Implementation Strategy
 ///
-/// This executor uses the delegation pattern to efficiently wrap the underlying Optimism
-/// block executor (`OpBlockExecutor`) while providing MegaETH-specific customizations.
-/// The delegation ensures minimal overhead while maintaining full compatibility with
-/// the Optimism EVM infrastructure.
+/// This executor implements each step itself: pre-block changes, limit checks, transaction
+/// execution, receipts, commits, and post-block changes. It does not wrap
+/// `alloy_op_evm::OpBlockExecutor`.
 pub struct MegaBlockExecutor<H, E, R: OpReceiptBuilder> {
     hardforks: H,
     receipt_builder: R,
@@ -799,9 +798,9 @@ where
 
 /// Implementation of `alloy_evm::block::BlockExecutor` for `MegaETH` block executor.
 ///
-/// This implementation delegates all block execution operations to the underlying
-/// Optimism block executor while providing MegaETH-specific customizations through
-/// the configured chain specification and EVM factory.
+/// Execution and commits go through the inherent methods of [`MegaBlockExecutor`]. Some methods
+/// resemble those of `alloy_op_evm::OpBlockExecutor`; a note on each names the one to keep in sync
+/// with.
 impl<DB, C, R, INSP, ExtEnvs> alloy_evm::block::BlockExecutor
     for MegaBlockExecutor<C, mega_evm::MegaEvm<DB, INSP, ExtEnvs>, R>
 where

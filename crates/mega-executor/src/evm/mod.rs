@@ -54,10 +54,14 @@
 //! - Total DA size
 //! - Total execution data (logs, return data)
 //! - Total key-value storage updates
+//! - Total compute gas
+//! - Total state growth
 //!
-//! Limits are checked in two phases:
-//! - **Pre-execution**: Gas, transaction size, and DA size (fast, no execution needed)
-//! - **Post-execution**: Data size and KV updates (after execution, before commit)
+//! Each transaction is checked before it executes, and again when it is committed:
+//! - **Gas limit, transaction size, and DA size**: rejected if the transaction would exceed the
+//!   limit. Deposits are exempt from the DA size limit.
+//! - **Compute gas, data size, KV updates, and state growth**: rejected if the block has already
+//!   reached the limit. The transaction that crosses the limit is still committed.
 //!
 //! # EVM Specifications
 //!
@@ -68,24 +72,26 @@
 //! # Usage Example
 //!
 //! ```rust,ignore
-//! use mega_executor::{MegaBlockExecutorFactory, MegaBlockExecutionCtx, BlockLimits};
-//!
-//! // Configure block limits
-//! let limits = BlockLimits::default()
-//!     .with_block_txs_encode_size_limit(1_000_000)
-//!     .with_block_txs_data_limit(10_000);
-//!
-//! // Create execution context
-//! let ctx = MegaBlockExecutionCtx::new(parent_hash, parent_beacon_root, extra_data)
-//!     .with_block_limits(limits);
+//! use alloy_evm::block::BlockExecutor;
+//! use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
+//! use mega_evm::MegaEvmFactory;
+//! use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+//! use revm::database::State;
 //!
 //! // Create executor factory
-//! let factory = MegaBlockExecutorFactory::new(spec, evm_factory, receipt_builder);
+//! let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
+//! let factory =
+//!     MegaBlockExecutorFactory::new(hardforks, evm_factory, OpAlloyReceiptBuilder::default());
+//!
+//! // Create execution context
+//! let limits = BlockLimits::from_spec(evm_env.cfg_env.spec, evm_env.block_env.gas_limit);
+//! let ctx = MegaBlockExecutionCtx::new(parent_hash, parent_beacon_block_root, extra_data, limits);
 //!
 //! // Create and use executor
-//! let mut executor = factory.create_executor_with_config(&mut state, ctx, evm_config);
+//! let mut state = State::builder().with_database(db).build();
+//! let mut executor = factory.create_executor(&mut state, ctx, evm_env);
 //! executor.apply_pre_execution_changes()?;
-//! executor.execute_transaction(tx)?;
+//! executor.execute_transaction(&tx)?;
 //! let (evm, result) = executor.finish()?;
 //! ```
 //!

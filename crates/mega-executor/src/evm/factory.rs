@@ -44,7 +44,7 @@ where
     ///
     /// # Parameters
     ///
-    /// - `spec`: The chain specification (e.g., `SpecId::MINI_REX` or `SpecId::EQUIVALENCE`)
+    /// - `hardforks`: The chain's hardfork schedule
     /// - `evm_factory`: The EVM factory for creating EVM instances
     /// - `receipt_builder`: The receipt builder for processing transaction receipts
     ///
@@ -344,7 +344,7 @@ pub struct MegaBlockExecutionCtx {
 }
 
 impl MegaBlockExecutionCtx {
-    /// Create a new block execution context with default limits.
+    /// Create a new block execution context with the given limits.
     pub fn new(
         parent_hash: B256,
         parent_beacon_block_root: Option<B256>,
