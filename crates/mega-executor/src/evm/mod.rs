@@ -53,7 +53,7 @@
 //! - Total transaction size
 //! - Total DA size
 //! - Total execution data (transaction data, logs, storage writes, account updates, contract code)
-//! - Total key-value storage updates
+//! - Total KV updates (storage writes and account updates)
 //! - Total compute gas
 //! - Total state growth
 //!
@@ -77,9 +77,8 @@
 //!
 //! The `MegaETH` block executor is optimized for high-performance blockchain operations:
 //!
-//! - Efficient delegation to the underlying Optimism EVM implementation
 //! - Minimal overhead for MegaETH-specific features
-//! - Two-phase limit checking minimizes unnecessary execution
+//! - Pre-execution checks reject transactions that do not fit, before the EVM runs them
 //! - Support for parallel execution through access tracking
 //! - Optimized gas calculations for modified opcodes
 

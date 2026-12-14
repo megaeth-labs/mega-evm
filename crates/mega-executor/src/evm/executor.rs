@@ -455,8 +455,8 @@ where
         Ok(())
     }
 
-    /// Execute a transaction with a commit condition function without committing the execution
-    /// result to the block executor's inner state.
+    /// Runs the admission checks and executes a transaction, without committing the outcome to the
+    /// block executor's state.
     ///
     /// `tx_size`/`da_size` are resolved from `Tx` through [`MegaTransactionExt`]: a `Tx` that
     /// carries precomputed values (e.g. [`crate::EnrichedMegaTx`]) reuses them, while any other
@@ -469,7 +469,7 @@ where
     /// ([`alloy_evm::block::BlockExecutor::execute_transaction_with_commit_condition`]) does not
     /// route through this method: its `tx: impl ExecutableTx<Self>` parameter cannot be required
     /// to implement [`MegaTransactionExt`], so it recomputes the sizes itself and calls
-    /// [`MegaBlockExecutor::run_transaction_with_sizes`] directly.
+    /// [`MegaBlockExecutor::run_tx_env_with_sizes`] directly.
     ///
     /// # Correctness
     ///

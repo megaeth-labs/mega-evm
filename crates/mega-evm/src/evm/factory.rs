@@ -52,11 +52,7 @@ pub struct MegaEvmFactory<ExtEnvFactory> {
 }
 
 impl Default for MegaEvmFactory<EmptyExternalEnv> {
-    /// Creates a new [`EvmFactory`] instance with the default [`DefaultExternalEnvs`].
-    ///
-    /// This is the recommended way to create a factory when no custom `external_envs` is needed.
-    /// The `DefaultExternalEnvs` provides a no-operation implementation that doesn't perform
-    /// any external environment queries.
+    /// Creates a factory with [`EmptyExternalEnv`], as [`MegaEvmFactory::new`] does.
     fn default() -> Self {
         Self::new()
     }

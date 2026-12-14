@@ -26,9 +26,9 @@ use mega_hardforks::MegaHardforks;
 ///
 /// # Implementation Details
 ///
-/// The factory implements `alloy_evm::block::BlockExecutorFactory` and delegates
-/// to the underlying Optimism EVM implementation while providing MegaETH-specific
-/// customizations through the configured chain specification and EVM factory.
+/// The factory implements [`alloy_evm::block::BlockExecutorFactory`] and constructs each
+/// [`MegaBlockExecutor`] from its hardfork schedule and receipt builder. Its own methods build the
+/// EVM with the configured EVM factory; the trait's `create_executor` takes the caller's EVM.
 ///
 /// # Usage Example
 ///
@@ -88,7 +88,7 @@ where
     ///
     /// # Returns
     ///
-    /// A new `BlockExecutorFactory` instance configured with the provided parameters.
+    /// A new [`MegaBlockExecutorFactory`] configured with the provided parameters.
     pub fn new(hardforks: Hardforks, evm_factory: EvmF, receipt_builder: ReceiptBuilder) -> Self {
         Self { receipt_builder, hardforks, evm_factory }
     }

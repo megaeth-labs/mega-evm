@@ -14,7 +14,7 @@
 //! 3. **Data Availability (DA) Size Limit** - Compressed DA size
 //! 4. **Compute Gas Limit** - Actual computational cost (separate from standard gas)
 //! 5. **Data Size Limit** - Total execution data generated
-//! 6. **KV Update Limit** - Storage operations count
+//! 6. **KV Update Limit** - Number of storage writes and account updates
 //! 7. **State Growth Limit** - Net new accounts and storage slots
 //!
 //! # Two-Phase Checking Strategy
@@ -47,8 +47,12 @@
 //!
 //! ### Transaction-level Enforcement (During Execution)
 //! - **Location**: Enforced in [`mega_evm::AdditionalLimit`]
-//! - **Behavior**: Transaction halts with `OutOfGas`, remaining gas preserved
-//! - **Result**: Transaction fails (status=0) but is **still included in block**
+//! - **Halt**: A transaction-level exceed halts the transaction with a
+//!   [`mega_evm::MegaHaltReason`], remaining gas preserved
+//! - **Revert**: From Rex4, each call frame also has its own budget. A frame that exceeds it
+//!   reverts, including the top-level frame
+//! - **Result**: If the transaction halts or its top-level frame reverts, it fails (status=0) but
+//!   is **still included in block**
 //! - **Reason**: Failed transactions consume resources and must be recorded on-chain
 //!
 //! ### Block-level Enforcement (Before Next Transaction)
@@ -102,8 +106,8 @@
 //!    - Includes: tx data, logs, storage writes, account updates, contract code
 //!
 //! 6. **KV Update Limit**
-//!    - Tx-level: `tx_kv_update_limit` - Maximum storage updates per transaction
-//!    - Block-level: `block_kv_update_limit` - Total storage updates in block
+//!    - Tx-level: `tx_kv_update_limit` - Maximum KV updates per transaction
+//!    - Block-level: `block_kv_update_limit` - Total KV updates in block
 //!    - Tracks: SSTORE operations and account updates
 //!
 //! 7. **State Growth Limit**
@@ -270,19 +274,21 @@ pub struct BlockLimits {
     ///
     /// This represents the compressed size for data availability purposes. Transactions
     /// exceeding this size will be rejected with
-    /// [`MegaTxLimitExceededError::DataAvailabilitySizeLimit`].
+    /// [`MegaTxLimitExceededError::DataAvailabilitySizeLimit`]. Deposits are exempt.
     ///
     /// Default: `u64::MAX` (effectively unlimited)
     pub tx_da_size_limit: u64,
 
-    /// Maximum cumulative data availability size (in bytes) for all transactions in a block.
+    /// Maximum cumulative data availability size (in bytes) for all non-deposit transactions in a
+    /// block.
     ///
     /// This applies to the **compressed** transaction size for data availability. For
     /// uncompressed transaction body limits, see
     /// [`block_txs_encode_size_limit`](Self::block_txs_encode_size_limit).
     ///
     /// Transactions that would cause the cumulative block DA size to exceed this limit are
-    /// rejected with [`MegaBlockLimitExceededError::DataAvailabilitySizeLimit`].
+    /// rejected with [`MegaBlockLimitExceededError::DataAvailabilitySizeLimit`]. Deposits are
+    /// exempt and not counted.
     ///
     /// Default: `u64::MAX` (effectively unlimited)
     pub block_da_size_limit: u64,
@@ -647,9 +653,9 @@ impl BlockLimits {
 /// The limiter tracks seven cumulative metrics:
 /// - Gas consumed by all transactions
 /// - Total transaction body size
-/// - Total data availability size
+/// - Total data availability size of non-deposit transactions
 /// - Total execution data generated
-/// - Total key-value storage updates
+/// - Total KV updates (storage writes and account updates)
 /// - Total compute gas
 /// - Total state growth
 ///
@@ -710,7 +716,7 @@ pub struct BlockLimiter {
     /// This includes transaction data, logs, storage writes, account updates, and contract code.
     pub block_data_used: u64,
 
-    /// Cumulative key-value storage updates performed by all transactions in the block.
+    /// Cumulative KV updates performed by all transactions in the block.
     ///
     /// This counts storage writes and account updates.
     pub block_kv_updates_used: u64,
@@ -785,7 +791,7 @@ impl BlockLimiter {
     /// - [`MegaTxLimitExceededError`]: Transaction exceeds its own limits (invalid transaction)
     /// - [`MegaBlockLimitExceededError`]: Transaction would exceed block capacity, or the block has
     ///   already reached a limit
-    /// - [`BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas`][] - Insufficient
+    /// - [`BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas`][]: Insufficient
     ///   remaining gas in block
     ///
     /// # Example

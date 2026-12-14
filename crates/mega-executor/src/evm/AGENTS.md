@@ -8,7 +8,7 @@ Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and t
 - `executor.rs`: `MegaBlockExecutor` lifecycle, pre/post execution changes, tx commit policy.
 - `factory.rs`: executor factory wiring from hardfork config and EVM factory.
 - `spec.rs`: fork→spec mapping (`hardfork_to_spec_id`, `spec_id_to_hardfork`, `spec_id_at`) and the compile-time ladder checks.
-- `limit.rs`: `BlockLimits` config and `BlockLimiter` pre/post checks.
+- `limit.rs`: `BlockLimits` config and `BlockLimiter` admission checks and usage tracking.
 - `eips.rs`: EIP system calls (blockhashes, beacon root, balance increments).
 - `helpers.rs`: utility helpers for block execution.
 - `result.rs`: per-transaction outcome (`BlockTxOutcome`, `TxParts`, `TxCommitMeta`), limit and configuration error types.
