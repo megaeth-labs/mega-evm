@@ -430,11 +430,6 @@ where
         // post block balance increments
         let balance_increments =
             post_block_balance_increments::<Header>(&self.hardforks, self.evm.block(), &[], None);
-        // self.evm
-        //     .db_mut()
-        //     .increment_balances(balance_increments.clone())
-        //     .map_err(|_| BlockValidationError::IncrementBalanceFailed)?;
-        // let state = balance_increment_state(&balance_increments, self.evm.db_mut())?;
         let state = eips::transact_balance_increments(balance_increments, self.evm.db_mut())
             .map_err(BlockExecutionError::other)?;
         if let Some(state) = state {

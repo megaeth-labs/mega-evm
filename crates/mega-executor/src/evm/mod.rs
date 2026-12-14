@@ -61,10 +61,9 @@
 //!
 //! # EVM Specifications
 //!
-//! `MegaETH` supports two EVM specifications:
-//!
-//! - **`EQUIVALENCE`**: Maintains equivalence with Optimism Isthmus EVM (default)
-//! - **`MINI_REX`**: Enhanced version with additional resource limits and modified gas costs
+//! [`mega_evm::MegaSpecId`] defines the ladder of EVM specs. [`hardfork_to_spec_id`] maps each
+//! `MegaETH` hardfork to its spec, and [`spec_id_at`] resolves the spec a block executes under from
+//! the hardfork schedule and the block's timestamp.
 //!
 //! # Usage Example
 //!

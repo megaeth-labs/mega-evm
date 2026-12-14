@@ -210,7 +210,8 @@ use mega_hardforks::MegaHardfork;
 /// By default, most limits are set to `u64::MAX` (effectively unlimited) except for:
 /// - `block_txs_data_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_DATA_LIMIT`]
 /// - `block_kv_update_limit`: Set to [`mega_evm::constants::mini_rex::BLOCK_KV_UPDATE_LIMIT`]
-/// - `block_gas_limit`: Auto-set from the EVM block environment (cannot be manually configured)
+/// - `block_gas_limit`: Must equal the EVM block environment's gas limit; see
+///   [`with_block_gas_limit`](Self::with_block_gas_limit)
 ///
 /// # Builder Pattern
 ///
@@ -451,13 +452,14 @@ impl BlockLimits {
 
     /// Set a custom block gas limit.
     ///
-    /// **Warning**: This setting is **overridden** during block executor initialization.
-    /// The block gas limit is automatically set from the EVM block environment's gas limit.
-    /// This method exists for testing purposes only.
+    /// The block executor requires this limit to equal the EVM block environment's gas limit. On a
+    /// mismatch, [`crate::MegaBlockExecutor::try_new`] returns
+    /// [`crate::ExecutorConfigError::BlockGasLimitMismatch`] and [`crate::MegaBlockExecutor::new`]
+    /// panics.
     ///
     /// # Parameters
     ///
-    /// - `limit`: Block gas limit (will be overridden at runtime)
+    /// - `limit`: Block gas limit, equal to the block environment's gas limit
     pub fn with_block_gas_limit(mut self, limit: u64) -> Self {
         self.block_gas_limit = limit;
         self
