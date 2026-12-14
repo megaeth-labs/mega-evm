@@ -63,16 +63,9 @@ impl Default for MegaEvmFactory<EmptyExternalEnv> {
 }
 
 impl MegaEvmFactory<EmptyExternalEnv> {
-    /// Creates a new [`EvmFactory`] instance with the given `external_envs`.
+    /// Creates a factory with [`EmptyExternalEnv`].
     ///
-    /// # Parameters
-    ///
-    /// - `external_envs`: The `external_envs` service to provide deterministic external information
-    ///   during EVM execution
-    ///
-    /// # Returns
-    ///
-    /// A new `EvmFactory` instance configured with the provided `external_envs`.
+    /// Use [`with_external_env_factory`](Self::with_external_env_factory) to replace it.
     pub fn new() -> Self {
         Self { external_env_factory: EmptyExternalEnv, dyn_precompiles_builder: None }
     }

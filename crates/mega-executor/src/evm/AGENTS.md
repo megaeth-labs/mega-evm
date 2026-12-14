@@ -17,7 +17,7 @@ Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and t
 ## KEY PATTERNS
 - Pre-execution and post-execution limits are intentionally separated.
 - Pre-checks reject/skip before execution.
-- Post-checks can drop outcomes before commit.
+- Commit runs the pre-check again and can reject an outcome before anything is committed.
 - System contract deployments are idempotent state patches, position-gated on the resolved spec.
 - `MegaBlockExecutor::try_new` checks hardfork/spec and gas-limit coherence in every build; `new` panics on the same checks, and the `test-utils` constructors `new_unchecked` / `create_executor*_unchecked` skip them.
 - Block limiter state is cumulative and must be updated only on committed outcomes.

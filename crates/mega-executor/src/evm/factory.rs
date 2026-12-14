@@ -29,6 +29,44 @@ use mega_hardforks::MegaHardforks;
 /// The factory implements `alloy_evm::block::BlockExecutorFactory` and delegates
 /// to the underlying Optimism EVM implementation while providing MegaETH-specific
 /// customizations through the configured chain specification and EVM factory.
+///
+/// # Usage Example
+///
+/// ```rust,no_run
+/// use alloy_evm::block::BlockExecutor;
+/// use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
+/// use mega_evm::MegaEvmFactory;
+/// use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+/// use revm::database::State;
+///
+/// # fn run(
+/// #     hardforks: mega_hardforks::MegaHardforkConfig,
+/// #     external_envs: impl mega_evm::ExternalEnvFactory + Clone,
+/// #     evm_env: alloy_evm::EvmEnv<mega_evm::MegaSpecId>,
+/// #     parent_hash: alloy_primitives::B256,
+/// #     parent_beacon_block_root: Option<alloy_primitives::B256>,
+/// #     extra_data: alloy_primitives::Bytes,
+/// #     db: impl alloy_evm::Database,
+/// #     tx: alloy_consensus::transaction::Recovered<mega_evm::MegaTxEnvelope>,
+/// # ) -> Result<(), Box<dyn std::error::Error>> {
+/// // Create executor factory
+/// let evm_factory = MegaEvmFactory::new().with_external_env_factory(external_envs);
+/// let factory =
+///     MegaBlockExecutorFactory::new(hardforks, evm_factory, OpAlloyReceiptBuilder::default());
+///
+/// // Create execution context
+/// let limits = BlockLimits::from_spec(evm_env.cfg_env.spec, evm_env.block_env.gas_limit);
+/// let ctx = MegaBlockExecutionCtx::new(parent_hash, parent_beacon_block_root, extra_data, limits);
+///
+/// // Create and use executor
+/// let mut state = State::builder().with_database(db).build();
+/// let mut executor = factory.create_executor(&mut state, ctx, evm_env);
+/// executor.apply_pre_execution_changes()?;
+/// executor.execute_transaction(&tx)?;
+/// let (evm, result) = executor.finish()?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct MegaBlockExecutorFactory<Hardforks, EvmF, ReceiptBuilder> {
     receipt_builder: ReceiptBuilder,
