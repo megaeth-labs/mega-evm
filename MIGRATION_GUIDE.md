@@ -88,8 +88,10 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
 - `transact_deploy_sequencer_registry(hardforks, ts, block_number, db, &config)` → `transact_deploy_sequencer_registry(spec, block_number, &seed, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - `resolve_system_address(hardforks, spec, db)` → `resolve_system_address(spec, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - New: `SequencerRegistrySeed { initial_sequencer, initial_admin, min_rotation_delay }`, filled from `sequencer_registry_config()` and, from Rex6, `sequencer_registry_rex6_config()`.
+- `transact_deploy_sequencer_registry` rejects a seed field the spec uses and that is zero with `SequencerRegistryError::Validation`, in every build.
 - New: `SequencerRegistryError::{Database, Validation}`.
 - Newly public: `is_apply_pending_changes_due`, `transact_apply_pending_changes`, `MegaContext::set_system_address` and `MegaEvm::set_system_address`.
+- `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, and `Validation` any other failure of the system call.
 - The block executor does all of this itself; only code that called these system-contract helpers directly changes.
 - New: `MegaEvmFactory::create_evm_with_external_envs(db, evm_env, external_envs)` builds the EVM `create_evm` builds, over external environments you supply.
 
@@ -108,7 +110,7 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
   References to recovered transactions, `Recovered<T>`, `EnrichedMegaTx<T>` and `TxParts` implement `TxCommitMeta`; a custom carrier implements `into_commit_parts`.
 - New: `outcome.deposit_nonce()`, the depositor's nonce before execution; `outcome.depositor` still holds the whole account.
 - New: `MegaBlockExecutor::try_new(..)`, returning `Result<Self, ExecutorConfigError>`, and the factory's `try_create_executor` and `try_create_executor_with_inspector`.
-- `ExecutorConfigError::{SpecMismatch, BlockGasLimitMismatch, RegolithInactive, CanyonInactive, IsthmusInactive}` are the checks `try_new` runs; the entry points add `ChainIdMismatch`.
+- `ExecutorConfigError::{SpecMismatch, BlockGasLimitMismatch, RegolithInactive, CanyonInactive, IsthmusInactive, UnsupportedOpHardfork, BlockNumberOverflow}` are the checks `try_new` runs; the entry points add `ChainIdMismatch`.
 - `MegaBlockExecutor::new` and the factory's `create_executor` and `create_executor_with_inspector` panic on the same errors (see "Behavior changes").
 - New with the `test-utils` feature: `MegaBlockExecutor::new_unchecked` and the factory's `create_executor_unchecked` and `create_executor_with_inspector_unchecked`, which skip the checks.
 
@@ -124,7 +126,8 @@ New; everything here except the `evm` feature bullets builds without that featur
 - `ChainConfig { chain_id, hardforks, base_fee_params, min_base_fee }` implements `EthereumHardforks`, `OpHardforks` and `MegaHardforks`.
 - `ChainConfig` constructors: `mainnet()`, `testnet()`, `from_chain_id(chain_id)` and, with the `genesis` feature, `from_genesis_json(json)`; `base_fee_params_at_timestamp(ts)` selects the fee parameters.
 - `derive_block_env(&parent, &attrs, &chain)` derives the environment of a block built from `BlockAttributes`, returning `Result<DerivedBlockEnv, EnvDerivationError>`.
-- `derive_block_env_from_header(&header, &chain)` derives the environment of an existing block and cannot fail.
+- `derive_block_env_from_header(&header, &chain)` derives the environment of an existing block, returning `Result<DerivedBlockEnv, EnvDerivationError>`.
+- `derive_extra_data(&attrs, &chain)` derives the header extra data alone, returning `Result<Bytes, EnvDerivationError>`.
 - `roots::{calculate_transactions_root, calculate_raw_transactions_root, calculate_receipt_root, encode_receipt_for_trie, calculate_logs_bloom}`.
 - `calculate_receipt_root` and `encode_receipt_for_trie` take any `roots::TrieReceipt`, which `OpReceipt` and `OpReceiptEnvelope` implement with the same encoding; `calculate_logs_bloom` takes any `TxReceipt`.
 - `assemble_header(&env, &commitments, &chain)` returns `Result<Header, HeaderAssemblyError>` from `BlockCommitments { state_root, transactions_root, receipts_root, logs_bloom, gas_used, withdrawals_root }`.
@@ -147,6 +150,7 @@ New; the block entry points run one block through `MegaBlockExecutor`, which sta
 - `block_limits: None` runs the block under `BlockLimits::from_spec` at its spec and gas limit, as the block executor does on chain.
 - To trace transaction `k` as it ran in its block, replay with `stop_at: Some(k + 1)` and `inspect_from: k`.
 - `build_block_on_state` needs a `State` built `with_bundle_update()` that holds no changes yet, and a commitment engine with `StateDiff = BundleState`.
+  A state with unmerged transitions, or with any account, contract or revert in its bundle, fails with `BuildBlockError::StateNotEmpty`.
 - The inspector sees transactions only, never the pre- and post-block system calls or the nested `KeylessDeploy` sandbox; for the sandbox, drive `MegaBlockExecutor` and use `set_keyless_sandbox_hook`.
 - The database and the external environments (`ExternalEnvs`) are separate handles; pass the environments of the block being executed.
 - Block `txs` items are anything implementing `ExecutableTxParts<MegaTransaction, MegaTxEnvelope>`, such as `Recovered<MegaTxEnvelope>`.
@@ -157,16 +161,30 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
 
 - `MegaBlockExecutor::new` and the factory's `create_executor` and `create_executor_with_inspector` now check the spec and the block gas limit in every build.
   With `mega-evm/test-utils` enabled they used to skip these two checks, so a test that pairs a spec or limits with a block no chain builds now panics; switch it to the `*_unchecked` constructors.
+- The same constructors now reject a schedule with an OP fork beyond Isthmus active at the block; they used to execute such a block by the Isthmus rules.
+- A database failure while applying pending `SequencerRegistry` changes is now `BlockExecutionError::Internal` carrying the database error, not a validation error.
+- A block number above `u64::MAX` is `ExecutorConfigError::BlockNumberOverflow` from the `try_*` constructors, and a validation error wrapping it from `pre_execution_changes`, instead of a panic.
 - `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message.
   Code that matched the old variant must match `BlockValidationError::Other(err)` and call `err.downcast_ref::<mega_executor::SequencerRegistryValidationError>()` instead.
 - `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
   The block executor still fails such a block in its pre-block deploy, but a direct caller must check the params itself.
 - `with_all_activated_through` keeps the per-fork params; it used to drop the params of the forks it unscheduled.
-- `ChainConfig::from_genesis_json` is strict: among other rules, it rejects a missing `config.chainId`, a MegaETH fork scheduled without every behavior-introducing fork below it (alias forks may be skipped), and a malformed recognized OP schedule or fee key.
-  It returns `mega_executor::GenesisError`, whose variants name each rejection, such as `UnknownMegaHardfork` for an unknown or miscased MegaETH fork key and `UnsupportedOpHardfork` for an OP fork beyond Isthmus.
+- `ChainConfig::from_genesis_json` is strict: among other rules, it rejects a missing `config.chainId`, a MegaETH fork scheduled without every behavior-introducing fork below it (alias forks may be skipped), a malformed recognized OP schedule or fee key, and a zero EIP-1559 elasticity or denominator.
+  It returns `mega_executor::GenesisError`, whose variants name each rejection, such as `UnknownMegaHardfork` for an unknown or miscased MegaETH fork key, `UnsupportedOpHardfork` for an OP fork beyond Isthmus and `ZeroFeeParam` for a zero fee parameter.
   `crates/mega-executor/tests/fixtures/genesis/README.md` lists the rules with fixtures.
 - `ChainConfig::from_chain_id` for a chain other than mainnet and testnet uses Ethereum base-fee parameters (denominator 8, elasticity 2).
-- `derive_block_env` floors the base fee at `ChainConfig::min_base_fee`, which is 1,000,000 wei on every chain `ChainConfig` builds, and rejects a payload `min_base_fee` before Jovian with `EnvDerivationError::UnsupportedMinBaseFee`.
+- `derive_block_env` floors the base fee at `ChainConfig::min_base_fee`, which is 1,000,000 wei on every chain `ChainConfig` builds.
+- `derive_block_env` returns an `EnvDerivationError` for inputs that no valid block has:
+  - `TimestampNotAfterParent`: the child's timestamp is not after the parent's.
+  - `MissingParentBaseFee`: the parent has no base fee.
+  - `FeeParams`: the Holocene parent's extra data does not decode, `eip1559_params` is missing from Holocene on or has exactly one zero, or the chain's own parameters have a zero where they apply.
+  - `MissingParentBeaconBlockRoot` and `UnexpectedParentBeaconBlockRoot`: the root must be present from Ecotone on and absent before.
+  - `UnexpectedExtraData`: `extra_data` is supplied from Holocene on.
+  - `UnsupportedMinBaseFee`: `min_base_fee` is supplied, whatever its value.
+  - `BlockNumberOverflow`: the parent has the last block number.
+- `derive_block_env_from_header` returns `EnvDerivationError::MissingBaseFee` for a header without a base fee.
+- MegaETH does not support OP forks beyond Isthmus, such as Jovian: at a block where one is active, every `derive_*` function returns `EnvDerivationError::UnsupportedOpHardfork`, `assemble_header` returns `HeaderAssemblyError::UnsupportedOpHardfork`, and the executor returns `ExecutorConfigError::UnsupportedOpHardfork`.
+- `assemble_header` also rejects an environment of another chain (`ChainIdMismatch`), Holocene extra data that does not decode (`ExtraData`), and a parent beacon block root that is missing from Ecotone on or present before it (`MissingParentBeaconBlockRoot`, `UnexpectedParentBeaconBlockRoot`).
 - Both `derive_block_env` and `derive_block_env_from_header` price blobs at the minimum from Ecotone (`excess_blob_gas` 0, `blob_gasprice` 1) and set difficulty 0.
   `mega-evme replay` keeps pricing blobs from the header's `excess_blob_gas`.
 - From Isthmus the commitment engine must report the `L2ToL1MessagePasser` storage root even when the block leaves that storage untouched, by carrying the parent's; otherwise building fails with `HeaderAssemblyError::MissingWithdrawalsRoot`.

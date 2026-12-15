@@ -160,8 +160,9 @@ pub fn derive_block_env(
 
 /// Derives execution inputs from an existing block header.
 ///
-/// The extra data and the parent beacon block root are the header's own, unchecked: the executor
-/// and [`assemble_header`](crate::assemble_header) report one that does not fit the fork.
+/// The extra data and the parent beacon block root are copied without checking that they fit the
+/// fork. [`assemble_header`](crate::assemble_header) rejects either that does not, and the block
+/// executor rejects a missing root.
 pub fn derive_block_env_from_header(
     header: &Header,
     chain: &ChainConfig,
