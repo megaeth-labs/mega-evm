@@ -5,7 +5,10 @@
 use std::convert::Infallible;
 
 use alloy_consensus::{transaction::Recovered, Signed, TxLegacy};
-use alloy_evm::{block::BlockExecutor, EvmEnv, EvmFactory};
+use alloy_evm::{
+    block::{BlockExecutionError, BlockExecutor, BlockValidationError},
+    EvmEnv, EvmFactory,
+};
 use alloy_hardforks::ForkCondition;
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
@@ -220,6 +223,53 @@ fn test_try_create_executors_reject_a_spec_the_schedule_does_not_resolve() {
         ExecutorConfigError::SpecMismatch { cfg: MegaSpecId::REX4, schedule: MegaSpecId::REX5 };
 
     assert_eq!(try_create(MegaSpecId::REX4, limits()), [Some(expected.clone()), Some(expected)]);
+}
+
+#[test]
+fn test_try_new_rejects_op_forks_after_isthmus_once_active() {
+    let timestamp = 1_800_000_000;
+    for fork in [OpHardfork::Jovian, OpHardfork::Karst, OpHardfork::Lagoon] {
+        let active_at = |time| schedule().with_op(fork, ForkCondition::Timestamp(time));
+        assert_eq!(try_new(&active_at(timestamp + 1), MegaSpecId::REX5, limits()), None);
+        assert_eq!(
+            try_new(&active_at(timestamp), MegaSpecId::REX5, limits()),
+            Some(ExecutorConfigError::UnsupportedOpHardfork { fork })
+        );
+    }
+}
+
+#[test]
+fn test_a_block_number_beyond_64_bits_is_an_error() {
+    let number = U256::from(u64::MAX) + U256::from(1);
+    let expected = ExecutorConfigError::BlockNumberOverflow { number };
+    let mut env = evm_env(MegaSpecId::REX5);
+    env.block_env.number = number;
+
+    let factory = executor_factory(TestExternalEnvs::new());
+    let mut state = funded_state();
+    let err = factory.try_create_executor(&mut state, ctx(limits()), env.clone()).err();
+    assert_eq!(err, Some(expected.clone()));
+    let err = factory
+        .try_create_executor_with_inspector(&mut state, ctx(limits()), env, CallLog::default())
+        .err();
+    assert_eq!(err, Some(expected.clone()));
+
+    let mut evm = MegaEvmFactory::new().create_evm(&mut state, evm_env(MegaSpecId::REX5));
+    evm.block_env_mut().number = number;
+    let receipt_builder = OpAlloyReceiptBuilder::default();
+    let err = MegaBlockExecutor::try_new(evm, ctx(limits()), schedule(), receipt_builder).err();
+    assert_eq!(err, Some(expected.clone()));
+
+    // The number can still change after construction.
+    let ctx = MegaBlockExecutionCtx::new(B256::ZERO, Some(B256::ZERO), Bytes::new(), limits());
+    let mut executor =
+        factory.try_create_executor(&mut state, ctx, evm_env(MegaSpecId::REX5)).unwrap();
+    executor.evm_mut().block_env_mut().number = number;
+    let err = executor.pre_execution_changes().unwrap_err();
+    let BlockExecutionError::Validation(BlockValidationError::Other(err)) = err else {
+        panic!("expected a validation error, got: {err:?}")
+    };
+    assert_eq!(err.downcast_ref::<ExecutorConfigError>(), Some(&expected));
 }
 
 #[test]

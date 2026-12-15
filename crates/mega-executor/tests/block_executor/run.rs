@@ -750,6 +750,18 @@ fn test_build_block_on_state_rejects_a_state_that_already_holds_changes() {
     .unwrap();
     let err = build_on(&mut unmerged).unwrap_err();
     assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
+
+    let mut with_code = State::builder().with_database(database()).with_bundle_update().build();
+    with_code.bundle_state.contracts.insert(B256::repeat_byte(0x77), Bytecode::default());
+    let err = build_on(&mut with_code).unwrap_err();
+    assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
+
+    // A merged block without changes leaves a revert entry, and no account.
+    let mut with_revert = State::builder().with_database(database()).with_bundle_update().build();
+    with_revert.merge_transitions(BundleRetention::Reverts);
+    assert!(with_revert.bundle_state.is_empty());
+    let err = build_on(&mut with_revert).unwrap_err();
+    assert!(matches!(err, BuildBlockError::StateNotEmpty), "{err}");
 }
 
 #[test]

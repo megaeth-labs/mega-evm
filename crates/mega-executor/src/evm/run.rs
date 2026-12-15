@@ -213,7 +213,13 @@ where
     let Some(transitions) = &state.transition_state else {
         return Err(BuildBlockError::StateWithoutBundleUpdate);
     };
-    if !transitions.transitions.is_empty() || !state.bundle_state.is_empty() {
+    // `BundleState::is_empty` looks at the accounts only.
+    let bundle = &state.bundle_state;
+    if !transitions.transitions.is_empty() ||
+        !bundle.is_empty() ||
+        !bundle.contracts.is_empty() ||
+        !bundle.reverts.is_empty()
+    {
         return Err(BuildBlockError::StateNotEmpty);
     }
 

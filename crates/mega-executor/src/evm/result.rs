@@ -2,13 +2,14 @@ use alloc::string::String;
 
 use alloy_consensus::{transaction::Recovered, Transaction, TransactionEnvelope};
 use alloy_evm::{block::TxResult, InvalidTxError, RecoveredTx};
-use alloy_primitives::TxHash;
+use alloy_primitives::{TxHash, U256};
 use revm::{
     context::result::{InvalidTransaction, ResultAndState},
     state::{AccountInfo, EvmState},
 };
 
 use mega_evm::{MegaHaltReason, MegaSpecId, MegaTransactionOutcome};
+use mega_hardforks::alloy_op_hardforks::OpHardfork;
 
 use crate::{EnrichedMegaTx, MegaTransactionExt};
 
@@ -133,6 +134,18 @@ pub enum ExecutorConfigError {
     /// Isthmus is not active at the block; `MegaETH` assumes it always is.
     #[error("Isthmus is not active at the block")]
     IsthmusInactive,
+    /// An OP hardfork that `MegaETH` does not support is active at the block.
+    #[error("OP hardfork {fork} is active at the block, which MegaETH does not support")]
+    UnsupportedOpHardfork {
+        /// The active fork.
+        fork: OpHardfork,
+    },
+    /// The block number does not fit in 64 bits.
+    #[error("block number {number} does not fit in 64 bits")]
+    BlockNumberOverflow {
+        /// Number in the block environment.
+        number: U256,
+    },
     /// The EVM's spec is not the one the hardfork schedule resolves at the block.
     #[error("spec {cfg} in the EVM config is not the scheduled spec {schedule}")]
     SpecMismatch {

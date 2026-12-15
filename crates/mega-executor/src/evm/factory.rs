@@ -5,6 +5,7 @@ use alloy_op_evm::block::receipt_builder::OpReceiptBuilder;
 use alloy_primitives::{Bytes, B256};
 use revm::{database::State, inspector::NoOpInspector, Inspector};
 
+use super::executor::block_number;
 use crate::{BlockLimits, ExecutorConfigError, MegaBlockExecutor};
 
 use mega_evm::{MegaEvm, MegaSpecId, MegaTxEnvelope};
@@ -190,6 +191,7 @@ where
     where
         DB: Database + 'a,
     {
+        block_number(evm_env.block_env.number)?;
         let evm = self.create_block_evm(db, &block_ctx, evm_env);
         MegaBlockExecutor::try_new(
             evm,
@@ -220,6 +222,7 @@ where
         DB: Database + 'a,
         I: Inspector<mega_evm::MegaContext<&'a mut State<DB>, ExtEnvFactory::EnvTypes>> + 'a,
     {
+        block_number(evm_env.block_env.number)?;
         let evm = self.create_block_evm_with_inspector(db, &block_ctx, evm_env, inspector);
         MegaBlockExecutor::try_new(
             evm,

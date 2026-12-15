@@ -15,16 +15,16 @@ use alloy_evm::{
     Database, Evm as _, FromRecoveredTx, FromTxWithEncoded, IntoTxEnv, RecoveredTx,
 };
 use alloy_op_evm::block::receipt_builder::OpReceiptBuilder;
-use alloy_primitives::B256;
+use alloy_primitives::{B256, U256};
 use op_alloy_consensus::OpDepositReceipt;
 use op_revm::transaction::deposit::DEPOSIT_TRANSACTION_TYPE;
 use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Inspector};
 
 use crate::{
-    BlockLimiter, BlockTxOutcome, ExecutorConfigError, MegaBlockExecutionCtx,
-    MegaSystemCallOutcome, MegaTransactionExt, SequencerRegistryValidationError,
-    StateChangePostBlockSource, StateChangePreBlockSource, StateChangeSource, TxCommitMeta,
-    TxParts,
+    config::unsupported_op_fork, BlockLimiter, BlockTxOutcome, ExecutorConfigError,
+    MegaBlockExecutionCtx, MegaSystemCallOutcome, MegaTransactionExt,
+    SequencerRegistryValidationError, StateChangePostBlockSource, StateChangePreBlockSource,
+    StateChangeSource, TxCommitMeta, TxParts,
 };
 
 /// The transaction type of the transactions `R` builds receipts for.
@@ -97,13 +97,15 @@ where
     /// Creates a block executor, checking that the EVM's environment fits the hardfork schedule.
     ///
     /// The EVM's spec must be the one `hardforks` resolves at the block's timestamp, the block
-    /// limits must carry the block's gas limit, and Regolith, Canyon and Isthmus must be active.
+    /// limits must carry the block's gas limit, Regolith, Canyon and Isthmus must be active and
+    /// no later OP fork, and the block number must fit in 64 bits.
     pub fn try_new(
         evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
         ctx: MegaBlockExecutionCtx,
         hardforks: H,
         receipt_builder: R,
     ) -> Result<Self, ExecutorConfigError> {
+        block_number(evm.block().number)?;
         let block_timestamp = evm.block().timestamp.saturating_to();
         let cfg = evm.ctx_ref().mega_spec();
         let schedule = crate::spec_id_at(&hardforks, block_timestamp);
@@ -118,6 +120,9 @@ where
         }
         if !hardforks.is_isthmus_active_at_timestamp(block_timestamp) {
             return Err(ExecutorConfigError::IsthmusInactive);
+        }
+        if let Some(fork) = unsupported_op_fork(&hardforks, block_timestamp) {
+            return Err(ExecutorConfigError::UnsupportedOpHardfork { fork });
         }
         if ctx.block_limits.block_gas_limit != evm.block().gas_limit {
             return Err(ExecutorConfigError::BlockGasLimitMismatch {
@@ -325,7 +330,8 @@ where
 
         // Rex5 hardfork: deploy SequencerRegistry (first block only) and apply pending
         // role changes if any are due.
-        let block_number = self.evm.block().number.to::<u64>();
+        let block_number =
+            block_number(self.evm.block().number).map_err(BlockValidationError::other)?;
         if is_rex_5 {
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
@@ -745,6 +751,11 @@ where
     pub fn discard_transaction(&mut self) {
         self.evm.discard_tx();
     }
+}
+
+/// The block number as the `u64` the pre-block rules and the EVM context take.
+pub(super) fn block_number(number: U256) -> Result<u64, ExecutorConfigError> {
+    number.try_into().map_err(|_| ExecutorConfigError::BlockNumberOverflow { number })
 }
 
 fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
