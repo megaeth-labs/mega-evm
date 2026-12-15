@@ -125,6 +125,9 @@ where
 /// A block executor was given a block environment that does not fit its configuration.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ExecutorConfigError {
+    /// Paris is not active at the block, so the block would pay a pre-merge block reward.
+    #[error("Paris is not active at the block")]
+    ParisInactive,
     /// Regolith is not active at the block; `MegaETH` assumes it always is.
     #[error("Regolith is not active at the block")]
     RegolithInactive,
@@ -145,6 +148,12 @@ pub enum ExecutorConfigError {
     BlockNumberOverflow {
         /// Number in the block environment.
         number: U256,
+    },
+    /// The block timestamp does not fit in 64 bits.
+    #[error("block timestamp {timestamp} does not fit in 64 bits")]
+    TimestampOverflow {
+        /// Timestamp in the block environment.
+        timestamp: U256,
     },
     /// The EVM's spec is not the one the hardfork schedule resolves at the block.
     #[error("spec {cfg} in the EVM config is not the scheduled spec {schedule}")]

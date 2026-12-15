@@ -9,7 +9,7 @@ use alloy_evm::{
     block::{BlockExecutionError, BlockExecutor, BlockValidationError},
     EvmEnv, EvmFactory,
 };
-use alloy_hardforks::ForkCondition;
+use alloy_hardforks::{EthereumHardfork, ForkCondition};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
 use mega_evm::{
@@ -164,6 +164,27 @@ fn test_try_new_rejects_an_inactive_op_fork() {
 }
 
 #[test]
+fn test_try_new_rejects_a_block_before_paris() {
+    let merged_at = |activation_block_number| {
+        let condition = ForkCondition::TTD {
+            activation_block_number,
+            fork_block: None,
+            total_difficulty: U256::ZERO,
+        };
+        schedule().with_ethereum(EthereumHardfork::Paris, condition)
+    };
+    let never = schedule().with_ethereum(EthereumHardfork::Paris, ForkCondition::Never);
+
+    assert_eq!(try_new(&merged_at(1_000), MegaSpecId::REX5, limits()), None);
+    for hardforks in [merged_at(1_001), never] {
+        assert_eq!(
+            try_new(&hardforks, MegaSpecId::REX5, limits()),
+            Some(ExecutorConfigError::ParisInactive)
+        );
+    }
+}
+
+#[test]
 fn test_try_new_rejects_limits_for_another_gas_limit() {
     assert_eq!(
         try_new(&schedule(), MegaSpecId::REX5, BlockLimits::no_limits()),
@@ -270,6 +291,35 @@ fn test_a_block_number_beyond_64_bits_is_an_error() {
         panic!("expected a validation error, got: {err:?}")
     };
     assert_eq!(err.downcast_ref::<ExecutorConfigError>(), Some(&expected));
+}
+
+#[test]
+fn test_a_block_timestamp_beyond_64_bits_is_an_error() {
+    let timestamp = U256::from(u64::MAX) + U256::from(1);
+    let expected = Some(ExecutorConfigError::TimestampOverflow { timestamp });
+    let mut env = evm_env(MegaSpecId::REX5);
+    env.block_env.timestamp = timestamp;
+    let factory = executor_factory(TestExternalEnvs::new());
+    let mut state = funded_state();
+
+    let err = factory.try_create_executor(&mut state, ctx(limits()), env.clone()).err();
+    assert_eq!(err, expected);
+    let err = factory
+        .try_create_executor_with_inspector(
+            &mut state,
+            ctx(limits()),
+            env.clone(),
+            CallLog::default(),
+        )
+        .err();
+    assert_eq!(err, expected);
+    let evm = MegaEvmFactory::new().create_evm(&mut state, env.clone());
+    let receipt_builder = OpAlloyReceiptBuilder::default();
+    let err = MegaBlockExecutor::try_new(evm, ctx(limits()), schedule(), receipt_builder).err();
+    assert_eq!(err, expected);
+
+    env.block_env.timestamp = U256::from(u64::MAX);
+    assert!(factory.try_create_executor(&mut state, ctx(limits()), env).is_ok());
 }
 
 #[test]

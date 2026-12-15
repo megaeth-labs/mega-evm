@@ -97,20 +97,26 @@ where
     /// Creates a block executor, checking that the EVM's environment fits the hardfork schedule.
     ///
     /// The EVM's spec must be the one `hardforks` resolves at the block's timestamp, the block
-    /// limits must carry the block's gas limit, Regolith, Canyon and Isthmus must be active and
-    /// no later OP fork, and the block number must fit in 64 bits.
+    /// limits must carry the block's gas limit, Paris, Regolith, Canyon and Isthmus must be active
+    /// and no later OP fork, and the block number and timestamp must fit in 64 bits.
     pub fn try_new(
         evm: mega_evm::MegaEvm<DB, INSP, ExtEnvs>,
         ctx: MegaBlockExecutionCtx,
         hardforks: H,
         receipt_builder: R,
     ) -> Result<Self, ExecutorConfigError> {
-        block_number(evm.block().number)?;
-        let block_timestamp = evm.block().timestamp.saturating_to();
+        let block_number = block_number(evm.block().number)?;
+        let timestamp = evm.block().timestamp;
+        let block_timestamp = timestamp
+            .try_into()
+            .map_err(|_| ExecutorConfigError::TimestampOverflow { timestamp })?;
         let cfg = evm.ctx_ref().mega_spec();
         let schedule = crate::spec_id_at(&hardforks, block_timestamp);
         if cfg != schedule {
             return Err(ExecutorConfigError::SpecMismatch { cfg, schedule });
+        }
+        if !hardforks.is_paris_active_at_block(block_number) {
+            return Err(ExecutorConfigError::ParisInactive);
         }
         if !hardforks.is_regolith_active_at_timestamp(block_timestamp) {
             return Err(ExecutorConfigError::RegolithInactive);
