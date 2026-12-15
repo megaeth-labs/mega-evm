@@ -184,7 +184,7 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
   - `BlockNumberOverflow`: the parent has the last block number.
 - `derive_block_env_from_header` returns `EnvDerivationError::MissingBaseFee` for a header without a base fee.
 - MegaETH does not support OP forks beyond Isthmus, such as Jovian: at a block where one is active, every `derive_*` function returns `EnvDerivationError::UnsupportedOpHardfork`, `assemble_header` returns `HeaderAssemblyError::UnsupportedOpHardfork`, and the executor returns `ExecutorConfigError::UnsupportedOpHardfork`.
-- `assemble_header` also rejects an environment of another chain (`ChainIdMismatch`), Holocene extra data that does not decode (`ExtraData`), and a parent beacon block root that is missing from Ecotone on or present before it (`MissingParentBeaconBlockRoot`, `UnexpectedParentBeaconBlockRoot`).
+- `assemble_header` also rejects an environment of another chain (`ChainIdMismatch`), Holocene extra data that does not decode (`ExtraData`), earlier extra data longer than 32 bytes (`ExtraDataTooLong`), gas used above the block gas limit (`GasUsedExceedsLimit`), and a parent beacon block root that is missing from Ecotone on or present before it (`MissingParentBeaconBlockRoot`, `UnexpectedParentBeaconBlockRoot`).
 - Both `derive_block_env` and `derive_block_env_from_header` price blobs at the minimum from Ecotone (`excess_blob_gas` 0, `blob_gasprice` 1) and set difficulty 0.
   `mega-evme replay` keeps pricing blobs from the header's `excess_blob_gas`.
 - From Isthmus the commitment engine must report the `L2ToL1MessagePasser` storage root even when the block leaves that storage untouched, by carrying the parent's; otherwise building fails with `HeaderAssemblyError::MissingWithdrawalsRoot`.

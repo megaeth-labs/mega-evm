@@ -31,6 +31,9 @@ pub struct BlockCommitments {
     pub withdrawals_root: Option<B256>,
 }
 
+/// Longest extra data, in bytes, that the node's header validation accepts.
+const MAX_EXTRA_DATA_SIZE: usize = 32;
+
 /// The environment or the commitments do not fit the chain at the block.
 #[derive(Debug, thiserror::Error)]
 pub enum HeaderAssemblyError {
@@ -51,6 +54,20 @@ pub enum HeaderAssemblyError {
     /// Holocene is active and the extra data does not encode valid fee parameters.
     #[error("invalid Holocene extra data: {0}")]
     ExtraData(#[from] EIP1559ParamError),
+    /// The extra data is longer than a header may carry.
+    #[error("extra data of {len} bytes is longer than 32 bytes")]
+    ExtraDataTooLong {
+        /// Length of the extra data in bytes.
+        len: usize,
+    },
+    /// The block used more gas than its limit.
+    #[error("gas used {gas_used} exceeds the block gas limit {gas_limit}")]
+    GasUsedExceedsLimit {
+        /// Gas used in the commitments.
+        gas_used: u64,
+        /// Gas limit in the block environment.
+        gas_limit: u64,
+    },
     /// Ecotone is active and the environment has no parent beacon block root.
     #[error("missing Ecotone parent beacon block root")]
     MissingParentBeaconBlockRoot,
@@ -90,6 +107,14 @@ pub fn assemble_header(
     }
     if chain.is_holocene_active_at_timestamp(env.timestamp) {
         decode_holocene_extra_data(&env.extra_data)?;
+    } else if env.extra_data.len() > MAX_EXTRA_DATA_SIZE {
+        return Err(HeaderAssemblyError::ExtraDataTooLong { len: env.extra_data.len() });
+    }
+    if commitments.gas_used > env.gas_limit {
+        return Err(HeaderAssemblyError::GasUsedExceedsLimit {
+            gas_used: commitments.gas_used,
+            gas_limit: env.gas_limit,
+        });
     }
     let ecotone = chain.is_ecotone_active_at_timestamp(env.timestamp);
     match (ecotone, env.parent_beacon_block_root) {

@@ -1,7 +1,7 @@
 //! Inputs the node's engine API and chain-spec loading reject before a block is derived or
 //! assembled.
 
-use std::string::ToString;
+use std::{string::ToString, vec};
 
 use alloy_consensus::Header;
 use alloy_eips::eip1559::BaseFeeParams;
@@ -286,4 +286,38 @@ fn test_a_header_is_not_assembled_with_undecodable_holocene_extra_data() {
             "{result:?}"
         );
     }
+}
+
+#[test]
+fn test_a_header_is_not_assembled_with_extra_data_longer_than_32_bytes() {
+    let before_holocene = chain_with(OpHardfork::Holocene, 1_000);
+    let assemble = |len| {
+        let attrs = BlockAttributes { extra_data: Some(Bytes::from(vec![1; len])), ..attributes() };
+        let env = derive_block_env(&parent(), &attrs, &before_holocene).unwrap();
+        assemble_header(&env, &commitments(), &before_holocene)
+    };
+
+    assert_eq!(assemble(32).unwrap().extra_data.len(), 32);
+    let result = assemble(33);
+    assert!(matches!(result, Err(HeaderAssemblyError::ExtraDataTooLong { len: 33 })), "{result:?}");
+}
+
+#[test]
+fn test_a_header_is_not_assembled_over_its_gas_limit() {
+    let env = derive_block_env(&parent(), &attributes(), &chain()).unwrap();
+    let assemble =
+        |gas_used| assemble_header(&env, &BlockCommitments { gas_used, ..commitments() }, &chain());
+
+    assert_eq!(assemble(30_000_000).unwrap().gas_used, 30_000_000);
+    let result = assemble(30_000_001);
+    assert!(
+        matches!(
+            result,
+            Err(HeaderAssemblyError::GasUsedExceedsLimit {
+                gas_used: 30_000_001,
+                gas_limit: 30_000_000
+            })
+        ),
+        "{result:?}"
+    );
 }
