@@ -12,14 +12,14 @@ use std::{
 };
 
 use alloy_evm::{
-    block::{BlockExecutor, BlockValidationError, OnStateHook},
+    block::{BlockExecutionError, BlockExecutor, BlockValidationError, OnStateHook},
     Evm, EvmEnv,
 };
 use alloy_hardforks::{EthereumHardfork, ForkCondition};
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::{Address, Bytes, B256, U256};
 use mega_evm::{
-    test_utils::{ErrorInjectingDatabase, MemoryDatabase},
+    test_utils::{ErrorInjectingDatabase, InjectedDbError, MemoryDatabase},
     BucketHasher, BucketId, MegaEvmFactory, MegaSpecId, TestExternalEnvs,
 };
 use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
@@ -27,6 +27,7 @@ use mega_hardforks::{MegaHardfork, MegaHardforkConfig, SequencerRegistryConfig};
 use revm::{
     context::BlockEnv,
     database::{Database as _, State},
+    database_interface::bal::EvmDatabaseError,
     state::{AccountInfo, Bytecode, EvmState},
 };
 
@@ -672,12 +673,24 @@ fn test_genesis_non_zero_parent_beacon_block_root_rejects_block() {
     );
 }
 
-/// DB-level error during the EIP-2935 system call: the wrapped database returns
-/// an injected error on the first read of the history-storage contract, so
-/// `transact_system_call` propagates an `EVMError` and the eips.rs helper must
-/// map it to `BlockValidationError::BlockHashContractCall { message: ... }`.
+/// Asserts that `err` is internal and carries the injected failure to read `address`.
+#[track_caller]
+fn assert_injected_account_error(err: &BlockExecutionError, address: Address) {
+    let BlockExecutionError::Internal(internal) = err else {
+        panic!("expected an Internal error, got: {err:?}");
+    };
+    let Some(EvmDatabaseError::Database(cause)) =
+        internal.downcast_other::<EvmDatabaseError<InjectedDbError>>()
+    else {
+        panic!("expected the database error as the cause, got: {internal:?}");
+    };
+    assert_eq!(cause.0, format!("injected basic() error for {address}"));
+}
+
+/// A database failure in the EIP-2935 system call says nothing about the block, so it is an
+/// internal error that keeps the database's own error as its typed cause.
 #[test]
-fn test_blockhashes_pre_block_call_db_error_returns_validation_error() {
+fn test_blockhashes_pre_block_call_db_error_is_an_internal_error() {
     let mut inner = MemoryDatabase::default();
     install_eip2935_history_storage(&mut inner);
     install_eip4788_beacon_roots(&mut inner);
@@ -699,24 +712,14 @@ fn test_blockhashes_pre_block_call_db_error_returns_validation_error() {
 
     let err = executor
         .apply_pre_execution_changes()
-        .expect_err("DB error during EIP-2935 system call must reject the block");
-    let validation_err = match &err {
-        alloy_evm::block::BlockExecutionError::Validation(v) => v,
-        other => panic!("Expected Validation error, got: {other:?}"),
-    };
-    assert!(
-        matches!(validation_err, BlockValidationError::BlockHashContractCall { .. }),
-        "Expected BlockHashContractCall, got: {validation_err:?}",
-    );
+        .expect_err("DB error during EIP-2935 system call must fail the block");
+    assert_injected_account_error(&err, alloy_eips::eip2935::HISTORY_STORAGE_ADDRESS);
 }
 
-/// DB-level error during the EIP-4788 system call: EIP-2935 fires successfully
-/// first (light SALT, history-storage contract reads fine), then the wrapped
-/// database fails on the beacon-roots contract read, so `transact_system_call`
-/// propagates an `EVMError` and the eips.rs helper maps it to
-/// `BlockValidationError::BeaconRootContractCall { message: ... }`.
+/// A database failure in the EIP-4788 system call, after the EIP-2935 one succeeded, is an
+/// internal error in the same way.
 #[test]
-fn test_beacon_root_pre_block_call_db_error_returns_validation_error() {
+fn test_beacon_root_pre_block_call_db_error_is_an_internal_error() {
     let mut inner = MemoryDatabase::default();
     install_eip2935_history_storage(&mut inner);
     install_eip4788_beacon_roots(&mut inner);
@@ -738,13 +741,6 @@ fn test_beacon_root_pre_block_call_db_error_returns_validation_error() {
 
     let err = executor
         .apply_pre_execution_changes()
-        .expect_err("DB error during EIP-4788 system call must reject the block");
-    let validation_err = match &err {
-        alloy_evm::block::BlockExecutionError::Validation(v) => v,
-        other => panic!("Expected Validation error, got: {other:?}"),
-    };
-    assert!(
-        matches!(validation_err, BlockValidationError::BeaconRootContractCall { .. }),
-        "Expected BeaconRootContractCall, got: {validation_err:?}",
-    );
+        .expect_err("DB error during EIP-4788 system call must fail the block");
+    assert_injected_account_error(&err, alloy_eips::eip4788::BEACON_ROOTS_ADDRESS);
 }

@@ -1,6 +1,9 @@
 #[cfg(not(feature = "std"))]
 use alloc as std;
-use std::{boxed::Box, string::ToString};
+use std::{
+    boxed::Box,
+    string::{String, ToString},
+};
 
 use alloy_evm::{
     block::{BlockExecutionError, BlockValidationError},
@@ -8,12 +11,14 @@ use alloy_evm::{
 };
 use alloy_primitives::{Address, B256, U256};
 use revm::{
-    context_interface::result::ResultAndState,
+    context_interface::result::{EVMError, ResultAndState},
     state::{Account, EvmState, TransactionId},
     Database, Inspector,
 };
 
-use mega_evm::{ExternalEnvTypes, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId};
+use mega_evm::{
+    ExternalEnvTypes, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId, MegaTransactionError,
+};
 use mega_hardforks::MegaHardforks;
 
 /// Applies the pre-block call to the [EIP-2935] blockhashes contract, using the given block,
@@ -83,9 +88,9 @@ where
 
     match res {
         Ok(res) => Ok(Some(res)),
-        Err(e) => {
-            Err(BlockValidationError::BlockHashContractCall { message: e.to_string() }.into())
-        }
+        Err(e) => Err(system_call_error(e, |message| {
+            BlockValidationError::BlockHashContractCall { message }
+        })),
     }
 }
 
@@ -155,11 +160,30 @@ where
 
     match res {
         Ok(res) => Ok(Some(res)),
-        Err(e) => Err(BlockValidationError::BeaconRootContractCall {
-            parent_beacon_block_root: Box::new(parent_beacon_block_root),
-            message: e.to_string(),
+        Err(e) => {
+            Err(system_call_error(e, |message| BlockValidationError::BeaconRootContractCall {
+                parent_beacon_block_root: Box::new(parent_beacon_block_root),
+                message,
+            }))
         }
-        .into()),
+    }
+}
+
+/// Maps a failed pre-block system call to a block error: a database failure is internal and keeps
+/// its typed cause, any other failure is the validation error `validation` makes of its message.
+///
+/// A storage read that fails inside `SSTORE` is not recognized, because the EVM reports it as
+/// [`EVMError::Custom`] with only a message.
+fn system_call_error<E>(
+    err: EVMError<E, MegaTransactionError>,
+    validation: impl FnOnce(String) -> BlockValidationError,
+) -> BlockExecutionError
+where
+    E: core::error::Error + Send + Sync + 'static,
+{
+    match err {
+        EVMError::Database(e) => BlockExecutionError::other(e),
+        e => validation(e.to_string()).into(),
     }
 }
 
