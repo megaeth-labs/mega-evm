@@ -38,7 +38,9 @@ pub(super) fn retrieve_block_env(
         ))
     })?;
 
-    let derived = derive_block_env_from_header(&block.header.inner, chain);
+    let derived = derive_block_env_from_header(&block.header.inner, chain).map_err(|err| {
+        ReplayError::Other(format!("cannot derive block {} environment: {err}", block.number()))
+    })?;
     let mut evm_env = build_evm_env(&derived);
     evm_env.cfg_env.set_spec_and_mainnet_gas_params(spec);
     evm_env.block_env.set_blob_excess_gas_and_price(
@@ -87,7 +89,11 @@ mod tests {
     use mega_evm::revm::context_interface::block::BlobExcessGasAndPrice;
 
     fn make_block(excess_blob_gas: Option<u64>) -> Block<Transaction> {
-        let inner = ConsensusHeader { excess_blob_gas, ..Default::default() };
+        let inner = ConsensusHeader {
+            base_fee_per_gas: Some(1_000_000),
+            excess_blob_gas,
+            ..Default::default()
+        };
         Block::empty(RpcHeader::new(inner))
     }
 
@@ -118,6 +124,19 @@ mod tests {
         let blob = env.blob_excess_gas_and_price.expect("blob fields populated");
         assert_eq!(blob.excess_blob_gas, 0);
         assert_eq!(blob.blob_gasprice, u128::from(eip4844::MIN_BLOB_GASPRICE));
+    }
+
+    #[test]
+    fn test_retrieve_block_env_missing_base_fee_errors() {
+        let inner = ConsensusHeader { excess_blob_gas: Some(0), ..Default::default() };
+        let block = Block::empty(RpcHeader::new(inner));
+
+        let err = retrieve_block_env(&block, &ChainConfig::mainnet(), MegaSpecId::REX6)
+            .expect_err("should reject a header without a base fee");
+        assert!(
+            matches!(&err, ReplayError::Other(msg) if msg.contains("header has no base fee")),
+            "{err:?}"
+        );
     }
 
     #[test]

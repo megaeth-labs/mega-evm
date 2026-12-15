@@ -3,10 +3,11 @@
 use alloy_consensus::{constants::EMPTY_WITHDRAWALS, Header, EMPTY_OMMER_ROOT_HASH};
 use alloy_eips::{eip7685::EMPTY_REQUESTS_HASH, merge::BEACON_NONCE};
 use alloy_primitives::{Bloom, B256};
-use mega_hardforks::alloy_op_hardforks::OpHardforks;
+use mega_hardforks::alloy_op_hardforks::{OpHardfork, OpHardforks};
+use op_alloy_consensus::{decode_holocene_extra_data, EIP1559ParamError};
 
 use crate::{
-    config::ChainConfig,
+    config::{unsupported_op_fork, ChainConfig},
     env::{ecotone_blob_gas, DerivedBlockEnv},
 };
 
@@ -30,9 +31,35 @@ pub struct BlockCommitments {
     pub withdrawals_root: Option<B256>,
 }
 
-/// The commitments do not fit the fork active at the block.
+/// The environment or the commitments do not fit the chain at the block.
 #[derive(Debug, thiserror::Error)]
 pub enum HeaderAssemblyError {
+    /// The block environment's chain id is not the chain's.
+    #[error("block environment chain id {env} is not the chain id {chain}")]
+    ChainIdMismatch {
+        /// Chain id in the block environment.
+        env: u64,
+        /// Chain id of the chain configuration.
+        chain: u64,
+    },
+    /// An OP hardfork that `MegaETH` does not support is active at the block.
+    #[error("OP hardfork {fork} is active at the block, which MegaETH does not support")]
+    UnsupportedOpHardfork {
+        /// The active fork.
+        fork: OpHardfork,
+    },
+    /// Holocene is active and the extra data does not encode valid fee parameters.
+    #[error("invalid Holocene extra data: {0}")]
+    ExtraData(#[from] EIP1559ParamError),
+    /// Ecotone is active and the environment has no parent beacon block root.
+    #[error("missing Ecotone parent beacon block root")]
+    MissingParentBeaconBlockRoot,
+    /// The environment has a parent beacon block root before Ecotone.
+    #[error("parent beacon block root {supplied} supplied before Ecotone")]
+    UnexpectedParentBeaconBlockRoot {
+        /// Root supplied by the caller.
+        supplied: B256,
+    },
     /// Isthmus is active and no message passer root was supplied.
     #[error("missing Isthmus withdrawals root")]
     MissingWithdrawalsRoot,
@@ -52,6 +79,27 @@ pub fn assemble_header(
     commitments: &BlockCommitments,
     chain: &ChainConfig,
 ) -> Result<Header, HeaderAssemblyError> {
+    if env.chain_id != chain.chain_id {
+        return Err(HeaderAssemblyError::ChainIdMismatch {
+            env: env.chain_id,
+            chain: chain.chain_id,
+        });
+    }
+    if let Some(fork) = unsupported_op_fork(chain, env.timestamp) {
+        return Err(HeaderAssemblyError::UnsupportedOpHardfork { fork });
+    }
+    if chain.is_holocene_active_at_timestamp(env.timestamp) {
+        decode_holocene_extra_data(&env.extra_data)?;
+    }
+    let ecotone = chain.is_ecotone_active_at_timestamp(env.timestamp);
+    match (ecotone, env.parent_beacon_block_root) {
+        (true, None) => return Err(HeaderAssemblyError::MissingParentBeaconBlockRoot),
+        (false, Some(supplied)) => {
+            return Err(HeaderAssemblyError::UnexpectedParentBeaconBlockRoot { supplied })
+        }
+        _ => {}
+    }
+
     let isthmus = chain.is_isthmus_active_at_timestamp(env.timestamp);
     let withdrawals_root = match (isthmus, commitments.withdrawals_root) {
         (true, Some(root)) => Some(root),

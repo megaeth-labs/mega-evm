@@ -94,7 +94,7 @@ impl ChainConfig {
     /// The result gates execution only: the spec, the pre-block setup and the block limits. Derive
     /// the block environment from the unforced chain, because the replaced Ethereum and OP forks
     /// change which fee parameters [`Self::base_fee_params_at_timestamp`] selects (through Canyon)
-    /// and the Ecotone, Holocene and Jovian answers that environment derivation reads. Then set
+    /// and the Ecotone, Holocene and later OP answers that environment derivation reads. Then set
     /// the environment's `active_hardfork` to this chain's fork at its timestamp before passing
     /// both to a block-level entry point, which builds the EVM at the spec of `active_hardfork`
     /// and rejects one other than this chain's.
@@ -138,6 +138,19 @@ impl ChainConfig {
     ) -> Self {
         Self { chain_id, hardforks, base_fee_params, min_base_fee: MIN_BASE_FEE }
     }
+}
+
+/// The first OP fork after Isthmus that is active at the given timestamp.
+///
+/// `MegaETH` runs on the Isthmus base layer and implements none of the later OP forks.
+pub(crate) fn unsupported_op_fork(
+    hardforks: &impl OpHardforks,
+    timestamp: u64,
+) -> Option<OpHardfork> {
+    OpHardfork::VARIANTS.iter().copied().find(|fork| {
+        *fork > OpHardfork::Isthmus &&
+            hardforks.op_fork_activation(*fork).active_at_timestamp(timestamp)
+    })
 }
 
 impl EthereumHardforks for ChainConfig {

@@ -1,6 +1,7 @@
 #[cfg(feature = "genesis")]
 mod genesis;
 mod golden;
+mod inputs;
 mod mainnet;
 #[cfg(feature = "genesis")]
 mod schedule;

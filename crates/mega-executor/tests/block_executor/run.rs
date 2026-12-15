@@ -62,13 +62,14 @@ fn header() -> Header {
         timestamp: 1_800_000_000,
         mix_hash: B256::repeat_byte(0x22),
         base_fee_per_gas: Some(1_000_000),
+        extra_data: Bytes::from_static(&[0, 0, 0, 0, 8, 0, 0, 0, 2]),
         parent_beacon_block_root: Some(B256::repeat_byte(0x33)),
         ..Default::default()
     }
 }
 
 fn env() -> DerivedBlockEnv {
-    derive_block_env_from_header(&header(), &chain())
+    derive_block_env_from_header(&header(), &chain()).unwrap()
 }
 
 fn block_limits() -> BlockLimits {
@@ -375,7 +376,7 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
     // carries over to the next transaction of the block.
     let chain = ChainConfig::mainnet();
     let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
-    let env = derive_block_env_from_header(&header, &chain);
+    let env = derive_block_env_from_header(&header, &chain).unwrap();
     assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
     let block_limits = BlockLimits::from_spec(MegaSpecId::REX, env.gas_limit);
 
@@ -471,7 +472,7 @@ fn test_replay_options_default_to_the_limits_of_the_blocks_spec() {
     // to 20M. The transaction burns about 5M after the call, so the limits decide its outcome.
     let chain = ChainConfig::mainnet();
     let header = Header { gas_limit: 10_000_000_000, timestamp: 1_765_000_000, ..header() };
-    let env = derive_block_env_from_header(&header, &chain);
+    let env = derive_block_env_from_header(&header, &chain).unwrap();
     assert_eq!(chain.spec_id(env.timestamp), MegaSpecId::REX);
 
     let calls_oracle = address!("1000000000000000000000000000000000000005");
@@ -910,7 +911,7 @@ fn test_entry_points_reject_limits_for_another_gas_limit() {
 fn test_build_block_rejects_a_chain_without_isthmus_instead_of_panicking() {
     let mut chain = chain();
     chain.hardforks = chain.hardforks.with_op(OpHardfork::Isthmus, ForkCondition::Never);
-    let env = derive_block_env_from_header(&header(), &chain);
+    let env = derive_block_env_from_header(&header(), &chain).unwrap();
 
     let err = build_block(
         &env,

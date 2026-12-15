@@ -59,11 +59,13 @@
         "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "eip1559_params": "0x0000000000000000",
         "min_base_fee": null,
-        "parent_beacon_block_root": null,
+        "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "extra_data": null
       },
       "expected_base_fee_per_gas": 1020000000
-    },
+    }
+  ],
+  "rejected_cases": [
     {
       "name": "holocene_parent_without_base_fee",
       "parent": {
@@ -82,10 +84,10 @@
         "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "eip1559_params": "0x0000000000000000",
         "min_base_fee": null,
-        "parent_beacon_block_root": null,
+        "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "extra_data": null
       },
-      "expected_base_fee_per_gas": 1000000
+      "expected_error": "parent header has no base fee"
     },
     {
       "name": "jovian_activation",
@@ -104,14 +106,14 @@
         "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
         "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "eip1559_params": "0x0000000000000000",
-        "min_base_fee": 0,
-        "parent_beacon_block_root": null,
+        "min_base_fee": null,
+        "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "extra_data": null
       },
-      "expected_base_fee_per_gas": 1020000000
+      "expected_error": "OP hardfork Jovian is active at the block, which MegaETH does not support"
     },
     {
-      "name": "jovian_parent_minimum",
+      "name": "jovian_parent",
       "parent": {
         "number": 10,
         "timestamp": 60,
@@ -128,33 +130,10 @@
         "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "eip1559_params": "0x0000000000000000",
         "min_base_fee": 0,
-        "parent_beacon_block_root": null,
+        "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "extra_data": null
       },
-      "expected_base_fee_per_gas": 2000000000
-    },
-    {
-      "name": "jovian_blob_gas",
-      "parent": {
-        "number": 10,
-        "timestamp": 60,
-        "gasLimit": 30000000,
-        "gasUsed": 5000000,
-        "baseFeePerGas": 1000000000,
-        "blobGasUsed": 30000000,
-        "extraData": "0x01000000fa000000060000000000000000"
-      },
-      "attributes": {
-        "timestamp": 61,
-        "gas_limit": 30000000,
-        "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
-        "prev_randao": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "eip1559_params": "0x0000000000000000",
-        "min_base_fee": 0,
-        "parent_beacon_block_root": null,
-        "extra_data": null
-      },
-      "expected_base_fee_per_gas": 1020000000
+      "expected_error": "OP hardfork Jovian is active at the block, which MegaETH does not support"
     }
   ],
   "pre_holocene_min_base_fee": {

@@ -165,19 +165,17 @@ fn test_ecotone_header_mode_uses_the_op_blob_environment() {
     let case = &fixture["header_mode_ecotone"];
     let header = Header::from(parse::<HeaderFields>(&case["header"]));
 
-    let env = derive_block_env_from_header(&header, &chain);
+    let env = derive_block_env_from_header(&header, &chain).unwrap();
 
     assert_eq!(env.excess_blob_gas, parse(&case["expected"]["excess_blob_gas"]));
     assert_eq!(env.blob_gasprice, parse(&case["expected"]["blob_gasprice"]));
 }
 
 #[test]
-fn test_extra_data_encodes_explicit_and_default_holocene_and_jovian_params() {
+fn test_extra_data_encodes_explicit_and_default_holocene_params() {
     #[derive(Deserialize)]
     struct FeeCase {
-        fork: String,
         eip1559_params: B64,
-        min_base_fee: Option<u64>,
         expected_extra_data: Bytes,
     }
 
@@ -191,25 +189,20 @@ fn test_extra_data_encodes_explicit_and_default_holocene_and_jovian_params() {
 
     for case in fee_fixture["cases"].as_array().unwrap() {
         let case: FeeCase = parse(case);
-        let mut chain = chain.clone();
-        chain.hardforks = chain
-            .hardforks
-            .with_op(case.fork.parse::<OpHardfork>().unwrap(), ForkCondition::Timestamp(0));
         let mut attrs =
             BlockAttributes::from(parse::<Attributes>(&fixture["base_fee_floor"]["attributes"]));
         attrs.eip1559_params = Some(case.eip1559_params);
-        attrs.min_base_fee = case.min_base_fee;
 
         let encoded = derive_extra_data(&attrs, &chain).unwrap();
 
-        assert_eq!(encoded, case.expected_extra_data, "{}/{:?}", case.fork, case.eip1559_params);
+        assert_eq!(encoded, case.expected_extra_data, "{:?}", case.eip1559_params);
     }
 }
 
 #[test]
-fn test_payload_minimum_base_fee_is_rejected_before_jovian() {
+fn test_payload_minimum_base_fee_is_rejected() {
     let fixture: Value = serde_json::from_str(ENVIRONMENT).unwrap();
-    let case = &fixture["reject_min_base_fee_pre_jovian"];
+    let case = &fixture["reject_min_base_fee"];
     let mut genesis = fixture["genesis"].clone();
     genesis["config"]
         .as_object_mut()
@@ -413,6 +406,15 @@ fn test_parent_format_and_child_fork_select_the_next_base_fee() {
             parse::<u64>(&case["expected_base_fee_per_gas"]),
             "{name}"
         );
+    }
+
+    for case in fixture["rejected_cases"].as_array().unwrap() {
+        let parent = Header::from(parse::<HeaderFields>(&case["parent"]));
+        let attrs = BlockAttributes::from(parse::<Attributes>(&case["attributes"]));
+
+        let error = derive_block_env(&parent, &attrs, &chain).unwrap_err();
+
+        assert_eq!(error.to_string(), case["expected_error"].as_str().unwrap(), "{}", case["name"]);
     }
 }
 

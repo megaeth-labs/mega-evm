@@ -30,7 +30,7 @@
       "suggested_fee_recipient": "0x0000000000000000000000000000000000000000",
       "eip1559_params": "0x0000000000000000",
       "min_base_fee": null,
-      "parent_beacon_block_root": null,
+      "parent_beacon_block_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
       "extra_data": null
     },
     "expected_unfloored_base_fee_per_gas": 996000,
@@ -63,32 +63,16 @@
     },
     "cases": [
       {
-        "fork": "Holocene",
         "eip1559_params": "0x0000003200000002",
-        "min_base_fee": null,
         "expected_extra_data": "0x000000003200000002"
       },
       {
-        "fork": "Holocene",
         "eip1559_params": "0x0000000000000000",
-        "min_base_fee": null,
         "expected_extra_data": "0x00000000fa00000006"
-      },
-      {
-        "fork": "Jovian",
-        "eip1559_params": "0x0000003200000002",
-        "min_base_fee": 1000000,
-        "expected_extra_data": "0x01000000320000000200000000000f4240"
-      },
-      {
-        "fork": "Jovian",
-        "eip1559_params": "0x0000000000000000",
-        "min_base_fee": 1000000,
-        "expected_extra_data": "0x01000000fa0000000600000000000f4240"
       }
     ]
   },
-  "reject_min_base_fee_pre_jovian": {
+  "reject_min_base_fee": {
     "genesis_config_overrides": {
       "isthmusTime": 0
     },
