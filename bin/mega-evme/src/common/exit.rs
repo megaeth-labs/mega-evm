@@ -57,10 +57,11 @@ type BlockEvmError = EVMError<EvmDatabaseError<EvmeError>, OpTxError>;
 /// recovered by downcasting to each concrete type it can be boxed as. Every
 /// step is typed: the rendered message is never inspected.
 ///
-/// Not every block error carries its cause this way. A slot read that fails
-/// inside `SSTORE` in the pre-block system calls (EIP-4788 beacon root,
-/// EIP-2935 block hashes) is stringified into a [`BlockValidationError`]
-/// message field by mega-evm before the error reaches here. For that path, see
+/// Not every block error carries its cause this way. Except on specs with
+/// `EQUIVALENCE` behavior, a slot read that fails inside `SSTORE` in the
+/// pre-block system calls (EIP-4788 beacon root, EIP-2935 block hashes) is
+/// stringified into a [`BlockValidationError`] message field by mega-evm
+/// before the error reaches here. For that path, see
 /// [`stringified_rpc_failure`]. The keyless-deploy sandbox erases the cause
 /// entirely (selector-only `InternalError`); that path cannot be recovered
 /// bin-side.
@@ -164,7 +165,7 @@ fn message_carries_rpc_class(message: &str) -> bool {
 /// Recover an RPC-class failure that mega-evm stringified into a validation
 /// message, losing the typed [`EvmeError`] chain.
 ///
-/// Pre-block EIP-2935 / EIP-4788 helpers map a slot read that fails inside `SSTORE` to
+/// Pre-block EIP-2935 / EIP-4788 helpers map a failure mega-evm stringified to
 /// [`BlockValidationError::BlockHashContractCall`] /
 /// [`BlockValidationError::BeaconRootContractCall`] with `message: e.to_string()`.
 /// The type is gone, but after stripping the recognized outer wrappers the

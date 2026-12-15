@@ -308,8 +308,9 @@ pub fn is_apply_pending_changes_due<DB: Database>(
 /// is no longer guaranteed to be enough on activation blocks.
 ///
 /// A database failure during the call is [`SequencerRegistryError::Database`]; any other failure,
-/// and a call that reverts or halts, is [`SequencerRegistryError::Validation`]. So is a slot read
-/// that fails inside `SSTORE`, which the EVM reports as [`EVMError::Custom`] with only a message.
+/// and a call that reverts or halts, is [`SequencerRegistryError::Validation`]. So are a slot read
+/// that fails inside `SSTORE` and, before `REX6`, a failed SALT bucket-capacity lookup, which the
+/// EVM reports as [`EVMError::Custom`] with only a message.
 pub fn transact_apply_pending_changes<DB, INSP, ExtEnvs>(
     evm: &mut crate::MegaEvm<DB, INSP, ExtEnvs>,
 ) -> Result<ResultAndState<crate::MegaHaltReason>, SequencerRegistryError<DB::Error>>

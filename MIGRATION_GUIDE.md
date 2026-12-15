@@ -165,7 +165,8 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
 - They also reject a schedule in which Paris is not active at the block (`ExecutorConfigError::ParisInactive`); they used to credit the pre-merge block reward to the beneficiary.
 - A database failure while applying pending `SequencerRegistry` changes is now `BlockExecutionError::Internal` carrying the database error, not a validation error.
 - A database failure while loading the contract in the EIP-2935 or EIP-4788 pre-block call is now also `BlockExecutionError::Internal` carrying the database error; alloy-evm reports it as a validation error.
-  In all three calls, a storage slot read that fails inside `SSTORE` is still a validation error with the failure in its message.
+  In all three calls, a storage slot read that fails inside `SSTORE` is still a validation error with the failure in its message, except on specs with `EQUIVALENCE` behavior, where it is `Internal` too.
+  A failed SALT bucket-capacity lookup in these calls is also still a validation error before `REX6`, which exempts them from SALT.
 - A block number above `u64::MAX` is `ExecutorConfigError::BlockNumberOverflow` from the `try_*` constructors, and a validation error wrapping it from `pre_execution_changes`, instead of a panic.
   A block timestamp above `u64::MAX` is `ExecutorConfigError::TimestampOverflow` from the same constructors; it used to saturate.
 - `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message.

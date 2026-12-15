@@ -172,8 +172,10 @@ where
 /// Maps a failed pre-block system call to a block error: a database failure is internal and keeps
 /// its typed cause, any other failure is the validation error `validation` makes of its message.
 ///
-/// A storage read that fails inside `SSTORE` is not recognized, because the EVM reports it as
-/// [`EVMError::Custom`] with only a message.
+/// A slot read that fails inside `SSTORE` stays a validation error, except on specs with
+/// `EQUIVALENCE` behavior, because the EVM reports it as [`EVMError::Custom`] with only a message.
+/// So does a failed SALT bucket-capacity lookup before `REX6`, which exempts system calls from
+/// SALT.
 fn system_call_error<E>(
     err: EVMError<E, MegaTransactionError>,
     validation: impl FnOnce(String) -> BlockValidationError,
