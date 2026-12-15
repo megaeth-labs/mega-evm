@@ -435,7 +435,7 @@ The steps are:
 
 Push the new commit to `megaeth-labs/evm2` before setting `EVM2_FORK_REV`; a pin that was never pushed fails the step "Check out the evm2 fork at its pin".
 Pull requests to upstream still come from [`RealiCZ/evm2`](https://github.com/RealiCZ/evm2), a GitHub fork of alloy-rs/evm2; `megaeth-labs/evm2` is not a GitHub fork, so it cannot open one.
-That repository also keeps this series' branch and the earlier series' branches, which earlier pins of this repository name.
+That repository also keeps the earlier series' branches, which earlier pins of this repository name.
 Local builds use the checkout next to this repository (`../evm2` from the repository root).
 
 ## The fork's CI
