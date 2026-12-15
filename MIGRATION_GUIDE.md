@@ -162,8 +162,12 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
 - `MegaBlockExecutor::new` and the factory's `create_executor` and `create_executor_with_inspector` now check the spec and the block gas limit in every build.
   With `mega-evm/test-utils` enabled they used to skip these two checks, so a test that pairs a spec or limits with a block no chain builds now panics; switch it to the `*_unchecked` constructors.
 - The same constructors now reject a schedule with an OP fork beyond Isthmus active at the block; they used to execute such a block by the Isthmus rules.
+- They also reject a schedule in which Paris is not active at the block (`ExecutorConfigError::ParisInactive`); they used to credit the pre-merge block reward to the beneficiary.
 - A database failure while applying pending `SequencerRegistry` changes is now `BlockExecutionError::Internal` carrying the database error, not a validation error.
+- A database failure while loading the contract in the EIP-2935 or EIP-4788 pre-block call is now also `BlockExecutionError::Internal` carrying the database error; alloy-evm reports it as a validation error.
+  A storage slot read that fails inside `SSTORE` in these calls is still a validation error with the failure in its message.
 - A block number above `u64::MAX` is `ExecutorConfigError::BlockNumberOverflow` from the `try_*` constructors, and a validation error wrapping it from `pre_execution_changes`, instead of a panic.
+  A block timestamp above `u64::MAX` is `ExecutorConfigError::TimestampOverflow` from the same constructors; it used to saturate.
 - `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message.
   Code that matched the old variant must match `BlockValidationError::Other(err)` and call `err.downcast_ref::<mega_executor::SequencerRegistryValidationError>()` instead.
 - `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
@@ -176,18 +180,23 @@ These compile, but behave differently from what a v1.7.4 caller may expect.
 - `derive_block_env` floors the base fee at `ChainConfig::min_base_fee`, which is 1,000,000 wei on every chain `ChainConfig` builds.
 - `derive_block_env` returns an `EnvDerivationError` for inputs that no valid block has:
   - `TimestampNotAfterParent`: the child's timestamp is not after the parent's.
+  - `GasLimitTooHigh`: the child's gas limit is above 2^63 - 1, the highest the node accepts.
+  - `ParentGasUsedExceedsLimit`: the parent used more gas than its limit.
   - `MissingParentBaseFee`: the parent has no base fee.
+  - `BaseFeeOverflow`: the computation of the next base fee overflows.
   - `FeeParams`: the Holocene parent's extra data does not decode, `eip1559_params` is missing from Holocene on or has exactly one zero, or the chain's own parameters have a zero where they apply.
   - `MissingParentBeaconBlockRoot` and `UnexpectedParentBeaconBlockRoot`: the root must be present from Ecotone on and absent before.
   - `UnexpectedExtraData`: `extra_data` is supplied from Holocene on.
+  - `ExtraDataTooLong`: `extra_data` before Holocene is longer than 32 bytes.
   - `UnsupportedMinBaseFee`: `min_base_fee` is supplied, whatever its value.
   - `BlockNumberOverflow`: the parent has the last block number.
 - `derive_block_env_from_header` returns `EnvDerivationError::MissingBaseFee` for a header without a base fee.
 - MegaETH does not support OP forks beyond Isthmus, such as Jovian: at a block where one is active, every `derive_*` function returns `EnvDerivationError::UnsupportedOpHardfork`, `assemble_header` returns `HeaderAssemblyError::UnsupportedOpHardfork`, and the executor returns `ExecutorConfigError::UnsupportedOpHardfork`.
-- `assemble_header` also rejects an environment of another chain (`ChainIdMismatch`), Holocene extra data that does not decode (`ExtraData`), earlier extra data longer than 32 bytes (`ExtraDataTooLong`), gas used above the block gas limit (`GasUsedExceedsLimit`), and a parent beacon block root that is missing from Ecotone on or present before it (`MissingParentBeaconBlockRoot`, `UnexpectedParentBeaconBlockRoot`).
+- `assemble_header` also rejects an environment of another chain (`ChainIdMismatch`), Holocene extra data that does not decode (`ExtraData`), earlier extra data longer than 32 bytes (`ExtraDataTooLong`), a gas limit above 2^63 - 1 (`GasLimitTooHigh`), gas used above the block gas limit (`GasUsedExceedsLimit`), and a parent beacon block root that is missing from Ecotone on or present before it (`MissingParentBeaconBlockRoot`, `UnexpectedParentBeaconBlockRoot`).
 - Both `derive_block_env` and `derive_block_env_from_header` price blobs at the minimum from Ecotone (`excess_blob_gas` 0, `blob_gasprice` 1) and set difficulty 0.
   `mega-evme replay` keeps pricing blobs from the header's `excess_blob_gas`.
 - From Isthmus the commitment engine must report the `L2ToL1MessagePasser` storage root even when the block leaves that storage untouched, by carrying the parent's; otherwise building fails with `HeaderAssemblyError::MissingWithdrawalsRoot`.
 - `execute_single_tx` reads the system address from the database, which should already hold the block's pre-block changes.
+  It takes no `ChainConfig`, so it cannot detect an `active_hardfork` that is not the chain's.
   It runs in a fresh EVM, so it does not reproduce the pre-`REX1` compute-gas cap that earlier transactions of a block lowered, nor the block's per-transaction admission checks.
   To observe a transaction as it ran in its block, use `replay_block` with `stop_at` and `inspect_from`.

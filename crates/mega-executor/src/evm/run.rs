@@ -363,6 +363,10 @@ where
 
 /// Executes one transaction in the block's environment, in a fresh EVM, without committing it.
 ///
+/// There is no [`ChainConfig`] to check `env` against, so an
+/// [`active_hardfork`](DerivedBlockEnv::active_hardfork) that is not the chain's goes undetected
+/// and the transaction runs under that fork's spec.
+///
 /// The system address is read from `db`, so `db` should already hold the block's pre-execution
 /// changes, as a [`replay_block`] state stopped before the transaction does. The transaction runs
 /// under `limits`; `EvmTxRuntimeLimits::from_spec` gives the spec's defaults. The result can
