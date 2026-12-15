@@ -289,17 +289,132 @@ fn test_a_header_is_not_assembled_with_undecodable_holocene_extra_data() {
 }
 
 #[test]
+fn test_extra_data_longer_than_32_bytes_is_an_error_before_holocene() {
+    let chain = chain_with(OpHardfork::Holocene, 1_000);
+    let with_len =
+        |len| BlockAttributes { extra_data: Some(Bytes::from(vec![1; len])), ..attributes() };
+
+    assert_eq!(derive_extra_data(&with_len(32), &chain).unwrap().len(), 32);
+    for result in [
+        derive_extra_data(&with_len(33), &chain).map(|_| ()),
+        derive_block_env(&parent(), &with_len(33), &chain).map(|_| ()),
+    ] {
+        assert!(
+            matches!(result, Err(EnvDerivationError::ExtraDataTooLong { len: 33 })),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn test_a_header_is_not_assembled_with_extra_data_longer_than_32_bytes() {
     let before_holocene = chain_with(OpHardfork::Holocene, 1_000);
-    let assemble = |len| {
-        let attrs = BlockAttributes { extra_data: Some(Bytes::from(vec![1; len])), ..attributes() };
-        let env = derive_block_env(&parent(), &attrs, &before_holocene).unwrap();
+    let mut env = derive_block_env(&parent(), &attributes(), &before_holocene).unwrap();
+    let mut assemble = |len| {
+        env.extra_data = Bytes::from(vec![1; len]);
         assemble_header(&env, &commitments(), &before_holocene)
     };
 
     assert_eq!(assemble(32).unwrap().extra_data.len(), 32);
     let result = assemble(33);
     assert!(matches!(result, Err(HeaderAssemblyError::ExtraDataTooLong { len: 33 })), "{result:?}");
+}
+
+#[test]
+fn test_a_gas_limit_above_the_header_maximum_is_an_error() {
+    const MAX: u64 = i64::MAX as u64;
+    const TOO_HIGH: u64 = MAX + 1;
+    let derive = |gas_limit| {
+        derive_block_env(&parent(), &BlockAttributes { gas_limit, ..attributes() }, &chain())
+    };
+
+    let mut env = derive(MAX).unwrap();
+    assert_eq!(assemble_header(&env, &commitments(), &chain()).unwrap().gas_limit, MAX);
+
+    let result = derive(TOO_HIGH);
+    assert!(
+        matches!(result, Err(EnvDerivationError::GasLimitTooHigh { gas_limit: TOO_HIGH })),
+        "{result:?}"
+    );
+    env.gas_limit = TOO_HIGH;
+    let result = assemble_header(&env, &commitments(), &chain());
+    assert!(
+        matches!(result, Err(HeaderAssemblyError::GasLimitTooHigh { gas_limit: TOO_HIGH })),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn test_a_parent_over_its_gas_limit_is_an_error() {
+    let parent = Header { gas_used: 30_000_001, ..parent() };
+
+    let result = derive_block_env(&parent, &attributes(), &chain());
+
+    assert!(
+        matches!(
+            result,
+            Err(EnvDerivationError::ParentGasUsedExceedsLimit {
+                gas_used: 30_000_001,
+                gas_limit: 30_000_000
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+/// The child's base fee after a parent with these values.
+fn base_fee_after(
+    base_fee: u64,
+    gas_used: u64,
+    gas_limit: u64,
+    extra_data: Bytes,
+    chain: &ChainConfig,
+) -> Result<u64, EnvDerivationError> {
+    let parent =
+        Header { base_fee_per_gas: Some(base_fee), gas_used, gas_limit, extra_data, ..parent() };
+    derive_block_env(&parent, &attributes(), chain).map(|env| env.base_fee_per_gas)
+}
+
+#[track_caller]
+fn assert_base_fee_overflow(result: Result<u64, EnvDerivationError>, parent_fee: u64) {
+    assert!(
+        matches!(result, Err(EnvDerivationError::BaseFeeOverflow { parent }) if parent == parent_fee),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn test_a_base_fee_that_overflows_is_an_error() {
+    // Denominator 250 and elasticity 6, so the gas target is a sixth of the limit.
+    let after = |base_fee, gas_used, gas_limit| {
+        base_fee_after(base_fee, gas_used, gas_limit, HOLOCENE_EXTRA_DATA, &chain())
+    };
+    assert_base_fee_overflow(after(u64::MAX, 30_000_000, 30_000_000), u64::MAX);
+    assert_eq!(after(u64::MAX, 5_000_000, 30_000_000).unwrap(), u64::MAX);
+    assert_eq!(after(u64::MAX, 0, 30_000_000).unwrap(), u64::MAX - u64::MAX / 250);
+    assert_eq!(after(u64::MAX, 5, 5).unwrap(), u64::MAX);
+
+    // One gas above a target this large raises the fee by the minimum of 1.
+    let target = 1 << 60;
+    assert_eq!(after(u64::MAX - 1, target + 1, 6 * target).unwrap(), u64::MAX);
+    assert_base_fee_overflow(after(u64::MAX, target + 1, 6 * target), u64::MAX);
+
+    // Denominator 1 and the highest elasticity: the increase alone does not fit in 64 bits.
+    let steep = bytes!("0000000001ffffffff");
+    let full = i64::MAX as u64;
+    assert_base_fee_overflow(base_fee_after(1 << 33, full, full, steep, &chain()), 1 << 33);
+}
+
+#[test]
+fn test_a_chain_denominator_that_overflows_the_base_fee_is_an_error() {
+    let mut chain = chain_with(OpHardfork::Holocene, 1_000);
+    chain.base_fee_params = BaseFeeParamsKind::Constant(BaseFeeParams::new(u128::MAX, 6));
+    let after =
+        |gas_used| base_fee_after(1_000_000_000, gas_used, 30_000_000, Bytes::new(), &chain);
+
+    assert_base_fee_overflow(after(30_000_000), 1_000_000_000);
+    assert_base_fee_overflow(after(0), 1_000_000_000);
+    assert_eq!(after(5_000_000).unwrap(), 1_000_000_000);
 }
 
 #[test]

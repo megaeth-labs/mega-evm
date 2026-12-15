@@ -8,7 +8,7 @@ use op_alloy_consensus::{decode_holocene_extra_data, EIP1559ParamError};
 
 use crate::{
     config::{unsupported_op_fork, ChainConfig},
-    env::{ecotone_blob_gas, DerivedBlockEnv},
+    env::{ecotone_blob_gas, DerivedBlockEnv, MAX_BLOCK_GAS_LIMIT, MAX_EXTRA_DATA_SIZE},
 };
 
 /// A block's commitments and execution totals, as computed by its execution and commitment
@@ -30,9 +30,6 @@ pub struct BlockCommitments {
     /// it: required from Isthmus on, absent before.
     pub withdrawals_root: Option<B256>,
 }
-
-/// Longest extra data, in bytes, that the node's header validation accepts.
-const MAX_EXTRA_DATA_SIZE: usize = 32;
 
 /// The environment or the commitments do not fit the chain at the block.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +56,12 @@ pub enum HeaderAssemblyError {
     ExtraDataTooLong {
         /// Length of the extra data in bytes.
         len: usize,
+    },
+    /// The gas limit is higher than a header may carry.
+    #[error("gas limit {gas_limit} is above the maximum of 2^63 - 1")]
+    GasLimitTooHigh {
+        /// Gas limit in the block environment.
+        gas_limit: u64,
     },
     /// The block used more gas than its limit.
     #[error("gas used {gas_used} exceeds the block gas limit {gas_limit}")]
@@ -109,6 +112,9 @@ pub fn assemble_header(
         decode_holocene_extra_data(&env.extra_data)?;
     } else if env.extra_data.len() > MAX_EXTRA_DATA_SIZE {
         return Err(HeaderAssemblyError::ExtraDataTooLong { len: env.extra_data.len() });
+    }
+    if env.gas_limit > MAX_BLOCK_GAS_LIMIT {
+        return Err(HeaderAssemblyError::GasLimitTooHigh { gas_limit: env.gas_limit });
     }
     if commitments.gas_used > env.gas_limit {
         return Err(HeaderAssemblyError::GasUsedExceedsLimit {

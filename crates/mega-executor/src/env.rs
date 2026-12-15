@@ -1,5 +1,7 @@
 //! Block environment derivation from headers and payload attributes.
 
+use core::cmp::Ordering;
+
 use alloy_consensus::Header;
 use alloy_eips::eip1559::BaseFeeParams;
 use alloy_primitives::{Address, Bytes, B256, B64, U256};
@@ -12,6 +14,12 @@ use mega_hardforks::{MegaHardfork, MegaHardforks};
 
 use crate::config::{unsupported_op_fork, ChainConfig};
 
+/// Highest block gas limit that the node's header validation accepts.
+pub(crate) const MAX_BLOCK_GAS_LIMIT: u64 = (1 << 63) - 1;
+
+/// Longest extra data, in bytes, that the node's header validation accepts.
+pub(crate) const MAX_EXTRA_DATA_SIZE: usize = 32;
+
 /// Payload inputs used to derive a child block's environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockAttributes {
@@ -23,15 +31,15 @@ pub struct BlockAttributes {
     pub suggested_fee_recipient: Address,
     /// Parent beacon block root supplied by the payload: required from Ecotone on, absent before.
     pub parent_beacon_block_root: Option<B256>,
-    /// Gas limit for the child.
+    /// Gas limit for the child, at most 2^63 - 1.
     pub gas_limit: u64,
     /// Encoded Holocene fee parameters, required from Holocene on. All zero selects the chain's
     /// parameters; a zero in only one of the two is invalid.
     pub eip1559_params: Option<B64>,
     /// Jovian minimum base fee in wei. Must be `None`, because `MegaETH` does not support Jovian.
     pub min_base_fee: Option<u64>,
-    /// Header extra data before Holocene. Must be `None` from Holocene on, where the fee
-    /// parameters determine it.
+    /// Header extra data before Holocene, at most 32 bytes. Must be `None` from Holocene on, where
+    /// the fee parameters determine it.
     pub extra_data: Option<Bytes>,
 }
 
@@ -82,6 +90,12 @@ pub enum EnvDerivationError {
         /// Timestamp of the child.
         timestamp: u64,
     },
+    /// The child's gas limit is higher than a header may carry.
+    #[error("gas limit {gas_limit} is above the maximum of 2^63 - 1")]
+    GasLimitTooHigh {
+        /// Gas limit of the child.
+        gas_limit: u64,
+    },
     /// An OP hardfork that `MegaETH` does not support is active at the block.
     #[error("OP hardfork {fork} is active at the block, which MegaETH does not support")]
     UnsupportedOpHardfork {
@@ -94,6 +108,12 @@ pub enum EnvDerivationError {
     /// The payload supplies extra data although Holocene is active.
     #[error("extra data supplied from Holocene on, where the fee parameters determine it")]
     UnexpectedExtraData,
+    /// The payload supplies extra data longer than a header may carry.
+    #[error("extra data of {len} bytes is longer than 32 bytes")]
+    ExtraDataTooLong {
+        /// Length of the extra data in bytes.
+        len: usize,
+    },
     /// Ecotone is active and no parent beacon block root was supplied.
     #[error("missing Ecotone parent beacon block root")]
     MissingParentBeaconBlockRoot,
@@ -106,6 +126,20 @@ pub enum EnvDerivationError {
     /// The parent header has no base fee.
     #[error("parent header has no base fee")]
     MissingParentBaseFee,
+    /// The parent used more gas than its limit.
+    #[error("parent gas used {gas_used} exceeds its gas limit {gas_limit}")]
+    ParentGasUsedExceedsLimit {
+        /// Gas used by the parent.
+        gas_used: u64,
+        /// Gas limit of the parent.
+        gas_limit: u64,
+    },
+    /// The computation of the next base fee overflows.
+    #[error("next base fee overflows from the parent's base fee {parent}")]
+    BaseFeeOverflow {
+        /// Base fee of the parent.
+        parent: u64,
+    },
     /// The block's own header has no base fee.
     #[error("header has no base fee")]
     MissingBaseFee,
@@ -128,6 +162,9 @@ pub fn derive_block_env(
             parent: parent.timestamp,
             timestamp,
         });
+    }
+    if attrs.gas_limit > MAX_BLOCK_GAS_LIMIT {
+        return Err(EnvDerivationError::GasLimitTooHigh { gas_limit: attrs.gas_limit });
     }
     let extra_data = derive_extra_data(attrs, chain)?;
     match (chain.is_ecotone_active_at_timestamp(timestamp), attrs.parent_beacon_block_root) {
@@ -160,9 +197,12 @@ pub fn derive_block_env(
 
 /// Derives execution inputs from an existing block header.
 ///
-/// The extra data and the parent beacon block root are copied without checking that they fit the
-/// fork. [`assemble_header`](crate::assemble_header) rejects either that does not, and the block
-/// executor rejects a missing root.
+/// The header's difficulty and blob fields are not carried over: the difficulty is 0, and blobs are
+/// priced at the minimum from Ecotone on.
+///
+/// The gas limit, the extra data and the parent beacon block root are copied without checking that
+/// the chain accepts them. [`assemble_header`](crate::assemble_header) rejects any that it does
+/// not, and the block executor rejects a missing root.
 pub fn derive_block_env_from_header(
     header: &Header,
     chain: &ChainConfig,
@@ -201,7 +241,11 @@ pub fn derive_extra_data(
         return Err(EnvDerivationError::UnsupportedMinBaseFee);
     }
     if !chain.is_holocene_active_at_timestamp(timestamp) {
-        return Ok(attrs.extra_data.clone().unwrap_or_default());
+        let extra_data = attrs.extra_data.clone().unwrap_or_default();
+        if extra_data.len() > MAX_EXTRA_DATA_SIZE {
+            return Err(EnvDerivationError::ExtraDataTooLong { len: extra_data.len() });
+        }
+        return Ok(extra_data);
     }
     if attrs.extra_data.is_some() {
         return Err(EnvDerivationError::UnexpectedExtraData);
@@ -219,6 +263,12 @@ fn next_base_fee(
     timestamp: u64,
     chain: &ChainConfig,
 ) -> Result<u64, EnvDerivationError> {
+    if parent.gas_used > parent.gas_limit {
+        return Err(EnvDerivationError::ParentGasUsedExceedsLimit {
+            gas_used: parent.gas_used,
+            gas_limit: parent.gas_limit,
+        });
+    }
     let params = if chain.is_holocene_active_at_timestamp(parent.timestamp) {
         let (elasticity, denominator) = decode_holocene_extra_data(&parent.extra_data)?;
         BaseFeeParams::new(denominator.into(), elasticity.into())
@@ -233,8 +283,31 @@ fn next_base_fee(
         }
         params
     };
-    let fee = parent.next_block_base_fee(params).ok_or(EnvDerivationError::MissingParentBaseFee)?;
+    let parent_fee = parent.base_fee_per_gas.ok_or(EnvDerivationError::MissingParentBaseFee)?;
+    if next_base_fee_overflows(parent, parent_fee, params) {
+        return Err(EnvDerivationError::BaseFeeOverflow { parent: parent_fee });
+    }
+    let fee = params.next_block_base_fee(parent.gas_used, parent.gas_limit, parent_fee);
     Ok(fee.max(chain.min_base_fee))
+}
+
+/// Whether [`BaseFeeParams::next_block_base_fee`], whose arithmetic is unchecked, overflows.
+///
+/// Neither of `params` may be zero.
+fn next_base_fee_overflows(parent: &Header, parent_fee: u64, params: BaseFeeParams) -> bool {
+    let target = u128::from(parent.gas_limit) / params.elasticity_multiplier;
+    let used = u128::from(parent.gas_used);
+    if target == 0 {
+        return false;
+    }
+    match (used.cmp(&target), target.checked_mul(params.max_change_denominator)) {
+        (Ordering::Equal, _) | (Ordering::Less, Some(_)) => false,
+        (_, None) => true,
+        (Ordering::Greater, Some(divisor)) => {
+            let increase = (u128::from(parent_fee) * (used - target) / divisor).max(1);
+            increase > u128::from(u64::MAX - parent_fee)
+        }
+    }
 }
 
 fn check_op_forks(timestamp: u64, chain: &ChainConfig) -> Result<(), EnvDerivationError> {
