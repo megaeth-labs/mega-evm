@@ -56,6 +56,12 @@ pub enum GenesisError {
         #[source]
         source: ParamsError,
     },
+    /// An `optimism` EIP-1559 parameter is zero, which would hold the base fee constant.
+    #[error("`config.optimism.{field}` must not be zero")]
+    ZeroFeeParam {
+        /// The JSON key of the parameter.
+        field: &'static str,
+    },
     /// The schedule violates the `MegaETH` fork ladder: activation times decrease, a
     /// behavior-introducing fork below a scheduled one is missing, or a scheduled fork lacks its
     /// parameters.
@@ -85,6 +91,19 @@ struct FeeParams {
     eip1559_elasticity: Option<u64>,
     eip1559_denominator: Option<u64>,
     eip1559_denominator_canyon: Option<u64>,
+}
+
+impl FeeParams {
+    fn check_nonzero(&self) -> Result<(), GenesisError> {
+        [
+            ("eip1559Elasticity", self.eip1559_elasticity),
+            ("eip1559Denominator", self.eip1559_denominator),
+            ("eip1559DenominatorCanyon", self.eip1559_denominator_canyon),
+        ]
+        .into_iter()
+        .find(|(_, value)| *value == Some(0))
+        .map_or(Ok(()), |(field, _)| Err(GenesisError::ZeroFeeParam { field }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -134,6 +153,9 @@ pub(super) fn parse(json: &[u8]) -> Result<ChainConfig, GenesisError> {
     hardforks.validate_schedule()?;
     let hardforks = load_eth_and_op_schedule(&fields, hardforks)?;
 
+    if let Some(params) = &optimism {
+        params.check_nonzero()?;
+    }
     let base_fee_params = match optimism {
         Some(FeeParams {
             eip1559_elasticity: Some(elasticity),

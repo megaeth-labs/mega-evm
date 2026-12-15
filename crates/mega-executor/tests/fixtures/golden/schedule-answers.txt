@@ -319,6 +319,12 @@ mega: MiniRex=Never MiniRex1=Never MiniRex2=Never Rex=Never Rex1=Never Rex2=Neve
 hardfork: 0=None 1=None 9=None 10=None 11=None 18446744073709551615=None
 params: rex5=None rex6=None
 validate: Ok(())
+[genesis optimism-zero-canyon-denominator]
+rejected
+[genesis optimism-zero-denominator]
+rejected
+[genesis optimism-zero-elasticity]
+rejected
 [genesis rex5-bootstrap-absent]
 rejected
 [genesis rex5-bootstrap-admin-only]

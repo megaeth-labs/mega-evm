@@ -480,6 +480,28 @@ fn test_genesis_rejects_zero_registry_bootstrap_values() {
     }
 }
 
+#[test]
+fn test_genesis_rejects_zero_fee_params() {
+    for (json, expected) in [
+        (fixture!("optimism-zero-elasticity").as_slice(), "eip1559Elasticity"),
+        (fixture!("optimism-zero-denominator"), "eip1559Denominator"),
+        (fixture!("optimism-zero-canyon-denominator"), "eip1559DenominatorCanyon"),
+        // A lone zero is rejected too, although an incomplete set selects Ethereum's parameters.
+        (
+            br#"{"config":{"chainId":123,"optimism":{"eip1559Denominator":0}}}"#,
+            "eip1559Denominator",
+        ),
+    ] {
+        let error = ChainConfig::from_genesis_json(json).unwrap_err();
+
+        assert!(
+            matches!(error, GenesisError::ZeroFeeParam { field } if field == expected),
+            "{expected}: {error:?}"
+        );
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
 /// The loader's accept set, per fixture: every file under `tests/fixtures/genesis` is listed with
 /// whether it loads, so a refactor of the loader cannot move a fixture across the line.
 #[test]
@@ -515,6 +537,9 @@ fn test_genesis_fixture_accept_set_is_pinned() {
         "miscased-rex6-prefix",
         "miscased-rex6-suffix",
         "missing-chain-id",
+        "optimism-zero-canyon-denominator",
+        "optimism-zero-denominator",
+        "optimism-zero-elasticity",
         "rex5-bootstrap-absent",
         "rex5-bootstrap-admin-only",
         "rex5-bootstrap-malformed-admin",
