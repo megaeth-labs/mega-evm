@@ -22,7 +22,7 @@ use mega_system_contracts::sequencer_registry::storage_slots::{
     SEQUENCER_ACTIVATION_BLOCK, SYSTEM_ADDRESS_ACTIVATION_BLOCK,
 };
 use revm::{
-    context_interface::result::ResultAndState,
+    context_interface::result::{EVMError, ResultAndState},
     primitives::KECCAK_EMPTY,
     state::{Account, Bytecode, EvmState, EvmStorageSlot, TransactionId},
     Database as RevmDatabase,
@@ -136,6 +136,9 @@ fn is_role_due<DB: Database>(
 /// The dynamic change-history arrays remain empty on bootstrap and grow only when
 /// `applyPendingChanges()` commits a due change.
 /// If already deployed with the correct code hash, returns the account as-is.
+///
+/// From Rex5 on, a seed field the spec uses that is zero, or a missing rotation delay from Rex6 on,
+/// is a [`SequencerRegistryError::Validation`], also when the registry is already deployed.
 pub fn transact_deploy_sequencer_registry<DB: Database>(
     spec: MegaSpecId,
     current_block_number: u64,
@@ -149,10 +152,16 @@ pub fn transact_deploy_sequencer_registry<DB: Database>(
         return Ok(None);
     }
 
-    debug_assert!(
-        !seed.initial_sequencer.is_zero() && !seed.initial_admin.is_zero(),
-        "SequencerRegistrySeed must carry a non-zero initial sequencer and admin"
-    );
+    if seed.initial_sequencer.is_zero() {
+        return Err(SequencerRegistryError::Validation(
+            "SequencerRegistrySeed initial sequencer must not be zero".into(),
+        ));
+    }
+    if seed.initial_admin.is_zero() {
+        return Err(SequencerRegistryError::Validation(
+            "SequencerRegistrySeed initial admin must not be zero".into(),
+        ));
+    }
 
     // Select the bytecode version and, for v2.0.0, resolve the seeded minimum rotation delay.
     // The rotation delay is required as soon as Rex6 is active: failing fast here surfaces a
@@ -169,7 +178,11 @@ pub fn transact_deploy_sequencer_registry<DB: Database>(
                 "Rex6 active but SequencerRegistryRex6Config not configured".into(),
             )
         })?;
-        debug_assert!(delay != 0, "SequencerRegistrySeed.min_rotation_delay must not be zero");
+        if delay == 0 {
+            return Err(SequencerRegistryError::Validation(
+                "SequencerRegistrySeed minimum rotation delay must not be zero".into(),
+            ));
+        }
         Some(U256::from(delay))
     } else {
         None
@@ -293,9 +306,12 @@ pub fn is_apply_pending_changes_due<DB: Database>(
 /// instead of the upstream-fixed 30M. `applyPendingChanges()` writes role-rotation
 /// slots whose actual cost depends on REX dynamic storage gas, so the upstream default
 /// is no longer guaranteed to be enough on activation blocks.
+///
+/// A database failure during the call is [`SequencerRegistryError::Database`]; any other failure,
+/// and a call that reverts or halts, is [`SequencerRegistryError::Validation`].
 pub fn transact_apply_pending_changes<DB, INSP, ExtEnvs>(
     evm: &mut crate::MegaEvm<DB, INSP, ExtEnvs>,
-) -> Result<ResultAndState<crate::MegaHaltReason>, SequencerRegistryError>
+) -> Result<ResultAndState<crate::MegaHaltReason>, SequencerRegistryError<DB::Error>>
 where
     DB: alloy_evm::Database,
     ExtEnvs: crate::ExternalEnvTypes,
@@ -310,6 +326,7 @@ where
         gas_limit,
     ) {
         Ok(res) => res,
+        Err(EVMError::Database(e)) => return Err(SequencerRegistryError::Database(e)),
         Err(e) => {
             return Err(SequencerRegistryError::Validation(format!(
                 "SequencerRegistry applyPendingChanges() system call failed: {e}"
@@ -750,6 +767,63 @@ mod tests {
             err.to_string().contains("SequencerRegistryRex6Config not configured"),
             "unexpected message: {err}"
         );
+    }
+
+    /// Every field of the seed is checked in every build, before anything is read or deployed.
+    #[test]
+    fn test_deploy_rejects_a_zero_seed_field() {
+        let zero_sequencer =
+            SequencerRegistrySeed { initial_sequencer: Address::ZERO, ..test_rex6_seed() };
+        let zero_admin = SequencerRegistrySeed { initial_admin: Address::ZERO, ..test_rex6_seed() };
+        let zero_delay = SequencerRegistrySeed { min_rotation_delay: Some(0), ..test_rex6_seed() };
+        for (spec, seed, message) in [
+            (
+                MegaSpecId::REX5,
+                zero_sequencer,
+                "SequencerRegistrySeed initial sequencer must not be zero",
+            ),
+            (
+                MegaSpecId::REX6,
+                zero_sequencer,
+                "SequencerRegistrySeed initial sequencer must not be zero",
+            ),
+            (MegaSpecId::REX5, zero_admin, "SequencerRegistrySeed initial admin must not be zero"),
+            (MegaSpecId::REX6, zero_admin, "SequencerRegistrySeed initial admin must not be zero"),
+            (
+                MegaSpecId::REX6,
+                zero_delay,
+                "SequencerRegistrySeed minimum rotation delay must not be zero",
+            ),
+        ] {
+            let mut db = InMemoryDB::default();
+
+            let result = transact_deploy_sequencer_registry(spec, 1000, &seed, &mut db);
+
+            assert!(
+                matches!(&result, Err(SequencerRegistryError::Validation(actual)) if actual == message),
+                "{spec:?}: {result:?}"
+            );
+        }
+    }
+
+    /// The seed is read only by the specs that use it: nothing before Rex5, and not the rotation
+    /// delay before Rex6.
+    #[test]
+    fn test_deploy_ignores_seed_fields_the_spec_does_not_use() {
+        let zero_seed = SequencerRegistrySeed {
+            initial_sequencer: Address::ZERO,
+            initial_admin: Address::ZERO,
+            min_rotation_delay: Some(0),
+        };
+        let zero_delay = SequencerRegistrySeed { min_rotation_delay: Some(0), ..test_seed() };
+        let mut db = InMemoryDB::default();
+
+        let pre_rex5 =
+            transact_deploy_sequencer_registry(MegaSpecId::REX4, 1000, &zero_seed, &mut db);
+        let rex5 = transact_deploy_sequencer_registry(MegaSpecId::REX5, 1000, &zero_delay, &mut db);
+
+        assert!(matches!(pre_rex5, Ok(None)), "{pre_rex5:?}");
+        assert!(matches!(rex5, Ok(Some(_))), "{rex5:?}");
     }
 
     #[test]

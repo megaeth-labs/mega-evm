@@ -708,3 +708,62 @@ fn test_registry_database_failure_is_an_internal_error_with_the_db_cause() {
     };
     assert_eq!(cause.0, format!("injected basic() error for {SEQUENCER_REGISTRY_ADDRESS}"));
 }
+
+/// A database failure inside the `applyPendingChanges()` system call, after every read of the due
+/// check succeeded, is an internal error that keeps the database's own error as its typed cause.
+#[test]
+fn test_apply_pending_changes_database_failure_is_an_internal_error() {
+    let mut db = MemoryDatabase::default();
+    db.insert_account_info(
+        SEQUENCER_REGISTRY_ADDRESS,
+        AccountInfo {
+            code_hash: SEQUENCER_REGISTRY_CODE_HASH,
+            code: Some(Bytecode::new_raw(SEQUENCER_REGISTRY_CODE)),
+            ..Default::default()
+        },
+    );
+    for (slot, value) in [
+        (CURRENT_SYSTEM_ADDRESS, MEGA_SYSTEM_ADDRESS.into_word().into()),
+        (PENDING_SYSTEM_ADDRESS, NEW_SYSTEM_ADDRESS.into_word().into()),
+        (SYSTEM_ADDRESS_ACTIVATION_BLOCK, U256::from(1000)),
+    ] {
+        db.insert_account_storage(SEQUENCER_REGISTRY_ADDRESS, slot, value).unwrap();
+    }
+    let mut db = ErrorInjectingDatabase::new(db);
+    // The due check reads only the pending and activation slots.
+    db.fail_on_storage = Some((SEQUENCER_REGISTRY_ADDRESS, CURRENT_SYSTEM_ADDRESS));
+    let mut state = State::builder().with_database(&mut db).build();
+    let evm_factory =
+        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
+    let chain_spec = MegaHardforkConfig::default()
+        .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
+        .with_sequencer_registry(sequencer_registry_config());
+    let block_executor_factory =
+        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
+    let block_ctx = MegaBlockExecutionCtx::new(
+        B256::ZERO,
+        Some(B256::ZERO),
+        Bytes::new(),
+        BlockLimits::no_limits(),
+    );
+
+    let mut executor =
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
+    let err = executor
+        .pre_execution_changes()
+        .expect_err("a database failure in the apply call must fail the block");
+    let BlockExecutionError::Internal(internal) = &err else {
+        panic!("expected an Internal error, got: {err:?}");
+    };
+    let Some(EvmDatabaseError::Database(cause)) =
+        internal.downcast_other::<EvmDatabaseError<InjectedDbError>>()
+    else {
+        panic!("expected the database error as the cause, got: {internal:?}");
+    };
+    assert_eq!(
+        cause.0,
+        format!(
+            "injected storage() error for {SEQUENCER_REGISTRY_ADDRESS}:{CURRENT_SYSTEM_ADDRESS}"
+        )
+    );
+}
