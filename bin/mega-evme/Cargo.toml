@@ -22,7 +22,7 @@ path = "src/main.rs"
 [dependencies]
 # megaeth
 mega-evm = { workspace = true, features = ["default", "inspectors", "test-utils"] }
-mega-executor = { workspace = true, features = ["default", "std", "test-utils"] }
+mega-executor = { workspace = true, features = ["default", "std"] }
 mega-hardforks = { workspace = true, features = ["std"] }
 mega-state-test.workspace = true
 

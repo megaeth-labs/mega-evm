@@ -39,6 +39,7 @@ cargo check -p mega-hardforks --target riscv64imac-unknown-none-elf --no-default
 cargo check -p mega-evm --target riscv64imac-unknown-none-elf --no-default-features
 cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features
 cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features evm
+cargo check -p mega-executor --target riscv64imac-unknown-none-elf --no-default-features --features genesis
 
 # System contracts
 mise run system-contracts:attest          # attest Solidity bytecode (requires Foundry)
