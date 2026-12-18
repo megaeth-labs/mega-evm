@@ -160,7 +160,7 @@ New; the block entry points run one block through `MegaBlockExecutor`, which sta
 
 ### Behavior changes
 
-These compile, but behave differently from what a v1.7.4 caller may expect.
+These compile, but behave differently from what a v1.7.5 caller may expect.
 
 - `MegaBlockExecutor::new` and the factory's `create_executor` and `create_executor_with_inspector` now check the spec and the block gas limit in every build.
   With `mega-evm/test-utils` enabled they used to skip these two checks, so a test that pairs a spec or limits with a block no chain builds now panics; switch it to the `*_unchecked` constructors.
