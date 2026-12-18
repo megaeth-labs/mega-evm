@@ -12,7 +12,7 @@ Hardfork identities, the fork-order `MegaHardforks` trait, per-fork params and t
 - `eips.rs`: EIP system calls (blockhashes, beacon root, balance increments).
 - `helpers.rs`: utility helpers for block execution.
 - `result.rs`: per-transaction outcome (`BlockTxOutcome`, `TxParts`, `TxCommitMeta`), limit and configuration error types.
-- `run.rs`: block-level entry points (`build_block_on_state`, `replay_block_on_state`, their owned-database wrappers, `execute_single_tx`) over the stepwise executor.
+- `run.rs`: block-level entry points (`build_block_on_state`, `replay_block_on_state`, `replay_block_on_state_with_inspector`, their owned-database wrappers, `execute_single_tx`) and stepwise executor constructors (`new_block_executor`, `new_block_executor_with_inspector`, `BlockExecutorFor`) over the stepwise executor.
 
 ## KEY PATTERNS
 - Pre-execution and post-execution limits are intentionally separated.

@@ -12,7 +12,7 @@ use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
 use alloy_primitives::U256;
 use mega_evm::{
     resolve_system_address, BucketId, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs,
-    MegaContext, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError,
+    MegaContext, MegaEvm, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError,
     MegaTransactionOutcome, MegaTxEnvelope, SequencerRegistryError,
 };
 use op_alloy_consensus::OpReceiptEnvelope;
@@ -24,19 +24,23 @@ use revm::{
     Inspector,
 };
 
-use super::{
-    hardfork_to_spec_id, BlockLimits, ExecutorConfigError, MegaBlockExecutionCtx, MegaBlockExecutor,
-};
+use super::{BlockLimits, ExecutorConfigError, MegaBlockExecutionCtx, MegaBlockExecutor};
 use crate::{
     assemble_header, roots, BlockCommitments, ChainConfig, CommitmentEngine, DerivedBlockEnv,
     HeaderAssemblyError,
 };
 
-/// Builds the EVM environment a block executes in, with the spec of `env.active_hardfork`.
+/// The stepwise [`MegaBlockExecutor`] built by [`new_block_executor`] and
+/// [`new_block_executor_with_inspector`].
+pub type BlockExecutorFor<'a, 'c, DB, Ext, I = NoOpInspector> =
+    MegaBlockExecutor<&'c ChainConfig, MegaEvm<&'a mut State<DB>, I, Ext>, OpAlloyReceiptBuilder>;
+
+/// Builds the EVM environment a block executes in, with the spec of
+/// [`DerivedBlockEnv::spec_id`].
 pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     let mut cfg_env = CfgEnv::default();
     cfg_env.chain_id = env.chain_id;
-    cfg_env.set_spec_and_mainnet_gas_params(block_spec(env));
+    cfg_env.set_spec_and_mainnet_gas_params(env.spec_id());
     let block_env = BlockEnv {
         number: U256::from(env.number),
         beneficiary: env.beneficiary,
@@ -56,8 +60,55 @@ pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     EvmEnv::new(cfg_env, block_env)
 }
 
-fn block_spec(env: &DerivedBlockEnv) -> MegaSpecId {
-    env.active_hardfork.map_or(MegaSpecId::EQUIVALENCE, hardfork_to_spec_id)
+/// Builds a stepwise [`MegaBlockExecutor`] for `env` on `state` without an inspector enabled.
+///
+/// Validates that `env.chain_id` matches `chain.chain_id` and delegates the schedule and
+/// gas-limit checks to [`MegaBlockExecutor::try_new`]. When `limits` is `None`,
+/// [`BlockLimits::from_spec`] at [`env.spec_id()`](DerivedBlockEnv::spec_id) and
+/// `env.gas_limit` is applied; explicit limits must carry `env.gas_limit`.
+///
+/// The returned executor has its inspector disabled (`inspect == false`) and has not run
+/// pre-execution changes yet; call [`BlockExecutor::apply_pre_execution_changes`] before
+/// executing transactions.
+pub fn new_block_executor<'a, 'c, DB, Ext>(
+    env: &DerivedBlockEnv,
+    chain: &'c ChainConfig,
+    state: &'a mut State<DB>,
+    ext_envs: ExternalEnvs<Ext>,
+    limits: Option<BlockLimits>,
+) -> Result<BlockExecutorFor<'a, 'c, DB, Ext>, ExecutorConfigError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+{
+    build_block_executor(env, chain, state, ext_envs, limits, NoOpInspector, false)
+}
+
+/// Builds a stepwise [`MegaBlockExecutor`] for `env` on `state` with `inspector` enabled.
+///
+/// Validates that `env.chain_id` matches `chain.chain_id` and delegates the schedule and
+/// gas-limit checks to [`MegaBlockExecutor::try_new`]. When `limits` is `None`,
+/// [`BlockLimits::from_spec`] at [`env.spec_id()`](DerivedBlockEnv::spec_id) and
+/// `env.gas_limit` is applied; explicit limits must carry `env.gas_limit`.
+///
+/// The returned executor has its inspector enabled (`inspect == true`), matching
+/// [`MegaEvm::with_inspector`] and
+/// [`MegaBlockExecutorFactory::try_create_executor_with_inspector`](crate::MegaBlockExecutorFactory::try_create_executor_with_inspector).
+/// Call [`BlockExecutor::apply_pre_execution_changes`] before executing transactions.
+pub fn new_block_executor_with_inspector<'a, 'c, DB, Ext, I>(
+    env: &DerivedBlockEnv,
+    chain: &'c ChainConfig,
+    state: &'a mut State<DB>,
+    ext_envs: ExternalEnvs<Ext>,
+    limits: Option<BlockLimits>,
+    inspector: I,
+) -> Result<BlockExecutorFor<'a, 'c, DB, Ext, I>, ExecutorConfigError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    I: Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+{
+    build_block_executor(env, chain, state, ext_envs, limits, inspector, true)
 }
 
 /// Limits for [`build_block_on_state`] and [`build_block`].
@@ -77,7 +128,8 @@ impl BuildOptions {
     }
 }
 
-/// Limits, truncation and inspection scope for [`replay_block_on_state`] and [`replay_block`].
+/// Limits and truncation scope for [`replay_block_on_state`], [`replay_block`],
+/// [`replay_block_on_state_with_inspector`] and [`replay_block_with_inspector`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReplayOptions {
@@ -86,12 +138,6 @@ pub struct ReplayOptions {
     pub block_limits: Option<BlockLimits>,
     /// Runs only the transactions before this index and skips post-execution changes.
     pub stop_at: Option<usize>,
-    /// Index of the first transaction the inspector observes; `0` observes every transaction.
-    ///
-    /// The inspector sees transactions only, never a pre- or post-block system call. At or past
-    /// the number of executed transactions it is left untouched, so tracing transaction `k` as it
-    /// ran in its block takes `inspect_from: k` with `stop_at: Some(k + 1)`.
-    pub inspect_from: usize,
 }
 
 impl ReplayOptions {
@@ -100,9 +146,15 @@ impl ReplayOptions {
         self.block_limits = Some(block_limits);
         self
     }
+
+    /// Runs only the transactions before `stop_at` and skips post-execution changes.
+    pub const fn with_stop_at(mut self, stop_at: usize) -> Self {
+        self.stop_at = Some(stop_at);
+        self
+    }
 }
 
-/// A block built by [`build_block_on_state`].
+/// A block built by [`build_block_on_state`] or [`build_block`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockBuildOutcome {
     /// Header over the executed transactions.
@@ -111,9 +163,21 @@ pub struct BlockBuildOutcome {
     pub receipts: Vec<OpReceiptEnvelope>,
 }
 
-/// A block replayed by [`replay_block_on_state`].
-#[derive(Debug)]
-pub struct BlockReplayOutcome<I> {
+/// A block replayed without an inspector by [`replay_block_on_state`] or [`replay_block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockReplayOutcome {
+    /// Receipts of the executed transactions, with their blooms.
+    pub receipts: Vec<OpReceiptEnvelope>,
+    /// Gas used by the executed transactions.
+    pub gas_used: u64,
+    /// The SALT buckets whose capacity the block's execution read, in ascending order.
+    pub accessed_bucket_ids: Vec<BucketId>,
+}
+
+/// A block replayed with an inspector by [`replay_block_on_state_with_inspector`] or
+/// [`replay_block_with_inspector`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectedBlockReplayOutcome<I> {
     /// Receipts of the executed transactions, with their blooms.
     pub receipts: Vec<OpReceiptEnvelope>,
     /// Gas used by the executed transactions.
@@ -165,7 +229,8 @@ impl<C> From<ReplayBlockError> for BuildBlockError<C> {
     }
 }
 
-/// Failure of [`replay_block_on_state`] or [`replay_block`].
+/// Failure of [`replay_block_on_state`], [`replay_block`],
+/// [`replay_block_on_state_with_inspector`] or [`replay_block_with_inspector`].
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayBlockError {
     /// The block environment does not fit the chain.
@@ -284,13 +349,11 @@ where
     Ok((outcome, state))
 }
 
-/// Executes a block's transactions on `state`, with `inspector` attached from
-/// `options.inspect_from`.
+/// Executes a block's transactions on `state` without an inspector enabled.
 ///
 /// With `retention`, the block's transitions are merged into the state's bundle; without it they
 /// are left for the caller, as on a state without bundle updates, where merging does nothing.
-#[allow(clippy::too_many_arguments)]
-pub fn replay_block_on_state<DB, Ext, I, Tx>(
+pub fn replay_block_on_state<DB, Ext, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
     state: &mut State<DB>,
@@ -298,8 +361,84 @@ pub fn replay_block_on_state<DB, Ext, I, Tx>(
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
     options: &ReplayOptions,
+) -> Result<BlockReplayOutcome, ReplayBlockError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
+{
+    let executed = execute_block(
+        env,
+        chain,
+        state,
+        ext_envs,
+        txs,
+        options.block_limits,
+        options.stop_at,
+        NoOpInspector,
+        None,
+        None,
+    )?;
+    if let Some(retention) = retention {
+        state.merge_transitions(retention);
+    }
+
+    Ok(BlockReplayOutcome {
+        receipts: executed.receipts,
+        gas_used: executed.gas_used,
+        accessed_bucket_ids: executed.accessed_bucket_ids,
+    })
+}
+
+/// [`replay_block_on_state`] over a fresh bundle-updating state on `db`, merged with
+/// [`BundleRetention::Reverts`]; returns the post-state with the outcome.
+pub fn replay_block<DB, Ext, Tx>(
+    env: &DerivedBlockEnv,
+    chain: &ChainConfig,
+    db: DB,
+    ext_envs: ExternalEnvs<Ext>,
+    txs: impl IntoIterator<Item = Tx>,
+    options: &ReplayOptions,
+) -> Result<(BlockReplayOutcome, State<DB>), ReplayBlockError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
+{
+    let mut state = State::builder().with_database(db).with_bundle_update().build();
+    let outcome = replay_block_on_state(
+        env,
+        chain,
+        &mut state,
+        Some(BundleRetention::Reverts),
+        ext_envs,
+        txs,
+        options,
+    )?;
+    Ok((outcome, state))
+}
+
+/// Executes a block's transactions on `state`, with `inspector` attached from transaction index
+/// `inspect_from`.
+///
+/// The inspector sees transactions only, never a pre- or post-block system call. At or past the
+/// number of executed transactions it is left untouched, so tracing transaction `k` as it ran in
+/// its block takes `inspect_from = k` with [`ReplayOptions::with_stop_at`]`(k + 1)`.
+///
+/// With `retention`, the block's transitions are merged into the state's bundle; without it they
+/// are left for the caller, as on a state without bundle updates, where merging does nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_block_on_state_with_inspector<DB, Ext, I, Tx>(
+    env: &DerivedBlockEnv,
+    chain: &ChainConfig,
+    state: &mut State<DB>,
+    retention: Option<BundleRetention>,
+    ext_envs: ExternalEnvs<Ext>,
+    txs: impl IntoIterator<Item = Tx>,
+    options: &ReplayOptions,
+    inspect_from: usize,
     inspector: I,
-) -> Result<BlockReplayOutcome<I>, ReplayBlockError>
+) -> Result<InspectedBlockReplayOutcome<I>, ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
@@ -315,14 +454,14 @@ where
         options.block_limits,
         options.stop_at,
         inspector,
-        Some(options.inspect_from),
+        Some(inspect_from),
         None,
     )?;
     if let Some(retention) = retention {
         state.merge_transitions(retention);
     }
 
-    Ok(BlockReplayOutcome {
+    Ok(InspectedBlockReplayOutcome {
         receipts: executed.receipts,
         gas_used: executed.gas_used,
         accessed_bucket_ids: executed.accessed_bucket_ids,
@@ -330,17 +469,19 @@ where
     })
 }
 
-/// [`replay_block_on_state`] over a fresh bundle-updating state on `db`, merged with
-/// [`BundleRetention::Reverts`]; returns the post-state with the outcome.
-pub fn replay_block<DB, Ext, I, Tx>(
+/// [`replay_block_on_state_with_inspector`] over a fresh bundle-updating state on `db`, merged
+/// with [`BundleRetention::Reverts`]; returns the post-state with the outcome.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_block_with_inspector<DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
     db: DB,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
     options: &ReplayOptions,
+    inspect_from: usize,
     inspector: I,
-) -> Result<(BlockReplayOutcome<I>, State<DB>), ReplayBlockError>
+) -> Result<(InspectedBlockReplayOutcome<I>, State<DB>), ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
@@ -348,7 +489,7 @@ where
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
-    let outcome = replay_block_on_state(
+    let outcome = replay_block_on_state_with_inspector(
         env,
         chain,
         &mut state,
@@ -356,6 +497,7 @@ where
         ext_envs,
         txs,
         options,
+        inspect_from,
         inspector,
     )?;
     Ok((outcome, state))
@@ -372,8 +514,8 @@ where
 /// under `limits`; `EvmTxRuntimeLimits::from_spec` gives the spec's defaults. The result can
 /// differ from the transaction's run in its block: before REX1 it does not inherit the
 /// compute-gas cap that earlier transactions lowered, and the block's admission checks do not
-/// run. To observe a transaction as it ran in its block, use [`replay_block`] with
-/// `inspect_from`.
+/// run. To observe a transaction as it ran in its block, use [`replay_block_with_inspector`] with
+/// [`ReplayOptions::with_stop_at`].
 pub fn execute_single_tx<'db, DB, Ext, I>(
     env: &DerivedBlockEnv,
     db: &'db mut DB,
@@ -407,6 +549,42 @@ struct Executed<I> {
     inspector: I,
 }
 
+fn build_block_executor<'a, 'c, DB, Ext, I>(
+    env: &DerivedBlockEnv,
+    chain: &'c ChainConfig,
+    state: &'a mut State<DB>,
+    ext_envs: ExternalEnvs<Ext>,
+    limits: Option<BlockLimits>,
+    inspector: I,
+    inspect: bool,
+) -> Result<BlockExecutorFor<'a, 'c, DB, Ext, I>, ExecutorConfigError>
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    I: Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+{
+    if env.chain_id != chain.chain_id {
+        return Err(ExecutorConfigError::ChainIdMismatch {
+            env: env.chain_id,
+            chain: chain.chain_id,
+        });
+    }
+    let block_limits =
+        limits.unwrap_or_else(|| BlockLimits::from_spec(env.spec_id(), env.gas_limit));
+    let ctx = MegaBlockExecutionCtx::new(
+        env.parent_hash,
+        env.parent_beacon_block_root,
+        env.extra_data.clone(),
+        block_limits,
+    );
+    let mut evm = MegaEvmFactory::new()
+        .create_evm_with_external_envs(state, build_evm_env(env), ext_envs)
+        .with_inspector(inspector)
+        .with_tx_runtime_limits(block_limits.to_evm_tx_runtime_limits());
+    evm.set_inspector_enabled(inspect);
+    MegaBlockExecutor::try_new(evm, ctx, chain, OpAlloyReceiptBuilder::default())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_block<DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
@@ -426,28 +604,8 @@ where
     I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    if env.chain_id != chain.chain_id {
-        return Err(ExecutorConfigError::ChainIdMismatch {
-            env: env.chain_id,
-            chain: chain.chain_id,
-        }
-        .into());
-    }
-    let block_limits =
-        block_limits.unwrap_or_else(|| BlockLimits::from_spec(block_spec(env), env.gas_limit));
-    let ctx = MegaBlockExecutionCtx::new(
-        env.parent_hash,
-        env.parent_beacon_block_root,
-        env.extra_data.clone(),
-        block_limits,
-    );
-    let evm = MegaEvmFactory::new()
-        .create_evm_with_external_envs(state, build_evm_env(env), ext_envs)
-        .with_inspector(inspector)
-        .with_tx_runtime_limits(block_limits.to_evm_tx_runtime_limits());
     let mut executor =
-        MegaBlockExecutor::try_new(evm, ctx, chain, OpAlloyReceiptBuilder::default())?;
-    executor.evm_mut().set_inspector_enabled(false);
+        build_block_executor(env, chain, state, ext_envs, block_limits, inspector, false)?;
 
     executor.apply_pre_execution_changes()?;
     for (index, tx) in txs.into_iter().take(stop_at.unwrap_or(usize::MAX)).enumerate() {
@@ -473,4 +631,151 @@ where
     let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
     accessed_bucket_ids.sort_unstable();
     Ok(Executed { receipts, gas_used, accessed_bucket_ids, inspector: evm.into_inner().inspector })
+}
+
+#[cfg(test)]
+mod tests {
+    use core::convert::Infallible;
+
+    use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy};
+    use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
+    use mega_evm::{
+        test_utils::{BytecodeBuilder, MemoryDatabase},
+        ExternalEnvFactory, MegaTxEnvelope, TestExternalEnvs,
+    };
+    use revm::{
+        bytecode::opcode::{ADD, PUSH0, SLOAD, SSTORE},
+        context::ContextTr,
+        database::State,
+        interpreter::{
+            CallInputs, CallOutcome, CreateInputs, CreateOutcome, Interpreter, InterpreterTypes,
+        },
+        primitives::Log,
+        Inspector,
+    };
+
+    use super::*;
+    use crate::derive_block_env_from_header;
+
+    const CALLER: Address = address!("2000000000000000000000000000000000000002");
+    const CONTRACT: Address = address!("1000000000000000000000000000000000000001");
+
+    /// Panics if any inspector hook runs, pinning that uninspected execution stays on
+    /// `ExecuteEvm::transact` rather than dispatching through `InspectEvm`.
+    struct ForbidInspector;
+
+    impl<CTX: ContextTr, INTR: InterpreterTypes> Inspector<CTX, INTR> for ForbidInspector {
+        fn initialize_interp(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
+            panic!("inspector hook initialize_interp must not run when inspect is disabled");
+        }
+
+        fn step(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
+            panic!("inspector hook step must not run when inspect is disabled");
+        }
+
+        fn step_end(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
+            panic!("inspector hook step_end must not run when inspect is disabled");
+        }
+
+        fn log(&mut self, _context: &mut CTX, _log: Log) {
+            panic!("inspector hook log must not run when inspect is disabled");
+        }
+
+        fn call(&mut self, _context: &mut CTX, _inputs: &mut CallInputs) -> Option<CallOutcome> {
+            panic!("inspector hook call must not run when inspect is disabled");
+        }
+
+        fn call_end(
+            &mut self,
+            _context: &mut CTX,
+            _inputs: &CallInputs,
+            _outcome: &mut CallOutcome,
+        ) {
+            panic!("inspector hook call_end must not run when inspect is disabled");
+        }
+
+        fn create(
+            &mut self,
+            _context: &mut CTX,
+            _inputs: &mut CreateInputs,
+        ) -> Option<CreateOutcome> {
+            panic!("inspector hook create must not run when inspect is disabled");
+        }
+
+        fn create_end(
+            &mut self,
+            _context: &mut CTX,
+            _inputs: &CreateInputs,
+            _outcome: &mut CreateOutcome,
+        ) {
+            panic!("inspector hook create_end must not run when inspect is disabled");
+        }
+    }
+
+    #[test]
+    fn test_execute_block_with_no_inspect_from_keeps_inspector_disabled() {
+        let chain = ChainConfig::from_chain_id(1337);
+        let header = Header {
+            parent_hash: B256::repeat_byte(0x11),
+            beneficiary: address!("4200000000000000000000000000000000000011"),
+            number: 1_000,
+            gas_limit: 30_000_000,
+            timestamp: 1_800_000_000,
+            mix_hash: B256::repeat_byte(0x22),
+            base_fee_per_gas: Some(1_000_000),
+            extra_data: Bytes::from_static(&[0, 0, 0, 0, 8, 0, 0, 0, 2]),
+            parent_beacon_block_root: Some(B256::repeat_byte(0x33)),
+            ..Default::default()
+        };
+        let env = derive_block_env_from_header(&header, &chain).unwrap();
+
+        let code = BytecodeBuilder::default()
+            .append(PUSH0)
+            .append(SLOAD)
+            .push_number(1u8)
+            .append(ADD)
+            .append(PUSH0)
+            .append(SSTORE)
+            .stop()
+            .build();
+        let mut db = MemoryDatabase::default();
+        db.set_account_code(CONTRACT, code);
+        db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
+        let mut state = State::builder().with_database(db).with_bundle_update().build();
+
+        let txs: Vec<_> = (0..2)
+            .map(|nonce| {
+                let tx = TxLegacy {
+                    chain_id: Some(chain.chain_id),
+                    nonce,
+                    gas_price: 2_000_000,
+                    gas_limit: 1_000_000,
+                    to: TxKind::Call(CONTRACT),
+                    value: U256::ZERO,
+                    input: Bytes::new(),
+                };
+                let signed =
+                    Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
+                Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
+            })
+            .collect();
+
+        let ext_envs = TestExternalEnvs::<Infallible>::new().external_envs(env.number);
+        let executed = execute_block(
+            &env,
+            &chain,
+            &mut state,
+            ext_envs,
+            &txs,
+            None,
+            None,
+            ForbidInspector,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(executed.receipts.len(), 2);
+        assert!(executed.receipts.iter().all(TxReceipt::status));
+    }
 }

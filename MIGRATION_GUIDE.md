@@ -132,7 +132,7 @@ New; everything here except the `evm` feature bullets builds without that featur
 - `calculate_receipt_root` and `encode_receipt_for_trie` take any `roots::TrieReceipt`, which `OpReceipt` and `OpReceiptEnvelope` implement with the same encoding; `calculate_logs_bloom` takes any `TxReceipt`.
 - `assemble_header(&env, &commitments, &chain)` returns `Result<Header, HeaderAssemblyError>` from `BlockCommitments { state_root, transactions_root, receipts_root, logs_bloom, gas_used, withdrawals_root }`.
 - The `CommitmentEngine` trait computes a block's `CommitmentOutput { state_root, withdrawals_root }` from its state diff.
-- With the `evm` feature: `ChainConfig::spec_id(ts)` and `build_evm_env(&env)`, the `revm` environment at the spec of `env.active_hardfork`.
+- With the `evm` feature: `ChainConfig::spec_id(ts)`, `DerivedBlockEnv::spec_id()` and `build_evm_env(&env)`, the `revm` environment at the spec of `env.active_hardfork`.
 - With the `evm` feature: `ChainConfig::with_fixed_spec(spec)`, a chain that runs `spec` from genesis with the chain's params.
   Derive environments from the unforced chain and set `env.active_hardfork = fixed.hardfork(env.timestamp)` before passing them with the fixed chain, or the entry points fail with `SpecMismatch`.
 
@@ -140,15 +140,18 @@ New; everything here except the `evm` feature bullets builds without that featur
 
 New; the block entry points run one block through `MegaBlockExecutor`, which stays the interface for anything they do not cover.
 
+- `new_block_executor(&env, &chain, &mut state, ext_envs, limits)` and `new_block_executor_with_inspector(&env, &chain, &mut state, ext_envs, limits, inspector)` construct a stepwise `BlockExecutorFor<'a, 'c, DB, Ext, I>` directly over `&chain` and caller-owned `ExternalEnvs` (with `inspect == false` and `inspect == true` respectively), returning `Result<_, ExecutorConfigError>`.
 - `build_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options, &mut commitment)` returns `BlockBuildOutcome { header, receipts }` or `BuildBlockError`.
 - `build_block(&env, &chain, db, ext_envs, txs, &options, &mut commitment)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-- `replay_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspector)` returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, inspector }` or `ReplayBlockError`.
-- `replay_block(&env, &chain, db, ext_envs, txs, &options, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
+- `replay_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options)` runs without an inspector (`inspect == false`) and returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids }` or `ReplayBlockError`.
+- `replay_block(&env, &chain, db, ext_envs, txs, &options)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
+- `replay_block_on_state_with_inspector(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspect_from, inspector)` enables `inspector` from transaction index `inspect_from` and returns `InspectedBlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, inspector }` or `ReplayBlockError`.
+- `replay_block_with_inspector(&env, &chain, db, ext_envs, txs, &options, inspect_from, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
 - `execute_single_tx(&env, &mut db, ext_envs, limits, tx, inspector)` runs one `MegaTransaction` under `EvmTxRuntimeLimits` in a fresh EVM without committing it, returning `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
 - `retention` is a `BundleRetention` for building and an `Option<BundleRetention>` for replay, where `None` leaves the block's transitions unmerged.
-- `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at, inspect_from }` are `#[non_exhaustive]`, so start from `Default`.
+- `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at }` are `#[non_exhaustive]`, so start from `Default` (with `with_block_limits` / `with_stop_at`).
 - `block_limits: None` runs the block under `BlockLimits::from_spec` at its spec and gas limit, as the block executor does on chain.
-- To trace transaction `k` as it ran in its block, replay with `stop_at: Some(k + 1)` and `inspect_from: k`.
+- To trace transaction `k` as it ran in its block, use `replay_block_with_inspector` (or `replay_block_on_state_with_inspector`) with `ReplayOptions::default().with_stop_at(k + 1)` and `inspect_from = k`.
 - `build_block_on_state` needs a `State` built `with_bundle_update()` that holds no changes yet, and a commitment engine with `StateDiff = BundleState`.
   A state with unmerged transitions, or with any account, contract or revert in its bundle, fails with `BuildBlockError::StateNotEmpty`.
 - The inspector sees transactions only, never the pre- and post-block system calls or the nested `KeylessDeploy` sandbox; for the sandbox, drive `MegaBlockExecutor` and use `set_keyless_sandbox_hook`.
@@ -200,4 +203,4 @@ These compile, but behave differently from what a v1.7.5 caller may expect.
 - `execute_single_tx` reads the system address from the database, which should already hold the block's pre-block changes.
   It takes no `ChainConfig`, so it cannot detect an `active_hardfork` that is not the chain's.
   It runs in a fresh EVM, so it does not reproduce the pre-`REX1` compute-gas cap that earlier transactions of a block lowered, nor the block's per-transaction admission checks.
-  To observe a transaction as it ran in its block, use `replay_block` with `stop_at` and `inspect_from`.
+  To observe a transaction as it ran in its block, use `replay_block_with_inspector` with `ReplayOptions::with_stop_at` and `inspect_from`.
