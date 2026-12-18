@@ -473,6 +473,31 @@ impl MegaHardforkConfig {
         }
     }
 
+    /// Materializes a [`MegaHardforkConfig`] from any [`MegaHardforks`] implementation.
+    ///
+    /// Copies every Ethereum, Optimism, and `MegaETH` fork activation (omitting
+    /// [`ForkCondition::Never`] entries) together with the configured `SequencerRegistry`
+    /// parameters.
+    pub fn from_hardforks(hardforks: &(impl MegaHardforks + ?Sized)) -> Self {
+        let mut config = Self::empty();
+        for &fork in EthereumHardfork::VARIANTS {
+            config = config.with_ethereum(fork, hardforks.ethereum_fork_activation(fork));
+        }
+        for &fork in OpHardfork::VARIANTS {
+            config = config.with_op(fork, hardforks.op_fork_activation(fork));
+        }
+        for &fork in MegaHardfork::VARIANTS {
+            config = config.with_mega(fork, hardforks.mega_fork_activation(fork));
+        }
+        if let Some(params) = hardforks.sequencer_registry_config() {
+            config = config.with_sequencer_registry(*params);
+        }
+        if let Some(params) = hardforks.sequencer_registry_rex6_config() {
+            config = config.with_sequencer_registry_rex6(*params);
+        }
+        config
+    }
+
     /// Sets the activation of an Ethereum hardfork.
     pub fn with_ethereum(mut self, fork: EthereumHardfork, condition: ForkCondition) -> Self {
         set(&mut self.ethereum, fork, condition);
@@ -868,5 +893,84 @@ mod tests {
                 later_timestamp: 50,
             })
         );
+    }
+
+    #[test]
+    fn test_from_hardforks_roundtrips_canonical_and_custom_configs() {
+        let rex5 = SequencerRegistryConfig::new(
+            alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
+            alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
+        )
+        .unwrap();
+        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(42).unwrap());
+
+        let custom = MegaHardforkConfig::empty()
+            .with_ethereum(EthereumHardfork::Frontier, ForkCondition::Block(0))
+            .with_ethereum(
+                EthereumHardfork::Paris,
+                ForkCondition::TTD {
+                    activation_block_number: 5,
+                    fork_block: Some(5),
+                    total_difficulty: U256::from(100),
+                },
+            )
+            .with_ethereum(EthereumHardfork::Prague, ForkCondition::Timestamp(10))
+            .with_op(OpHardfork::Bedrock, ForkCondition::Block(1))
+            .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(2))
+            .with_op(OpHardfork::Isthmus, ForkCondition::Timestamp(10))
+            .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(20))
+            .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(30))
+            .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(40))
+            .with_mega(MegaHardfork::MiniRex1, ForkCondition::Never)
+            .with_sequencer_registry(rex5)
+            .with_sequencer_registry_rex6(rex6);
+
+        for cfg in [
+            MegaHardforkConfig::empty(),
+            MegaHardforkConfig::new(),
+            crate::mainnet_hardforks(),
+            crate::testnet_hardforks(),
+            custom.clone(),
+        ] {
+            assert_eq!(MegaHardforkConfig::from_hardforks(&cfg), cfg);
+        }
+
+        // Also verify conversion from a foreign `MegaHardforks` implementation and via
+        // `&dyn MegaHardforks`.
+        struct ForeignHardforks {
+            inner: MegaHardforkConfig,
+        }
+
+        impl EthereumHardforks for ForeignHardforks {
+            fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
+                self.inner.ethereum_fork_activation(fork)
+            }
+        }
+
+        impl OpHardforks for ForeignHardforks {
+            fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
+                self.inner.op_fork_activation(fork)
+            }
+        }
+
+        impl MegaHardforks for ForeignHardforks {
+            fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition {
+                self.inner.mega_fork_activation(fork)
+            }
+
+            fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+                self.inner.sequencer_registry_config()
+            }
+
+            fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+                self.inner.sequencer_registry_rex6_config()
+            }
+        }
+
+        let foreign = ForeignHardforks { inner: custom.clone() };
+        assert_eq!(MegaHardforkConfig::from_hardforks(&foreign), custom);
+
+        let dyn_ref: &dyn MegaHardforks = &foreign;
+        assert_eq!(MegaHardforkConfig::from_hardforks(dyn_ref), custom);
     }
 }

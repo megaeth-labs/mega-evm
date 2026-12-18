@@ -11,8 +11,6 @@ use alloy_rlp::Encodable;
 use mega_hardforks::alloy_op_hardforks::OpHardforks;
 use op_alloy_consensus::{OpDepositReceipt, OpReceipt, OpReceiptEnvelope, OpTxReceipt};
 
-use crate::config::ChainConfig;
-
 /// Computes the ordered trie root of typed transactions.
 pub fn calculate_transactions_root<T: Encodable2718>(txs: &[T]) -> B256 {
     proofs::calculate_transaction_root(txs)
@@ -92,7 +90,7 @@ fn encode_stripped_deposit<T: Encodable>(
 /// Computes the OP receipt trie root and applies the historical Regolith nonce rule.
 pub fn calculate_receipt_root<R: TrieReceipt>(
     receipts: &[R],
-    chain: &ChainConfig,
+    chain: &(impl OpHardforks + ?Sized),
     timestamp: u64,
 ) -> B256 {
     let strip_nonce = strips_deposit_nonce(chain, timestamp);
@@ -104,14 +102,14 @@ pub fn calculate_receipt_root<R: TrieReceipt>(
 /// Appends a receipt's EIP-2718 trie encoding to the output buffer.
 pub fn encode_receipt_for_trie<R: TrieReceipt>(
     receipt: &R,
-    chain: &ChainConfig,
+    chain: &(impl OpHardforks + ?Sized),
     timestamp: u64,
     out: &mut Vec<u8>,
 ) {
     receipt.encode_for_trie(strips_deposit_nonce(chain, timestamp), out);
 }
 
-fn strips_deposit_nonce(chain: &ChainConfig, timestamp: u64) -> bool {
+fn strips_deposit_nonce(chain: &(impl OpHardforks + ?Sized), timestamp: u64) -> bool {
     chain.is_regolith_active_at_timestamp(timestamp) &&
         !chain.is_canyon_active_at_timestamp(timestamp)
 }

@@ -1442,3 +1442,421 @@ fn test_derived_block_env_spec_id_matches_chain_config() {
         }
     }
 }
+
+#[test]
+fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
+    use alloy_primitives::hex;
+    use alloy_sol_types::SolCall;
+    use mega_evm::{
+        sandbox::calculate_keyless_deploy_address, IKeylessDeploy, SaltEnv, KEYLESS_DEPLOY_ADDRESS,
+    };
+    use revm::bytecode::opcode::{BLOCKHASH, INVALID};
+
+    // Build a pre-EIP-155 keyless deployment transaction whose constructor writes a storage slot
+    // (querying SALT bucket capacities for both the deployed contract account and the slot inside
+    // the sandbox) and then halts with `INVALID` so the sandbox deployment reverts.
+    const SANDBOX_SLOT: u64 = 0xdead_beef;
+    let init_code = BytecodeBuilder::default()
+        .push_number(1u8)
+        .push_number(SANDBOX_SLOT)
+        .append(SSTORE)
+        .append(INVALID)
+        .build();
+    let keyless_tx = TxLegacy {
+        nonce: 0,
+        gas_price: 100_000_000_000,
+        gas_limit: 1_000_000,
+        to: TxKind::Create,
+        value: U256::ZERO,
+        input: init_code,
+        chain_id: None,
+    };
+    let sig = Signature::new(
+        U256::from_be_bytes(hex!(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        )),
+        U256::from_be_bytes(hex!(
+            "2222222222222222222222222222222222222222222222222222222222222222"
+        )),
+        false,
+    );
+    let signed_keyless = Signed::new_unchecked(keyless_tx, sig, B256::ZERO);
+    let mut keyless_rlp = Vec::new();
+    signed_keyless.rlp_encode(&mut keyless_rlp);
+    let deploy_signer = signed_keyless.recover_signer().expect("recover keyless deploy signer");
+    let deployed_addr = calculate_keyless_deploy_address(deploy_signer);
+
+    let sandbox_account_bucket =
+        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(deployed_addr);
+    let sandbox_slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
+        deployed_addr,
+        U256::from(SANDBOX_SLOT),
+    );
+
+    let keyless_calldata = IKeylessDeploy::keylessDeployCall {
+        keylessDeploymentTransaction: Bytes::from(keyless_rlp),
+        gasLimitOverride: U256::from(10_000_000u64),
+    }
+    .abi_encode();
+
+    const BLOCKHASH_READER: Address = address!("1000000000000000000000000000000000000099");
+    const QUERIED_BLOCK: u64 = 999;
+    let expected_block_hash = B256::repeat_byte(0xab);
+
+    let make_db = || {
+        let mut db = database();
+        db.set_account_code(
+            BLOCKHASH_READER,
+            BytecodeBuilder::default()
+                .push_number(QUERIED_BLOCK as u16)
+                .append(BLOCKHASH)
+                .append(POP)
+                .stop()
+                .build(),
+        );
+        db.cache.block_hashes.insert(U256::from(QUERIED_BLOCK), expected_block_hash);
+        db
+    };
+
+    let make_call = |nonce, to, input| {
+        let tx = TxLegacy {
+            chain_id: Some(CHAIN_ID),
+            nonce,
+            gas_price: 2_000_000,
+            gas_limit: 5_000_000,
+            to: TxKind::Call(to),
+            value: U256::ZERO,
+            input,
+        };
+        let signed = Signed::new_unhashed(tx, Signature::test_signature());
+        Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
+    };
+
+    let txs = vec![
+        make_call(0, KEYLESS_DEPLOY_ADDRESS, Bytes::from(keyless_calldata)),
+        make_call(1, BLOCKHASH_READER, Bytes::new()),
+    ];
+
+    let env = env();
+    let chain = chain();
+
+    // Baseline: plain stepwise `new_block_executor` without `RecordingSaltEnv` misses sandbox
+    // bucket reads because the sandbox keeps a local dynamic-gas cache.
+    let mut plain_state = State::builder().with_database(make_db()).with_bundle_update().build();
+    let mut plain_exec =
+        new_block_executor(&env, &chain, &mut plain_state, ext_envs(), None).unwrap();
+    plain_exec.apply_pre_execution_changes().unwrap();
+    for tx in &txs {
+        plain_exec.execute_transaction(tx).unwrap();
+    }
+    let (plain_evm, _) = plain_exec.finish().unwrap();
+    let plain_buckets = plain_evm.get_accessed_bucket_ids();
+    assert!(
+        !plain_buckets.contains(&sandbox_slot_bucket),
+        "sandbox slot bucket {sandbox_slot_bucket} should be absent from parent EVM's local cache"
+    );
+
+    // Uninspected `replay_block_on_state` captures both sandbox buckets and accessed block hashes.
+    let mut replay_state = State::builder().with_database(make_db()).with_bundle_update().build();
+    let outcome = replay_block_on_state(
+        &env,
+        &chain,
+        &mut replay_state,
+        Some(BundleRetention::Reverts),
+        ext_envs(),
+        &txs,
+        &ReplayOptions::default(),
+    )
+    .unwrap();
+    assert!(outcome.receipts[1].status());
+    assert!(
+        outcome.accessed_bucket_ids.contains(&sandbox_account_bucket),
+        "missing sandbox account bucket {sandbox_account_bucket} in {:?}",
+        outcome.accessed_bucket_ids
+    );
+    assert!(
+        outcome.accessed_bucket_ids.contains(&sandbox_slot_bucket),
+        "missing sandbox slot bucket {sandbox_slot_bucket} in {:?}",
+        outcome.accessed_bucket_ids
+    );
+    assert!(outcome.accessed_bucket_ids.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(outcome.accessed_block_hashes.get(&QUERIED_BLOCK), Some(&expected_block_hash));
+    assert_eq!(outcome.accessed_block_hashes.len(), 1);
+
+    // Inspected `replay_block_with_inspector` reports the exact same buckets and block hashes.
+    let (inspected, _) = replay_block_with_inspector(
+        &env,
+        &chain,
+        make_db(),
+        ext_envs(),
+        &txs,
+        &ReplayOptions::default(),
+        0,
+        StepCounter::default(),
+    )
+    .unwrap();
+    assert_eq!(inspected.accessed_bucket_ids, outcome.accessed_bucket_ids);
+    assert_eq!(inspected.accessed_block_hashes, outcome.accessed_block_hashes);
+    assert!(inspected.inspector.0 > 0);
+
+    // Reusing `&mut State` across blocks preserves `state.block_hashes` until reset.
+    replay_state.block_hashes = Default::default();
+    let next_header = Header {
+        number: env.number + 1,
+        timestamp: env.timestamp + 1,
+        parent_hash: B256::repeat_byte(0x99),
+        ..header()
+    };
+    let next_env = derive_block_env_from_header(&next_header, &chain).unwrap();
+    let next_txs = [make_call(2, CONTRACT, Bytes::new())];
+    let next_outcome = replay_block_on_state(
+        &next_env,
+        &chain,
+        &mut replay_state,
+        Some(BundleRetention::Reverts),
+        envs().external_envs(next_env.number),
+        &next_txs,
+        &ReplayOptions::default(),
+    )
+    .unwrap();
+    assert!(next_outcome.accessed_block_hashes.is_empty());
+}
+
+#[test]
+fn test_execute_block_unbounded_vs_finite_encode_and_da_limits_equivalence() {
+    use alloy_consensus::Sealed;
+    use op_alloy_consensus::TxDeposit;
+
+    const DEPOSITOR: Address = address!("3000000000000000000000000000000000000003");
+
+    let deposit = TxDeposit {
+        source_hash: B256::repeat_byte(0x01),
+        from: DEPOSITOR,
+        to: TxKind::Call(CONTRACT),
+        mint: 10u128.pow(18),
+        value: U256::ZERO,
+        gas_limit: 500_000,
+        is_system_transaction: false,
+        input: Bytes::new(),
+    };
+    let deposit_tx =
+        Recovered::new_unchecked(MegaTxEnvelope::Deposit(Sealed::new(deposit)), DEPOSITOR);
+    let regular_tx0 = {
+        let tx = TxLegacy {
+            chain_id: Some(CHAIN_ID),
+            nonce: 0,
+            gas_price: 2_000_000,
+            gas_limit: 1_000_000,
+            to: TxKind::Call(CONTRACT),
+            value: U256::ZERO,
+            input: Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef]),
+        };
+        Recovered::new_unchecked(
+            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
+            CALLER,
+        )
+    };
+    let regular_tx1 = {
+        let tx = TxLegacy {
+            chain_id: Some(CHAIN_ID),
+            nonce: 1,
+            gas_price: 2_000_000,
+            gas_limit: 1_000_000,
+            to: TxKind::Call(CONTRACT),
+            value: U256::ZERO,
+            input: Bytes::from(vec![0x42u8; 256]),
+        };
+        Recovered::new_unchecked(
+            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
+            CALLER,
+        )
+    };
+    let txs = vec![deposit_tx, regular_tx0, regular_tx1];
+
+    let env = env();
+    let chain = chain();
+    let base_limits = BlockLimits::from_spec(env.spec_id(), env.gas_limit);
+
+    // 1. Default unbounded limits (encode + DA limits == u64::MAX).
+    let mut unbounded_state =
+        State::builder().with_database(database()).with_bundle_update().build();
+    let unbounded = replay_block_on_state(
+        &env,
+        &chain,
+        &mut unbounded_state,
+        Some(BundleRetention::Reverts),
+        ext_envs(),
+        &txs,
+        &ReplayOptions::default(),
+    )
+    .unwrap();
+    let unbounded_bundle = unbounded_state.take_bundle();
+
+    // 2. Finite encode + DA limits, finite encode only, and finite DA only.
+    let limit_variants = [
+        base_limits
+            .with_tx_encode_size_limit(100_000)
+            .with_block_txs_encode_size_limit(1_000_000)
+            .with_tx_da_size_limit(100_000)
+            .with_block_da_size_limit(1_000_000),
+        base_limits.with_tx_encode_size_limit(100_000).with_block_txs_encode_size_limit(1_000_000),
+        base_limits.with_tx_da_size_limit(100_000).with_block_da_size_limit(1_000_000),
+    ];
+
+    for limits in limit_variants {
+        let mut finite_state =
+            State::builder().with_database(database()).with_bundle_update().build();
+        let finite = replay_block_on_state(
+            &env,
+            &chain,
+            &mut finite_state,
+            Some(BundleRetention::Reverts),
+            ext_envs(),
+            &txs,
+            &ReplayOptions::default().with_block_limits(limits),
+        )
+        .unwrap();
+        assert_eq!(finite.receipts, unbounded.receipts);
+        assert_eq!(finite.gas_used, unbounded.gas_used);
+        assert_eq!(
+            roots::calculate_logs_bloom(&finite.receipts),
+            roots::calculate_logs_bloom(&unbounded.receipts)
+        );
+        assert_eq!(
+            roots::calculate_receipt_root(&finite.receipts, &chain, env.timestamp),
+            roots::calculate_receipt_root(&unbounded.receipts, &chain, env.timestamp)
+        );
+        assert_eq!(finite.accessed_bucket_ids, unbounded.accessed_bucket_ids);
+        assert_eq!(finite.accessed_block_hashes, unbounded.accessed_block_hashes);
+        assert_eq!(finite_state.take_bundle(), unbounded_bundle);
+    }
+
+    // 3. Stepwise `new_block_executor` + `execute_transaction`.
+    let mut stepwise_state =
+        State::builder().with_database(database()).with_bundle_update().build();
+    let mut executor =
+        new_block_executor(&env, &chain, &mut stepwise_state, ext_envs(), None).unwrap();
+    executor.apply_pre_execution_changes().unwrap();
+    for tx in &txs {
+        executor.execute_transaction(tx).unwrap();
+    }
+    let (evm, result) = executor.finish().unwrap();
+    let mut stepwise_buckets = evm.get_accessed_bucket_ids();
+    stepwise_buckets.sort_unstable();
+    let stepwise_hashes = evm.get_accessed_block_hashes();
+    stepwise_state.merge_transitions(BundleRetention::Reverts);
+
+    assert_eq!(result.receipts, unbounded.receipts);
+    assert_eq!(result.gas_used, unbounded.gas_used);
+    assert_eq!(stepwise_buckets, unbounded.accessed_bucket_ids);
+    assert_eq!(stepwise_hashes, unbounded.accessed_block_hashes);
+    assert_eq!(stepwise_state.take_bundle(), unbounded_bundle);
+
+    // 4. `build_block_on_state` with unbounded vs finite encode & DA limits.
+    let mut build_unbounded_state =
+        State::builder().with_database(database()).with_bundle_update().build();
+    let mut commitment_a =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+    let built_unbounded = build_block_on_state(
+        &env,
+        &chain,
+        &mut build_unbounded_state,
+        BundleRetention::Reverts,
+        ext_envs(),
+        &txs,
+        &BuildOptions::default(),
+        &mut commitment_a,
+    )
+    .unwrap();
+
+    let mut build_finite_state =
+        State::builder().with_database(database()).with_bundle_update().build();
+    let mut commitment_b =
+        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+    let built_finite = build_block_on_state(
+        &env,
+        &chain,
+        &mut build_finite_state,
+        BundleRetention::Reverts,
+        ext_envs(),
+        &txs,
+        &BuildOptions::default().with_block_limits(limit_variants[0]),
+        &mut commitment_b,
+    )
+    .unwrap();
+    assert_eq!(built_unbounded, built_finite);
+    assert_eq!(build_unbounded_state.take_bundle(), build_finite_state.take_bundle());
+
+    // 5. Tight finite DA limit rejects non-deposit tx while still exempting the deposit tx.
+    let tight_da = base_limits.with_tx_da_size_limit(1);
+    let deposit_only = replay_block(
+        &env,
+        &chain,
+        database(),
+        ext_envs(),
+        &txs[..1],
+        &ReplayOptions::default().with_block_limits(tight_da),
+    )
+    .unwrap();
+    assert_eq!(deposit_only.0.receipts.len(), 1);
+    let err = replay_block(
+        &env,
+        &chain,
+        database(),
+        ext_envs(),
+        &txs,
+        &ReplayOptions::default().with_block_limits(tight_da),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("Data availability size limit exceeded") ||
+            err.to_string().contains("data availability"),
+        "{err}"
+    );
+
+    // 6. Tight finite encode size limit rejects oversized tx in both replay and build.
+    let tight_encode = base_limits.with_tx_encode_size_limit(1);
+    let err = replay_block(
+        &env,
+        &chain,
+        database(),
+        ext_envs(),
+        &txs,
+        &ReplayOptions::default().with_block_limits(tight_encode),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("encode size limit exceeded"), "{err}");
+
+    // 7. EVM validation failure (e.g. bad nonce) reports the transaction's hash via `tx.tx_hash`.
+    let bad_nonce_tx = {
+        let tx = TxLegacy {
+            chain_id: Some(CHAIN_ID),
+            nonce: 99,
+            gas_price: 2_000_000,
+            gas_limit: 100_000,
+            to: TxKind::Call(CONTRACT),
+            value: U256::ZERO,
+            input: Bytes::new(),
+        };
+        Recovered::new_unchecked(
+            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
+            CALLER,
+        )
+    };
+    let expected_hash = bad_nonce_tx.inner().tx_hash();
+    let err = replay_block(
+        &env,
+        &chain,
+        database(),
+        ext_envs(),
+        &[bad_nonce_tx],
+        &ReplayOptions::default(),
+    )
+    .unwrap_err();
+    match err {
+        ReplayBlockError::Execution(alloy_evm::block::BlockExecutionError::Validation(
+            alloy_evm::block::BlockValidationError::InvalidTx { hash, .. },
+        )) => assert_eq!(hash, expected_hash),
+        other => panic!("expected InvalidTx with tx hash {expected_hash}, got {other:?}"),
+    }
+}
