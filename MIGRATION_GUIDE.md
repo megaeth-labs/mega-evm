@@ -173,7 +173,7 @@ These compile, but behave differently from what a v1.7.5 caller may expect.
   A failed SALT bucket-capacity lookup in these calls is also still a validation error before `REX6`, which exempts them from SALT.
 - A block number above `u64::MAX` is `ExecutorConfigError::BlockNumberOverflow` from the `try_*` constructors, and a validation error wrapping it from `pre_execution_changes`, instead of a panic.
   A block timestamp above `u64::MAX` is `ExecutorConfigError::TimestampOverflow` from the same constructors; it used to saturate.
-- `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message and a structured `kind() -> SequencerRegistryErrorKind` (`MissingConfig`, `SystemCallFailed`, `SystemCallReverted`, `Validation`).
+- `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping the `#[non_exhaustive]` enum `mega_executor::SequencerRegistryValidationError::{MissingConfig, SystemCallFailed, SystemCallReverted, Validation}` with the same `Display` message.
   Code that matched the old variant must match `BlockValidationError::Other(err)` and call `err.downcast_ref::<mega_executor::SequencerRegistryValidationError>()` instead.
 - `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
   The block executor still fails such a block in its pre-block deploy, but a direct caller must check the params itself.

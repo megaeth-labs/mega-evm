@@ -6,10 +6,7 @@ use core::fmt::Debug;
 use revm::primitives::hash_map::Entry;
 
 use alloy_primitives::{Address, BlockNumber, U256};
-use revm::{
-    context::BlockEnv,
-    primitives::{HashMap, HashSet},
-};
+use revm::{context::BlockEnv, primitives::HashMap};
 
 use crate::{constants, BucketId, MegaSpecId, SaltEnv, MIN_BUCKET_SIZE};
 
@@ -28,9 +25,8 @@ pub struct DynamicGasCost<SaltEnvImpl> {
     /// Bucket IDs accessed by nested sandbox executions that shared `salt_env`.
     ///
     /// Kept separate from `bucket_cost_mulitipers` so sandbox lookups appear in
-    /// [`get_bucket_ids`](Self::get_bucket_ids) for witness/accounting completeness without
-    /// populating or altering the parent's dynamic-gas multiplier cache.
-    sandbox_accessed_bucket_ids: HashSet<BucketId>,
+    /// [`get_bucket_ids`](Self::get_bucket_ids) without populating the parent's multiplier cache.
+    sandbox_accessed_bucket_ids: Vec<BucketId>,
 }
 
 impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
@@ -41,7 +37,7 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
             parent_block,
             salt_env,
             bucket_cost_mulitipers: HashMap::default(),
-            sandbox_accessed_bucket_ids: HashSet::default(),
+            sandbox_accessed_bucket_ids: Vec::new(),
         }
     }
 
@@ -54,29 +50,21 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
 
     /// Records bucket IDs accessed by a nested sandbox execution that shared `salt_env`.
     ///
-    /// Updates only the witness-only accessed-bucket set returned by
-    /// [`get_bucket_ids`](Self::get_bucket_ids); never populates `bucket_cost_mulitipers`, so
-    /// parent gas pricing and cache isolation remain untouched.
-    pub(crate) fn record_accessed_bucket_ids(
-        &mut self,
-        bucket_ids: impl IntoIterator<Item = BucketId>,
-    ) {
+    /// Updates only the witness-only list returned by [`get_bucket_ids`](Self::get_bucket_ids);
+    /// never populates `bucket_cost_mulitipers`, so parent gas pricing stays isolated.
+    pub(crate) fn record_accessed_bucket_ids(&mut self, bucket_ids: Vec<BucketId>) {
         self.sandbox_accessed_bucket_ids.extend(bucket_ids);
     }
 
     /// Gets the bucket IDs used during transaction execution, including any bucket IDs accessed by
     /// nested sandbox executions that shared `salt_env`.
     pub fn get_bucket_ids(&self) -> Vec<BucketId> {
-        if self.sandbox_accessed_bucket_ids.is_empty() {
-            return self.bucket_cost_mulitipers.keys().copied().collect();
-        }
         let mut ids: Vec<BucketId> = self.bucket_cost_mulitipers.keys().copied().collect();
-        ids.extend(
-            self.sandbox_accessed_bucket_ids
-                .iter()
-                .copied()
-                .filter(|id| !self.bucket_cost_mulitipers.contains_key(id)),
-        );
+        if !self.sandbox_accessed_bucket_ids.is_empty() {
+            ids.extend(self.sandbox_accessed_bucket_ids.iter().copied());
+            ids.sort_unstable();
+            ids.dedup();
+        }
         ids
     }
 
@@ -346,15 +334,13 @@ mod tests {
         use std::rc::Rc;
 
         #[derive(Debug, Clone)]
-        struct CountingSaltEnv {
-            lookups: Rc<RefCell<HashMap<BucketId, usize>>>,
-        }
+        struct CountingSaltEnv(Rc<RefCell<HashMap<BucketId, usize>>>);
 
         impl SaltEnv for CountingSaltEnv {
             type Error = Infallible;
 
             fn get_bucket_capacity(&self, bucket_id: BucketId) -> Result<u64, Self::Error> {
-                *self.lookups.borrow_mut().entry(bucket_id).or_default() += 1;
+                *self.0.borrow_mut().entry(bucket_id).or_default() += 1;
                 Ok(MIN_BUCKET_SIZE as u64 * 3)
             }
 
@@ -368,37 +354,34 @@ mod tests {
         }
 
         let lookups = Rc::new(RefCell::new(HashMap::default()));
-        let mut cost =
-            DynamicGasCost::new(MegaSpecId::REX5, CountingSaltEnv { lookups: lookups.clone() }, 0);
+        let mut cost = DynamicGasCost::new(MegaSpecId::REX5, CountingSaltEnv(lookups.clone()), 0);
+        let (slot, acct) = (U256::from(42u64), Address::with_last_byte(9));
+        let slot_b = <CountingSaltEnv as SaltEnv>::bucket_id_for_slot(Address::ZERO, slot);
+        let acct_b = <CountingSaltEnv as SaltEnv>::bucket_id_for_account(acct);
+        let sandbox_only: BucketId = 77;
 
-        let shared_slot = U256::from(42u64);
-        let shared_bucket =
-            <CountingSaltEnv as SaltEnv>::bucket_id_for_slot(Address::ZERO, shared_slot);
-        let sandbox_only_bucket: BucketId = 77;
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert!(cost.get_bucket_ids().is_empty());
+        cost.record_accessed_bucket_ids(std::vec![slot_b, sandbox_only, slot_b]);
+        cost.record_accessed_bucket_ids(std::vec![acct_b, sandbox_only]);
+        assert!(lookups.borrow().is_empty());
+        assert_eq!(cost.get_bucket_ids(), std::vec![acct_b, slot_b, sandbox_only]);
 
-        // Sandbox records both buckets into parent without querying parent's multiplier cache.
-        cost.record_accessed_bucket_ids([shared_bucket, sandbox_only_bucket, shared_bucket]);
-        assert!(lookups.borrow().is_empty(), "recording IDs must not query SaltEnv");
+        // Parent pricing misses its own multiplier cache on first access, hits on reuse, and
+        // deduplicates overlap with the sandbox list.
+        let sstore_gas = cost.sstore_set_gas(Address::ZERO, slot).unwrap();
+        assert_eq!(sstore_gas, constants::rex::SSTORE_SET_STORAGE_GAS_BASE * 2);
+        assert_eq!(cost.sstore_set_gas(Address::ZERO, slot).unwrap(), sstore_gas);
+        assert_eq!(
+            cost.new_account_gas(acct).unwrap(),
+            constants::rex::NEW_ACCOUNT_STORAGE_GAS_BASE * 2
+        );
+        assert_eq!(
+            (lookups.borrow().get(&slot_b).copied(), lookups.borrow().get(&acct_b).copied()),
+            (Some(1), Some(1))
+        );
+        assert_eq!(cost.get_bucket_ids(), std::vec![acct_b, slot_b, sandbox_only]);
 
-        let mut ids = cost.get_bucket_ids();
-        ids.sort_unstable();
-        assert_eq!(ids, std::vec![shared_bucket, sandbox_only_bucket]);
-
-        // Parent pricing `shared_bucket` must still miss `bucket_cost_mulitipers` and hit SaltEnv.
-        let gas = cost.sstore_set_gas(Address::ZERO, shared_slot).unwrap();
-        assert_eq!(gas, constants::rex::SSTORE_SET_STORAGE_GAS_BASE * 2);
-        assert_eq!(lookups.borrow().get(&shared_bucket).copied(), Some(1));
-
-        // Second parent lookup hits the parent's own multiplier cache (still 1 SaltEnv lookup).
-        assert_eq!(cost.sstore_set_gas(Address::ZERO, shared_slot).unwrap(), gas);
-        assert_eq!(lookups.borrow().get(&shared_bucket).copied(), Some(1));
-
-        // Overlap between parent cache and sandbox set must not duplicate bucket IDs.
-        let mut ids = cost.get_bucket_ids();
-        ids.sort_unstable();
-        assert_eq!(ids, std::vec![shared_bucket, sandbox_only_bucket]);
-
-        // `reset` clears both caches.
         cost.reset(1);
         assert!(cost.get_bucket_ids().is_empty());
     }

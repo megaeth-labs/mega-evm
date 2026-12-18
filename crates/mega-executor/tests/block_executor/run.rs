@@ -1118,116 +1118,106 @@ fn test_execute_single_tx_resolves_the_system_address_from_the_registry() {
     assert!(after.outcome.result_and_state.result.is_success());
 }
 
-#[test]
-fn test_replay_block_on_state_with_inspector_skips_prior_txs_and_matches_uninspected() {
-    let txs = transactions();
-    let (expected, mut expected_state) =
-        replay_block(&env(), &chain(), database(), ext_envs(), &txs, &ReplayOptions::default())
-            .unwrap();
-
-    let mut all_state = State::builder().with_database(database()).with_bundle_update().build();
-    let all = replay_block_on_state_with_inspector(
-        &env(),
-        &chain(),
-        &mut all_state,
-        Some(BundleRetention::Reverts),
-        ext_envs(),
-        &txs,
-        &ReplayOptions::default(),
-        0,
-        StepCounter::default(),
-    )
-    .unwrap();
-
-    let mut tail_state = State::builder().with_database(database()).with_bundle_update().build();
-    let tail = replay_block_on_state_with_inspector(
-        &env(),
-        &chain(),
-        &mut tail_state,
-        None,
-        ext_envs(),
-        &txs,
-        &ReplayOptions::default(),
-        2,
-        StepCounter::default(),
-    )
-    .unwrap();
-
-    let expected_bundle = expected_state.take_bundle();
-    assert_eq!(all.receipts, expected.receipts);
-    assert_eq!(all.gas_used, expected.gas_used);
-    assert_eq!(all.accessed_bucket_ids, expected.accessed_bucket_ids);
-    assert_eq!(all_state.take_bundle(), expected_bundle);
-
-    assert_eq!(tail.receipts, expected.receipts);
-    assert_eq!(tail.gas_used, expected.gas_used);
-    assert_eq!(tail.accessed_bucket_ids, expected.accessed_bucket_ids);
-    assert!(tail_state.bundle_state.is_empty());
-    tail_state.merge_transitions(BundleRetention::Reverts);
-    assert_eq!(tail_state.take_bundle(), expected_bundle);
-    assert_eq!(all.inspector.0, tail.inspector.0 * 3);
-    assert!(tail.inspector.0 > 0);
+fn bundle_state(db: MemoryDatabase) -> State<MemoryDatabase> {
+    State::builder().with_database(db).with_bundle_update().build()
 }
 
-#[test]
-fn test_new_block_executor_disables_inspector_and_matches_replay_block() {
-    let txs = transactions();
-    let env = env();
-    let chain = chain();
-    let (expected, mut expected_state) =
-        replay_block(&env, &chain, database(), ext_envs(), &txs, &ReplayOptions::default())
-            .unwrap();
+fn call_tx(nonce: u64, to: Address, gas_limit: u64, input: Bytes) -> Recovered<MegaTxEnvelope> {
+    let tx = TxLegacy {
+        chain_id: Some(CHAIN_ID),
+        nonce,
+        gas_price: 2_000_000,
+        gas_limit,
+        to: TxKind::Call(to),
+        value: U256::ZERO,
+        input,
+    };
+    Recovered::new_unchecked(
+        MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
+        CALLER,
+    )
+}
 
-    let mut state = State::builder().with_database(database()).with_bundle_update().build();
-    let mut executor: BlockExecutorFor<'_, '_, MemoryDatabase, TestExternalEnvs<Infallible>> =
-        new_block_executor(&env, &chain, &mut state, ext_envs(), None).unwrap();
-
-    assert!(
-        format!("{:?}", executor.evm()).contains("inspect: false"),
-        "new_block_executor must disable the inspector: {:?}",
-        executor.evm()
-    );
-
+fn finish_executor<'a, 'c, I>(
+    mut executor: BlockExecutorFor<'a, 'c, MemoryDatabase, TestExternalEnvs<Infallible>, I>,
+    txs: &[Recovered<MegaTxEnvelope>],
+) -> (Vec<OpReceiptEnvelope>, u64, Vec<BucketId>, std::collections::BTreeMap<u64, B256>, I)
+where
+    I: Inspector<
+        mega_evm::MegaContext<&'a mut State<MemoryDatabase>, TestExternalEnvs<Infallible>>,
+    >,
+{
     executor.apply_pre_execution_changes().unwrap();
-    for tx in &txs {
+    for tx in txs {
         executor.execute_transaction(tx).unwrap();
     }
     let (evm, result) = executor.finish().unwrap();
-    let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
-    accessed_bucket_ids.sort_unstable();
-    state.merge_transitions(BundleRetention::Reverts);
-
-    assert_eq!(result.receipts, expected.receipts);
-    assert_eq!(result.gas_used, expected.gas_used);
-    assert_eq!(accessed_bucket_ids, expected.accessed_bucket_ids);
-    assert_eq!(state.take_bundle(), expected_state.take_bundle());
-
-    // Explicit block limits are enforced on both admission and runtime limits.
-    let mut limited_state = State::builder().with_database(database()).build();
-    let limits = block_limits().with_tx_gas_limit(500_000);
-    let mut limited_executor =
-        new_block_executor(&env, &chain, &mut limited_state, ext_envs(), Some(limits)).unwrap();
-    limited_executor.apply_pre_execution_changes().unwrap();
-    let err = limited_executor.execute_transaction(&txs[0]).unwrap_err();
-    assert!(err.to_string().contains("500000"), "{err}");
+    let mut buckets = evm.get_accessed_bucket_ids();
+    buckets.sort_unstable();
+    let hashes = evm.get_accessed_block_hashes();
+    (result.receipts, result.gas_used, buckets, hashes, evm.into_inner().inspector)
 }
 
 #[test]
-fn test_new_block_executor_with_inspector_enables_inspector_and_supports_borrowed_inspectors() {
-    struct BorrowedStepCounter<'i>(&'i mut u64);
+fn test_replay_block_on_state_with_inspector_skips_prior_txs_and_matches_uninspected() {
+    let (txs, env, chain) = (transactions(), env(), chain());
+    let (expected, mut expected_state) =
+        replay_block(&env, &chain, database(), ext_envs(), &txs, &ReplayOptions::default())
+            .unwrap();
+    let expected_bundle = expected_state.take_bundle();
+    let run = |retention, inspect_from| {
+        let mut s = bundle_state(database());
+        let out = replay_block_on_state_with_inspector(
+            &env,
+            &chain,
+            &mut s,
+            retention,
+            ext_envs(),
+            &txs,
+            &ReplayOptions::default(),
+            inspect_from,
+            StepCounter::default(),
+        )
+        .unwrap();
+        (out, s)
+    };
 
+    let (all, mut all_state) = run(Some(BundleRetention::Reverts), 0);
+    let (tail, mut tail_state) = run(None, 2);
+
+    assert_eq!(
+        (&all.receipts, all.gas_used, &all.accessed_bucket_ids, all_state.take_bundle()),
+        (
+            &expected.receipts,
+            expected.gas_used,
+            &expected.accessed_bucket_ids,
+            expected_bundle.clone()
+        )
+    );
+    assert_eq!(
+        (&tail.receipts, tail.gas_used, &tail.accessed_bucket_ids),
+        (&expected.receipts, expected.gas_used, &expected.accessed_bucket_ids)
+    );
+    assert!(tail_state.bundle_state.is_empty());
+    tail_state.merge_transitions(BundleRetention::Reverts);
+    assert_eq!(tail_state.take_bundle(), expected_bundle);
+    assert!(tail.inspector.0 > 0 && all.inspector.0 == tail.inspector.0 * 3);
+}
+
+#[test]
+fn test_new_block_executor_constructors_and_validation() {
+    struct BorrowedStepCounter<'i>(&'i mut u64);
     impl<CTX: ContextTr> Inspector<CTX> for BorrowedStepCounter<'_> {
-        fn step(&mut self, _interp: &mut Interpreter, _context: &mut CTX) {
+        fn step(&mut self, _: &mut Interpreter, _: &mut CTX) {
             *self.0 += 1;
         }
     }
 
-    // Implements `Inspector` only for one concrete state borrow lifetime `'a` (non-HRTB).
-    struct ConcreteLifetimeCounter<'a> {
-        steps: u64,
-        _state: std::marker::PhantomData<&'a mut State<MemoryDatabase>>,
-    }
-
+    // Non-HRTB inspector tied to a single concrete `&'a mut State` lifetime.
+    struct ConcreteLifetimeCounter<'a>(
+        u64,
+        std::marker::PhantomData<&'a mut State<MemoryDatabase>>,
+    );
     impl<'a>
         Inspector<
             mega_evm::MegaContext<&'a mut State<MemoryDatabase>, TestExternalEnvs<Infallible>>,
@@ -1235,19 +1225,17 @@ fn test_new_block_executor_with_inspector_enables_inspector_and_supports_borrowe
     {
         fn step(
             &mut self,
-            _interp: &mut Interpreter,
-            _context: &mut mega_evm::MegaContext<
+            _: &mut Interpreter,
+            _: &mut mega_evm::MegaContext<
                 &'a mut State<MemoryDatabase>,
                 TestExternalEnvs<Infallible>,
             >,
         ) {
-            self.steps += 1;
+            self.0 += 1;
         }
     }
 
-    let txs = transactions();
-    let env = env();
-    let chain = chain();
+    let (txs, env, chain) = (transactions(), env(), chain());
     let (expected, mut expected_state) = replay_block_with_inspector(
         &env,
         &chain,
@@ -1259,16 +1247,35 @@ fn test_new_block_executor_with_inspector_enables_inspector_and_supports_borrowe
         StepCounter::default(),
     )
     .unwrap();
+    let expected_bundle = expected_state.take_bundle();
 
-    // Owned inspector.
-    let mut state = State::builder().with_database(database()).with_bundle_update().build();
-    let mut executor: BlockExecutorFor<
-        '_,
-        '_,
-        MemoryDatabase,
-        TestExternalEnvs<Infallible>,
-        StepCounter,
-    > = new_block_executor_with_inspector(
+    // 1. Plain constructor disables inspector (`inspect: false`), matches `replay_block`, and
+    //    enforces explicit limits.
+    let mut state = bundle_state(database());
+    let exec = new_block_executor(&env, &chain, &mut state, ext_envs(), None).unwrap();
+    assert!(format!("{:?}", exec.evm()).contains("inspect: false"));
+    let (receipts, gas_used, buckets, _, _) = finish_executor(exec, &txs);
+    state.merge_transitions(BundleRetention::Reverts);
+    assert_eq!(
+        (&receipts, gas_used, &buckets, state.take_bundle()),
+        (
+            &expected.receipts,
+            expected.gas_used,
+            &expected.accessed_bucket_ids,
+            expected_bundle.clone()
+        )
+    );
+
+    let mut lim_state = State::builder().with_database(database()).build();
+    let lim = Some(block_limits().with_tx_gas_limit(500_000));
+    let mut lim_exec = new_block_executor(&env, &chain, &mut lim_state, ext_envs(), lim).unwrap();
+    lim_exec.apply_pre_execution_changes().unwrap();
+    assert!(lim_exec.execute_transaction(&txs[0]).unwrap_err().to_string().contains("500000"));
+
+    // 2. Inspected constructor enables inspector (`inspect: true`) for owned, borrowed, and
+    //    concrete-lifetime inspectors.
+    let mut state = bundle_state(database());
+    let exec = new_block_executor_with_inspector(
         &env,
         &chain,
         &mut state,
@@ -1277,130 +1284,85 @@ fn test_new_block_executor_with_inspector_enables_inspector_and_supports_borrowe
         StepCounter::default(),
     )
     .unwrap();
-    assert!(
-        format!("{:?}", executor.evm()).contains("inspect: true"),
-        "new_block_executor_with_inspector must enable the inspector: {:?}",
-        executor.evm()
-    );
-    executor.apply_pre_execution_changes().unwrap();
-    for tx in &txs {
-        executor.execute_transaction(tx).unwrap();
-    }
-    let (evm, result) = executor.finish().unwrap();
-    let inspector = evm.into_inner().inspector;
+    assert!(format!("{:?}", exec.evm()).contains("inspect: true"));
+    let (receipts, gas_used, _, _, inspector) = finish_executor(exec, &txs);
     state.merge_transitions(BundleRetention::Reverts);
+    assert_eq!(
+        (&receipts, gas_used, &inspector, state.take_bundle()),
+        (&expected.receipts, expected.gas_used, &expected.inspector, expected_bundle)
+    );
 
-    assert_eq!(result.receipts, expected.receipts);
-    assert_eq!(result.gas_used, expected.gas_used);
-    assert_eq!(inspector, expected.inspector);
-    assert_eq!(state.take_bundle(), expected_state.take_bundle());
-
-    // Borrowed inspector whose lifetime is shorter than `state`.
-    let mut borrowed_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let mut borrowed_steps = 0u64;
-    {
-        let mut executor = new_block_executor_with_inspector(
-            &env,
-            &chain,
-            &mut borrowed_state,
-            ext_envs(),
-            None,
-            BorrowedStepCounter(&mut borrowed_steps),
-        )
-        .unwrap();
-        executor.apply_pre_execution_changes().unwrap();
-        for tx in &txs {
-            executor.execute_transaction(tx).unwrap();
-        }
-        executor.finish().unwrap();
-    }
-    assert_eq!(borrowed_steps, expected.inspector.0);
-
-    // Non-HRTB inspector tied to the concrete `'a` lifetime of `&'a mut State<DB>`.
-    let mut concrete_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let mut executor = new_block_executor_with_inspector(
+    let (mut state, mut borrowed_steps) = (bundle_state(database()), 0u64);
+    let exec = new_block_executor_with_inspector(
         &env,
         &chain,
-        &mut concrete_state,
+        &mut state,
         ext_envs(),
         None,
-        ConcreteLifetimeCounter { steps: 0, _state: std::marker::PhantomData },
+        BorrowedStepCounter(&mut borrowed_steps),
     )
     .unwrap();
-    executor.apply_pre_execution_changes().unwrap();
-    for tx in &txs {
-        executor.execute_transaction(tx).unwrap();
-    }
-    let (evm, _) = executor.finish().unwrap();
-    assert_eq!(evm.into_inner().inspector.steps, expected.inspector.0);
-}
+    finish_executor(exec, &txs);
+    assert_eq!(borrowed_steps, expected.inspector.0);
 
-#[test]
-fn test_new_block_executor_validates_configuration() {
-    let base_env = env();
-    let base_chain = chain();
-
-    let check_both = |env: &DerivedBlockEnv,
-                      chain: &ChainConfig,
-                      limits: Option<BlockLimits>,
-                      expected: ExecutorConfigError| {
-        let mut plain_state = State::builder().with_database(database()).build();
-        let plain_err =
-            new_block_executor(env, chain, &mut plain_state, ext_envs(), limits).unwrap_err();
-        assert_eq!(plain_err, expected);
-
-        let mut inspected_state = State::builder().with_database(database()).build();
-        let inspected_err = new_block_executor_with_inspector(
-            env,
-            chain,
-            &mut inspected_state,
-            ext_envs(),
-            limits,
-            StepCounter::default(),
-        )
-        .unwrap_err();
-        assert_eq!(inspected_err, expected);
-    };
-
-    // ChainIdMismatch.
-    let mut wrong_chain_env = base_env.clone();
-    wrong_chain_env.chain_id = CHAIN_ID + 1;
-    check_both(
-        &wrong_chain_env,
-        &base_chain,
+    let mut state = bundle_state(database());
+    let exec = new_block_executor_with_inspector(
+        &env,
+        &chain,
+        &mut state,
+        ext_envs(),
         None,
-        ExecutorConfigError::ChainIdMismatch { env: CHAIN_ID + 1, chain: CHAIN_ID },
-    );
+        ConcreteLifetimeCounter(0, std::marker::PhantomData),
+    )
+    .unwrap();
+    assert_eq!(finish_executor(exec, &txs).4 .0, expected.inspector.0);
 
-    // SpecMismatch.
-    let fixed_rex4 = base_chain.clone().with_fixed_spec(MegaSpecId::REX4);
-    check_both(
-        &base_env,
-        &fixed_rex4,
-        None,
-        ExecutorConfigError::SpecMismatch { cfg: MegaSpecId::REX6, schedule: MegaSpecId::REX4 },
-    );
-
-    // BlockGasLimitMismatch.
-    let wrong_limits = block_limits().with_block_gas_limit(1);
-    check_both(
-        &base_env,
-        &base_chain,
-        Some(wrong_limits),
-        ExecutorConfigError::BlockGasLimitMismatch { limits: 1, env: base_env.gas_limit },
-    );
-
-    // IsthmusInactive.
-    let mut no_isthmus = base_chain;
+    // 3. Both constructors validate chain ID, spec, gas limit, and required OP forks.
+    let mut wrong_chain = env.clone();
+    wrong_chain.chain_id = CHAIN_ID + 1;
+    let mut no_isthmus = chain.clone();
     no_isthmus.hardforks = no_isthmus.hardforks.with_op(OpHardfork::Isthmus, ForkCondition::Never);
-    check_both(&base_env, &no_isthmus, None, ExecutorConfigError::IsthmusInactive);
+    for (e, c, lim, expected_err) in [
+        (
+            &wrong_chain,
+            &chain,
+            None,
+            ExecutorConfigError::ChainIdMismatch { env: CHAIN_ID + 1, chain: CHAIN_ID },
+        ),
+        (
+            &env,
+            &chain.clone().with_fixed_spec(MegaSpecId::REX4),
+            None,
+            ExecutorConfigError::SpecMismatch { cfg: MegaSpecId::REX6, schedule: MegaSpecId::REX4 },
+        ),
+        (
+            &env,
+            &chain,
+            Some(block_limits().with_block_gas_limit(1)),
+            ExecutorConfigError::BlockGasLimitMismatch { limits: 1, env: env.gas_limit },
+        ),
+        (&env, &no_isthmus, None, ExecutorConfigError::IsthmusInactive),
+    ] {
+        let mut s = State::builder().with_database(database()).build();
+        assert_eq!(new_block_executor(e, c, &mut s, ext_envs(), lim).unwrap_err(), expected_err);
+        let mut s = State::builder().with_database(database()).build();
+        assert_eq!(
+            new_block_executor_with_inspector(
+                e,
+                c,
+                &mut s,
+                ext_envs(),
+                lim,
+                StepCounter::default()
+            )
+            .unwrap_err(),
+            expected_err
+        );
+    }
 }
 
 #[test]
 fn test_derived_block_env_spec_id_matches_chain_config() {
-    // Pin `const fn` evaluability of `DerivedBlockEnv::spec_id` and `ReplayOptions::with_stop_at`.
     const fn spec_of(env: &DerivedBlockEnv) -> MegaSpecId {
         env.spec_id()
     }
@@ -1410,35 +1372,26 @@ fn test_derived_block_env_spec_id_matches_chain_config() {
     assert_eq!(spec_of(&env()), MegaSpecId::REX6);
     assert_eq!(apply_stop_at(ReplayOptions::default(), 3).stop_at, Some(3));
 
-    // None active hardfork resolves to EQUIVALENCE.
-    let mut equiv_env = env();
-    equiv_env.active_hardfork = None;
-    assert_eq!(equiv_env.spec_id(), MegaSpecId::EQUIVALENCE);
-
-    // Every hardfork variant maps through hardfork_to_spec_id.
-    for fork in MegaHardfork::VARIANTS {
-        let mut fork_env = env();
-        fork_env.active_hardfork = Some(*fork);
-        assert_eq!(fork_env.spec_id(), hardfork_to_spec_id(*fork), "{fork:?}");
+    let mut e = env();
+    e.active_hardfork = None;
+    assert_eq!(e.spec_id(), MegaSpecId::EQUIVALENCE);
+    for &fork in MegaHardfork::VARIANTS {
+        e.active_hardfork = Some(fork);
+        assert_eq!(e.spec_id(), hardfork_to_spec_id(fork), "{fork:?}");
     }
 
-    // DerivedBlockEnv::spec_id matches ChainConfig::spec_id across canonical schedules.
     for chain in [ChainConfig::mainnet(), ChainConfig::testnet()] {
         let mut timestamps = vec![0u64, u64::MAX];
-        for fork in MegaHardfork::VARIANTS {
-            if let ForkCondition::Timestamp(ts) = chain.mega_fork_activation(*fork) {
+        for &fork in MegaHardfork::VARIANTS {
+            if let ForkCondition::Timestamp(ts) = chain.mega_fork_activation(fork) {
                 timestamps.extend([ts.saturating_sub(1), ts, ts.saturating_add(1)]);
             }
         }
-        for timestamp in timestamps {
-            let header = Header { timestamp, ..header() };
-            let derived = derive_block_env_from_header(&header, &chain).unwrap();
-            assert_eq!(
-                derived.spec_id(),
-                chain.spec_id(timestamp),
-                "chain_id={} timestamp={timestamp}",
-                chain.chain_id
-            );
+        for ts in timestamps {
+            let derived =
+                derive_block_env_from_header(&Header { timestamp: ts, ..header() }, &chain)
+                    .unwrap();
+            assert_eq!(derived.spec_id(), chain.spec_id(ts));
         }
     }
 }
@@ -1452,117 +1405,76 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     };
     use revm::bytecode::opcode::{BLOCKHASH, INVALID};
 
-    // Build a pre-EIP-155 keyless deployment transaction whose constructor writes a storage slot
-    // (querying SALT bucket capacities for both the deployed contract account and the slot inside
-    // the sandbox) and then halts with `INVALID` so the sandbox deployment reverts.
     const SANDBOX_SLOT: u64 = 0xdead_beef;
+    const BLOCKHASH_READER: Address = address!("1000000000000000000000000000000000000099");
+    const QUERIED_BLOCK: u64 = 999;
+    let expected_hash = B256::repeat_byte(0xab);
+
     let init_code = BytecodeBuilder::default()
         .push_number(1u8)
         .push_number(SANDBOX_SLOT)
         .append(SSTORE)
         .append(INVALID)
         .build();
-    let keyless_tx = TxLegacy {
-        nonce: 0,
-        gas_price: 100_000_000_000,
-        gas_limit: 1_000_000,
-        to: TxKind::Create,
-        value: U256::ZERO,
-        input: init_code,
-        chain_id: None,
-    };
-    let sig = Signature::new(
-        U256::from_be_bytes(hex!(
-            "2222222222222222222222222222222222222222222222222222222222222222"
-        )),
-        U256::from_be_bytes(hex!(
-            "2222222222222222222222222222222222222222222222222222222222222222"
-        )),
-        false,
+    let word = U256::from_be_bytes(hex!(
+        "2222222222222222222222222222222222222222222222222222222222222222"
+    ));
+    let signed_keyless = Signed::new_unchecked(
+        TxLegacy {
+            nonce: 0,
+            gas_price: 100_000_000_000,
+            gas_limit: 1_000_000,
+            to: TxKind::Create,
+            value: U256::ZERO,
+            input: init_code,
+            chain_id: None,
+        },
+        Signature::new(word, word, false),
+        B256::ZERO,
     );
-    let signed_keyless = Signed::new_unchecked(keyless_tx, sig, B256::ZERO);
     let mut keyless_rlp = Vec::new();
     signed_keyless.rlp_encode(&mut keyless_rlp);
-    let deploy_signer = signed_keyless.recover_signer().expect("recover keyless deploy signer");
-    let deployed_addr = calculate_keyless_deploy_address(deploy_signer);
-
-    let expected_contract_bucket =
-        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(deployed_addr);
-    let expected_slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
-        deployed_addr,
+    let deployed = calculate_keyless_deploy_address(signed_keyless.recover_signer().unwrap());
+    let contract_bucket =
+        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(deployed);
+    let slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
+        deployed,
         U256::from(SANDBOX_SLOT),
     );
-
     let keyless_calldata = IKeylessDeploy::keylessDeployCall {
         keylessDeploymentTransaction: Bytes::from(keyless_rlp),
         gasLimitOverride: U256::from(10_000_000u64),
     }
     .abi_encode();
 
-    const BLOCKHASH_READER: Address = address!("1000000000000000000000000000000000000099");
-    const QUERIED_BLOCK: u64 = 999;
-    let expected_block_hash = B256::repeat_byte(0xab);
-
     let make_db = || {
         let mut db = database();
-        db.set_account_code(
-            BLOCKHASH_READER,
-            BytecodeBuilder::default()
-                .push_number(QUERIED_BLOCK as u16)
-                .append(BLOCKHASH)
-                .append(POP)
-                .stop()
-                .build(),
-        );
-        db.cache.block_hashes.insert(U256::from(QUERIED_BLOCK), expected_block_hash);
+        let code = BytecodeBuilder::default()
+            .push_number(QUERIED_BLOCK as u16)
+            .append(BLOCKHASH)
+            .append(POP)
+            .stop()
+            .build();
+        db.set_account_code(BLOCKHASH_READER, code);
+        db.cache.block_hashes.insert(U256::from(QUERIED_BLOCK), expected_hash);
         db
     };
-
-    let make_call = |nonce, to, input| {
-        let tx = TxLegacy {
-            chain_id: Some(CHAIN_ID),
-            nonce,
-            gas_price: 2_000_000,
-            gas_limit: 5_000_000,
-            to: TxKind::Call(to),
-            value: U256::ZERO,
-            input,
-        };
-        let signed = Signed::new_unhashed(tx, Signature::test_signature());
-        Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
-    };
-
     let txs = vec![
-        make_call(0, KEYLESS_DEPLOY_ADDRESS, Bytes::from(keyless_calldata)),
-        make_call(1, BLOCKHASH_READER, Bytes::new()),
+        call_tx(0, KEYLESS_DEPLOY_ADDRESS, 5_000_000, Bytes::from(keyless_calldata)),
+        call_tx(1, BLOCKHASH_READER, 5_000_000, Bytes::new()),
     ];
+    let (env, chain) = (env(), chain());
 
-    let env = env();
-    let chain = chain();
+    // Stepwise executor, uninspected replay, and concrete-`Ext` inspected replay all capture the
+    // exact same sorted, deduplicated sandbox buckets and block hashes.
+    let mut plain_state = bundle_state(make_db());
+    let plain_buckets = finish_executor(
+        new_block_executor(&env, &chain, &mut plain_state, ext_envs(), None).unwrap(),
+        &txs,
+    )
+    .2;
 
-    // Stepwise `new_block_executor` captures sandbox bucket reads directly through `MegaEvm`
-    // without any external wrapper.
-    let mut plain_state = State::builder().with_database(make_db()).with_bundle_update().build();
-    let mut plain_exec =
-        new_block_executor(&env, &chain, &mut plain_state, ext_envs(), None).unwrap();
-    plain_exec.apply_pre_execution_changes().unwrap();
-    for tx in &txs {
-        plain_exec.execute_transaction(tx).unwrap();
-    }
-    let (plain_evm, _) = plain_exec.finish().unwrap();
-    let mut plain_buckets = plain_evm.get_accessed_bucket_ids();
-    plain_buckets.sort_unstable();
-    assert!(
-        plain_buckets.contains(&expected_contract_bucket),
-        "stepwise executor missed sandbox contract bucket"
-    );
-    assert!(
-        plain_buckets.contains(&expected_slot_bucket),
-        "stepwise executor missed sandbox slot bucket"
-    );
-
-    // Uninspected `replay_block_on_state` captures both sandbox buckets and accessed block hashes.
-    let mut replay_state = State::builder().with_database(make_db()).with_bundle_update().build();
+    let mut replay_state = bundle_state(make_db());
     let outcome = replay_block_on_state(
         &env,
         &chain,
@@ -1574,39 +1486,27 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     )
     .unwrap();
     assert!(outcome.receipts[1].status());
-    assert!(
-        outcome.accessed_bucket_ids.contains(&expected_contract_bucket),
-        "replay missed sandbox contract bucket"
-    );
-    assert!(
-        outcome.accessed_bucket_ids.contains(&expected_slot_bucket),
-        "replay missed sandbox slot bucket"
-    );
+    assert!(outcome.accessed_bucket_ids.contains(&contract_bucket));
+    assert!(outcome.accessed_bucket_ids.contains(&slot_bucket));
     assert_eq!(outcome.accessed_bucket_ids, plain_buckets);
     assert!(outcome.accessed_bucket_ids.windows(2).all(|w| w[0] < w[1]));
-    assert_eq!(outcome.accessed_block_hashes.get(&QUERIED_BLOCK), Some(&expected_block_hash));
     assert_eq!(outcome.accessed_block_hashes.len(), 1);
+    assert_eq!(outcome.accessed_block_hashes.get(&QUERIED_BLOCK), Some(&expected_hash));
 
-    // Inspected `replay_block_with_inspector` accepts a concrete-`Ext` inspector (no wrapper leak
-    // in the `Inspector` bound) and reports the exact same buckets and block hashes.
     #[derive(Default)]
-    struct ConcreteExtInspector {
-        steps: usize,
-    }
-
+    struct ConcreteExtInspector(usize);
     impl<'a, DB: alloy_evm::Database>
-        revm::Inspector<mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>>
+        Inspector<mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>>
         for ConcreteExtInspector
     {
         fn step(
             &mut self,
-            _interp: &mut revm::interpreter::Interpreter,
-            _context: &mut mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>,
+            _: &mut Interpreter,
+            _: &mut mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>,
         ) {
-            self.steps += 1;
+            self.0 += 1;
         }
     }
-
     let (inspected, _) = replay_block_with_inspector(
         &env,
         &chain,
@@ -1618,56 +1518,36 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
         ConcreteExtInspector::default(),
     )
     .unwrap();
-    assert_eq!(inspected.accessed_bucket_ids, outcome.accessed_bucket_ids);
-    assert_eq!(inspected.accessed_block_hashes, outcome.accessed_block_hashes);
-    assert!(inspected.inspector.steps > 0);
-
-    // Reusing `&mut State` across blocks preserves `state.block_hashes` until reset.
-    assert_eq!(replay_state.block_hashes.get(QUERIED_BLOCK), Some(expected_block_hash));
-    let preserved_header = Header {
-        number: env.number + 1,
-        timestamp: env.timestamp + 1,
-        parent_hash: B256::repeat_byte(0x99),
-        ..header()
-    };
-    let preserved_env = derive_block_env_from_header(&preserved_header, &chain).unwrap();
-    let preserved_txs = [make_call(2, CONTRACT, Bytes::new())];
-    let preserved_outcome = replay_block_on_state(
-        &preserved_env,
-        &chain,
-        &mut replay_state,
-        Some(BundleRetention::Reverts),
-        envs().external_envs(preserved_env.number),
-        &preserved_txs,
-        &ReplayOptions::default(),
-    )
-    .unwrap();
     assert_eq!(
-        preserved_outcome.accessed_block_hashes.get(&QUERIED_BLOCK),
-        Some(&expected_block_hash)
+        (&inspected.accessed_bucket_ids, &inspected.accessed_block_hashes),
+        (&outcome.accessed_bucket_ids, &outcome.accessed_block_hashes)
     );
+    assert!(inspected.inspector.0 > 0);
 
-    // Resetting `state.block_hashes` isolates a subsequent block that reads no `BLOCKHASH`.
-    replay_state.block_hashes = Default::default();
-    let next_header = Header {
-        number: env.number + 2,
-        timestamp: env.timestamp + 2,
-        parent_hash: B256::repeat_byte(0x88),
-        ..header()
+    // Reusing `&mut State` keeps `state.block_hashes` across blocks until explicitly cleared.
+    let replay_next = |state: &mut State<MemoryDatabase>, offset: u64, nonce: u64| {
+        let next_env = derive_block_env_from_header(
+            &Header { number: env.number + offset, timestamp: env.timestamp + offset, ..header() },
+            &chain,
+        )
+        .unwrap();
+        replay_block_on_state(
+            &next_env,
+            &chain,
+            state,
+            Some(BundleRetention::Reverts),
+            envs().external_envs(next_env.number),
+            &[call_tx(nonce, CONTRACT, 5_000_000, Bytes::new())],
+            &ReplayOptions::default(),
+        )
+        .unwrap()
     };
-    let next_env = derive_block_env_from_header(&next_header, &chain).unwrap();
-    let next_txs = [make_call(3, CONTRACT, Bytes::new())];
-    let next_outcome = replay_block_on_state(
-        &next_env,
-        &chain,
-        &mut replay_state,
-        Some(BundleRetention::Reverts),
-        envs().external_envs(next_env.number),
-        &next_txs,
-        &ReplayOptions::default(),
-    )
-    .unwrap();
-    assert!(next_outcome.accessed_block_hashes.is_empty());
+    assert_eq!(
+        replay_next(&mut replay_state, 1, 2).accessed_block_hashes.get(&QUERIED_BLOCK),
+        Some(&expected_hash)
+    );
+    replay_state.block_hashes = Default::default();
+    assert!(replay_next(&mut replay_state, 2, 3).accessed_block_hashes.is_empty());
 }
 
 #[test]
@@ -1676,273 +1556,104 @@ fn test_execute_block_unbounded_vs_finite_encode_and_da_limits_equivalence() {
     use op_alloy_consensus::TxDeposit;
 
     const DEPOSITOR: Address = address!("3000000000000000000000000000000000000003");
-
-    let deposit = TxDeposit {
-        source_hash: B256::repeat_byte(0x01),
-        from: DEPOSITOR,
-        to: TxKind::Call(CONTRACT),
-        mint: 10u128.pow(18),
-        value: U256::ZERO,
-        gas_limit: 500_000,
-        is_system_transaction: false,
-        input: Bytes::new(),
-    };
-    let deposit_tx =
-        Recovered::new_unchecked(MegaTxEnvelope::Deposit(Sealed::new(deposit)), DEPOSITOR);
-    let regular_tx0 = {
-        let tx = TxLegacy {
-            chain_id: Some(CHAIN_ID),
-            nonce: 0,
-            gas_price: 2_000_000,
-            gas_limit: 1_000_000,
+    let deposit_tx = Recovered::new_unchecked(
+        MegaTxEnvelope::Deposit(Sealed::new(TxDeposit {
+            source_hash: B256::repeat_byte(0x01),
+            from: DEPOSITOR,
             to: TxKind::Call(CONTRACT),
+            mint: 10u128.pow(18),
             value: U256::ZERO,
-            input: Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef]),
-        };
-        Recovered::new_unchecked(
-            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
-            CALLER,
-        )
-    };
-    let regular_tx1 = {
-        let tx = TxLegacy {
-            chain_id: Some(CHAIN_ID),
-            nonce: 1,
-            gas_price: 2_000_000,
-            gas_limit: 1_000_000,
-            to: TxKind::Call(CONTRACT),
-            value: U256::ZERO,
-            input: Bytes::from(vec![0x42u8; 256]),
-        };
-        Recovered::new_unchecked(
-            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
-            CALLER,
-        )
-    };
-    let txs = vec![deposit_tx, regular_tx0, regular_tx1];
-
-    let env = env();
-    let chain = chain();
+            gas_limit: 500_000,
+            is_system_transaction: false,
+            input: Bytes::new(),
+        })),
+        DEPOSITOR,
+    );
+    let txs = vec![
+        deposit_tx,
+        call_tx(0, CONTRACT, 1_000_000, Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef])),
+        call_tx(1, CONTRACT, 1_000_000, Bytes::from(vec![0x42u8; 256])),
+    ];
+    let (env, chain) = (env(), chain());
     let base_limits = BlockLimits::from_spec(env.spec_id(), env.gas_limit);
+    let run_replay = |slice: &[Recovered<MegaTxEnvelope>], lim: Option<BlockLimits>| {
+        let mut opts = ReplayOptions::default();
+        if let Some(l) = lim {
+            opts = opts.with_block_limits(l);
+        }
+        replay_block(&env, &chain, database(), ext_envs(), slice, &opts)
+    };
+    let run_build = |lim: Option<BlockLimits>| {
+        let mut opts = BuildOptions::default();
+        if let Some(l) = lim {
+            opts = opts.with_block_limits(l);
+        }
+        let mut c =
+            FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+        build_block(&env, &chain, database(), ext_envs(), &txs, &opts, &mut c)
+    };
 
-    // 1. Default unbounded limits (encode + DA limits == u64::MAX).
-    let mut unbounded_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let unbounded = replay_block_on_state(
-        &env,
-        &chain,
-        &mut unbounded_state,
-        Some(BundleRetention::Reverts),
-        ext_envs(),
-        &txs,
-        &ReplayOptions::default(),
-    )
-    .unwrap();
+    // 1. Unbounded vs finite encode/DA limits match across replay, stepwise, and build.
+    let (unbounded, mut unbounded_state) = run_replay(&txs, None).unwrap();
     let unbounded_bundle = unbounded_state.take_bundle();
-
-    // 2. Finite encode + DA limits, finite encode only, and finite DA only.
-    let limit_variants = [
-        base_limits
-            .with_tx_encode_size_limit(100_000)
-            .with_block_txs_encode_size_limit(1_000_000)
-            .with_tx_da_size_limit(100_000)
-            .with_block_da_size_limit(1_000_000),
+    let all_finite = base_limits
+        .with_tx_encode_size_limit(100_000)
+        .with_block_txs_encode_size_limit(1_000_000)
+        .with_tx_da_size_limit(100_000)
+        .with_block_da_size_limit(1_000_000);
+    for lim in [
+        all_finite,
         base_limits.with_tx_encode_size_limit(100_000).with_block_txs_encode_size_limit(1_000_000),
         base_limits.with_tx_da_size_limit(100_000).with_block_da_size_limit(1_000_000),
-    ];
-
-    for limits in limit_variants {
-        let mut finite_state =
-            State::builder().with_database(database()).with_bundle_update().build();
-        let finite = replay_block_on_state(
-            &env,
-            &chain,
-            &mut finite_state,
-            Some(BundleRetention::Reverts),
-            ext_envs(),
-            &txs,
-            &ReplayOptions::default().with_block_limits(limits),
-        )
-        .unwrap();
-        assert_eq!(finite.receipts, unbounded.receipts);
-        assert_eq!(finite.gas_used, unbounded.gas_used);
-        assert_eq!(
-            roots::calculate_logs_bloom(&finite.receipts),
-            roots::calculate_logs_bloom(&unbounded.receipts)
-        );
-        assert_eq!(
-            roots::calculate_receipt_root(&finite.receipts, &chain, env.timestamp),
-            roots::calculate_receipt_root(&unbounded.receipts, &chain, env.timestamp)
-        );
-        assert_eq!(finite.accessed_bucket_ids, unbounded.accessed_bucket_ids);
-        assert_eq!(finite.accessed_block_hashes, unbounded.accessed_block_hashes);
-        assert_eq!(finite_state.take_bundle(), unbounded_bundle);
+    ] {
+        let (finite, mut state) = run_replay(&txs, Some(lim)).unwrap();
+        assert_eq!((finite, state.take_bundle()), (unbounded.clone(), unbounded_bundle.clone()));
     }
 
-    // 3. Stepwise `new_block_executor` + `execute_transaction`.
-    let mut stepwise_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let mut executor =
-        new_block_executor(&env, &chain, &mut stepwise_state, ext_envs(), None).unwrap();
-    executor.apply_pre_execution_changes().unwrap();
-    for tx in &txs {
-        executor.execute_transaction(tx).unwrap();
-    }
-    let (evm, result) = executor.finish().unwrap();
-    let mut stepwise_buckets = evm.get_accessed_bucket_ids();
-    stepwise_buckets.sort_unstable();
-    let stepwise_hashes = evm.get_accessed_block_hashes();
-    stepwise_state.merge_transitions(BundleRetention::Reverts);
-
-    assert_eq!(result.receipts, unbounded.receipts);
-    assert_eq!(result.gas_used, unbounded.gas_used);
-    assert_eq!(stepwise_buckets, unbounded.accessed_bucket_ids);
-    assert_eq!(stepwise_hashes, unbounded.accessed_block_hashes);
-    assert_eq!(stepwise_state.take_bundle(), unbounded_bundle);
-
-    // 4. `build_block_on_state` with unbounded vs finite encode & DA limits.
-    let mut build_unbounded_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let mut commitment_a =
-        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
-    let built_unbounded = build_block_on_state(
-        &env,
-        &chain,
-        &mut build_unbounded_state,
-        BundleRetention::Reverts,
-        ext_envs(),
+    let mut sw_state = bundle_state(database());
+    let (receipts, gas_used, buckets, hashes, _) = finish_executor(
+        new_block_executor(&env, &chain, &mut sw_state, ext_envs(), None).unwrap(),
         &txs,
-        &BuildOptions::default(),
-        &mut commitment_a,
-    )
-    .unwrap();
-
-    let mut build_finite_state =
-        State::builder().with_database(database()).with_bundle_update().build();
-    let mut commitment_b =
-        FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
-    let built_finite = build_block_on_state(
-        &env,
-        &chain,
-        &mut build_finite_state,
-        BundleRetention::Reverts,
-        ext_envs(),
-        &txs,
-        &BuildOptions::default().with_block_limits(limit_variants[0]),
-        &mut commitment_b,
-    )
-    .unwrap();
-    assert_eq!(built_unbounded, built_finite);
-    assert_eq!(build_unbounded_state.take_bundle(), build_finite_state.take_bundle());
-
-    // 5. Tight finite tx-level and block-level DA limits reject non-deposit txs in both replay and
-    //    build while still exempting the deposit tx.
-    for tight_da in [base_limits.with_tx_da_size_limit(1), base_limits.with_block_da_size_limit(1)]
-    {
-        let deposit_only = replay_block(
-            &env,
-            &chain,
-            database(),
-            ext_envs(),
-            &txs[..1],
-            &ReplayOptions::default().with_block_limits(tight_da),
+    );
+    sw_state.merge_transitions(BundleRetention::Reverts);
+    assert_eq!(
+        (receipts, gas_used, buckets, hashes, sw_state.take_bundle()),
+        (
+            unbounded.receipts,
+            unbounded.gas_used,
+            unbounded.accessed_bucket_ids,
+            unbounded.accessed_block_hashes,
+            unbounded_bundle,
         )
-        .unwrap();
-        assert_eq!(deposit_only.0.receipts.len(), 1);
+    );
 
-        let replay_err = replay_block(
-            &env,
-            &chain,
-            database(),
-            ext_envs(),
-            &txs,
-            &ReplayOptions::default().with_block_limits(tight_da),
-        )
-        .unwrap_err();
-        assert!(
-            replay_err.to_string().contains("data availability size limit exceeded"),
-            "{replay_err}"
-        );
+    let (built_u, mut bu_state) = run_build(None).unwrap();
+    let (built_f, mut bf_state) = run_build(Some(all_finite)).unwrap();
+    assert_eq!((built_u, bu_state.take_bundle()), (built_f, bf_state.take_bundle()));
 
-        let mut commitment =
-            FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
-        let build_err = build_block(
-            &env,
-            &chain,
-            database(),
-            ext_envs(),
-            &txs,
-            &BuildOptions::default().with_block_limits(tight_da),
-            &mut commitment,
-        )
-        .unwrap_err();
-        assert!(
-            build_err.to_string().contains("data availability size limit exceeded"),
-            "{build_err}"
-        );
+    // 2. Tight individual tx- and block-level DA and encode limits reject oversized txs in both
+    //    replay and build, while deposits stay exempt from DA limits.
+    for (lim, expected_msg, deposit_ok) in [
+        (base_limits.with_tx_da_size_limit(1), "data availability size limit exceeded", true),
+        (base_limits.with_block_da_size_limit(1), "data availability size limit exceeded", true),
+        (base_limits.with_tx_encode_size_limit(1), "encode size limit exceeded", false),
+        (base_limits.with_block_txs_encode_size_limit(1), "encode size limit exceeded", false),
+    ] {
+        if deposit_ok {
+            assert_eq!(run_replay(&txs[..1], Some(lim)).unwrap().0.receipts.len(), 1);
+        }
+        assert!(run_replay(&txs, Some(lim)).unwrap_err().to_string().contains(expected_msg));
+        assert!(run_build(Some(lim)).unwrap_err().to_string().contains(expected_msg));
     }
 
-    // 6. Tight finite tx-level and block-level encode size limits reject oversized txs in both
-    //    replay and build.
-    for tight_encode in
-        [base_limits.with_tx_encode_size_limit(1), base_limits.with_block_txs_encode_size_limit(1)]
-    {
-        let replay_err = replay_block(
-            &env,
-            &chain,
-            database(),
-            ext_envs(),
-            &txs,
-            &ReplayOptions::default().with_block_limits(tight_encode),
-        )
-        .unwrap_err();
-        assert!(replay_err.to_string().contains("encode size limit exceeded"), "{replay_err}");
-
-        let mut commitment =
-            FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
-        let build_err = build_block(
-            &env,
-            &chain,
-            database(),
-            ext_envs(),
-            &txs,
-            &BuildOptions::default().with_block_limits(tight_encode),
-            &mut commitment,
-        )
-        .unwrap_err();
-        assert!(build_err.to_string().contains("encode size limit exceeded"), "{build_err}");
-    }
-
-    // 7. EVM validation failure (e.g. bad nonce) reports the transaction's hash via `tx.tx_hash`.
-    let bad_nonce_tx = {
-        let tx = TxLegacy {
-            chain_id: Some(CHAIN_ID),
-            nonce: 99,
-            gas_price: 2_000_000,
-            gas_limit: 100_000,
-            to: TxKind::Call(CONTRACT),
-            value: U256::ZERO,
-            input: Bytes::new(),
-        };
-        Recovered::new_unchecked(
-            MegaTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::test_signature())),
-            CALLER,
-        )
-    };
-    let expected_hash = bad_nonce_tx.inner().tx_hash();
-    let err = replay_block(
-        &env,
-        &chain,
-        database(),
-        ext_envs(),
-        &[bad_nonce_tx],
-        &ReplayOptions::default(),
-    )
-    .unwrap_err();
-    match err {
+    // 3. EVM validation failure reports the transaction's hash via `tx.tx_hash`.
+    let bad_nonce = call_tx(99, CONTRACT, 100_000, Bytes::new());
+    let expected_hash = bad_nonce.inner().tx_hash();
+    let err = run_replay(&[bad_nonce], None).unwrap_err();
+    assert!(matches!(
+        err,
         ReplayBlockError::Execution(alloy_evm::block::BlockExecutionError::Validation(
-            alloy_evm::block::BlockValidationError::InvalidTx { hash, .. },
-        )) => assert_eq!(hash, expected_hash),
-        other => panic!("expected InvalidTx with tx hash {expected_hash}, got {other:?}"),
-    }
+            alloy_evm::block::BlockValidationError::InvalidTx { hash, .. }
+        )) if hash == expected_hash
+    ));
 }

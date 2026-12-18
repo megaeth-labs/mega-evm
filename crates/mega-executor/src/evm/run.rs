@@ -60,16 +60,13 @@ pub fn build_evm_env(env: &DerivedBlockEnv) -> EvmEnv<MegaSpecId> {
     EvmEnv::new(cfg_env, block_env)
 }
 
-/// Builds a stepwise [`MegaBlockExecutor`] for `env` on `state` without an inspector enabled.
+/// Builds a stepwise [`MegaBlockExecutor`] for `env` on `state` with its inspector disabled
+/// (`inspect == false`).
 ///
-/// Validates that `env.chain_id` matches `chain.chain_id` and delegates the schedule and
-/// gas-limit checks to [`MegaBlockExecutor::try_new`]. When `limits` is `None`,
-/// [`BlockLimits::from_spec`] at [`env.spec_id()`](DerivedBlockEnv::spec_id) and
-/// `env.gas_limit` is applied; explicit limits must carry `env.gas_limit`.
-///
-/// The returned executor has its inspector disabled (`inspect == false`) and has not run
-/// pre-execution changes yet; call [`BlockExecutor::apply_pre_execution_changes`] before
-/// executing transactions.
+/// Validates `env.chain_id == chain.chain_id` and delegates schedule/gas-limit checks to
+/// [`MegaBlockExecutor::try_new`]. `limits == None` uses [`BlockLimits::from_spec`] at
+/// [`env.spec_id()`](DerivedBlockEnv::spec_id) and `env.gas_limit`. Call
+/// [`BlockExecutor::apply_pre_execution_changes`] before executing transactions.
 pub fn new_block_executor<'a, 'c, DB, Ext>(
     env: &DerivedBlockEnv,
     chain: &'c ChainConfig,
@@ -84,17 +81,7 @@ where
     build_block_executor(env, chain, state, ext_envs, limits, NoOpInspector, false)
 }
 
-/// Builds a stepwise [`MegaBlockExecutor`] for `env` on `state` with `inspector` enabled.
-///
-/// Validates that `env.chain_id` matches `chain.chain_id` and delegates the schedule and
-/// gas-limit checks to [`MegaBlockExecutor::try_new`]. When `limits` is `None`,
-/// [`BlockLimits::from_spec`] at [`env.spec_id()`](DerivedBlockEnv::spec_id) and
-/// `env.gas_limit` is applied; explicit limits must carry `env.gas_limit`.
-///
-/// The returned executor has its inspector enabled (`inspect == true`), matching
-/// [`MegaEvm::with_inspector`] and
-/// [`MegaBlockExecutorFactory::try_create_executor_with_inspector`](crate::MegaBlockExecutorFactory::try_create_executor_with_inspector).
-/// Call [`BlockExecutor::apply_pre_execution_changes`] before executing transactions.
+/// Same as [`new_block_executor`], with `inspector` enabled (`inspect == true`).
 pub fn new_block_executor_with_inspector<'a, 'c, DB, Ext, I>(
     env: &DerivedBlockEnv,
     chain: &'c ChainConfig,
@@ -173,13 +160,8 @@ pub struct BlockReplayOutcome {
     /// The SALT buckets whose capacity the block's execution read (including nested sandbox
     /// executions), in ascending order.
     pub accessed_bucket_ids: Vec<BucketId>,
-    /// Block hashes read during execution, keyed by block number.
-    ///
-    /// Populated from `state.block_hashes`, which accumulates across calls on the same
-    /// [`State`]. Callers reusing `&mut State` across consecutive blocks should reset
-    /// `state.block_hashes` (e.g. `state.block_hashes = Default::default()`) between blocks if
-    /// per-block isolation is required (matching
-    /// [`MegaBlockExecutor::clear_accessed_block_hashes`]).
+    /// Block hashes read during execution, keyed by block number (from `state.block_hashes`;
+    /// reset `state.block_hashes` between blocks if reusing `&mut State`).
     pub accessed_block_hashes: BTreeMap<u64, B256>,
 }
 
@@ -194,13 +176,8 @@ pub struct InspectedBlockReplayOutcome<I> {
     /// The SALT buckets whose capacity the block's execution read (including nested sandbox
     /// executions), in ascending order.
     pub accessed_bucket_ids: Vec<BucketId>,
-    /// Block hashes read during execution, keyed by block number.
-    ///
-    /// Populated from `state.block_hashes`, which accumulates across calls on the same
-    /// [`State`]. Callers reusing `&mut State` across consecutive blocks should reset
-    /// `state.block_hashes` (e.g. `state.block_hashes = Default::default()`) between blocks if
-    /// per-block isolation is required (matching
-    /// [`MegaBlockExecutor::clear_accessed_block_hashes`]).
+    /// Block hashes read during execution, keyed by block number (from `state.block_hashes`;
+    /// reset `state.block_hashes` between blocks if reusing `&mut State`).
     pub accessed_block_hashes: BTreeMap<u64, B256>,
     /// The inspector after execution.
     pub inspector: I,
@@ -386,25 +363,8 @@ where
     Ext: ExternalEnvTypes,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let (evm, receipts, gas_used) = execute_block(
-        env,
-        chain,
-        state,
-        ext_envs,
-        txs,
-        options.block_limits,
-        options.stop_at,
-        NoOpInspector,
-        None,
-        None,
-    )?;
-    let (accessed_bucket_ids, accessed_block_hashes) = collect_replay_accesses(&evm);
-    drop(evm);
-    if let Some(retention) = retention {
-        state.merge_transitions(retention);
-    }
-
-    Ok(BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes })
+    Ok(replay_on_state(env, chain, state, retention, ext_envs, txs, options, None, NoOpInspector)?
+        .0)
 }
 
 /// [`replay_block_on_state`] over a fresh bundle-updating state on `db`, merged with
@@ -462,29 +422,22 @@ where
     I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let (evm, receipts, gas_used) = execute_block(
+    let (outcome, inspector) = replay_on_state(
         env,
         chain,
         state,
+        retention,
         ext_envs,
         txs,
-        options.block_limits,
-        options.stop_at,
-        inspector,
+        options,
         Some(inspect_from),
-        None,
+        inspector,
     )?;
-    let (accessed_bucket_ids, accessed_block_hashes) = collect_replay_accesses(&evm);
-    let inspector = evm.into_inner().inspector;
-    if let Some(retention) = retention {
-        state.merge_transitions(retention);
-    }
-
     Ok(InspectedBlockReplayOutcome {
-        receipts,
-        gas_used,
-        accessed_bucket_ids,
-        accessed_block_hashes,
+        receipts: outcome.receipts,
+        gas_used: outcome.gas_used,
+        accessed_bucket_ids: outcome.accessed_bucket_ids,
+        accessed_block_hashes: outcome.accessed_block_hashes,
         inspector,
     })
 }
@@ -562,18 +515,67 @@ where
     Ok(SingleTxOutcome { outcome, inspector: evm.into_inner().inspector })
 }
 
-fn collect_replay_accesses<'a, DB, Ext, I>(
-    evm: &MegaEvm<&'a mut State<DB>, I, Ext>,
-) -> (Vec<BucketId>, BTreeMap<u64, B256>)
+#[allow(clippy::too_many_arguments)]
+fn replay_on_state<DB, Ext, I, Tx>(
+    env: &DerivedBlockEnv,
+    chain: &ChainConfig,
+    state: &mut State<DB>,
+    retention: Option<BundleRetention>,
+    ext_envs: ExternalEnvs<Ext>,
+    txs: impl IntoIterator<Item = Tx>,
+    options: &ReplayOptions,
+    inspect_from: Option<usize>,
+    inspector: I,
+) -> Result<(BlockReplayOutcome, I), ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
-    I: Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+    Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
+    let (evm, receipts, gas_used) = execute_block(
+        env,
+        chain,
+        state,
+        ext_envs,
+        txs,
+        options.block_limits,
+        options.stop_at,
+        inspector,
+        inspect_from,
+        None,
+    )?;
     let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
     accessed_bucket_ids.sort_unstable();
     let accessed_block_hashes = evm.get_accessed_block_hashes();
-    (accessed_bucket_ids, accessed_block_hashes)
+    let inspector = evm.into_inner().inspector;
+    if let Some(retention) = retention {
+        state.merge_transitions(retention);
+    }
+    Ok((
+        BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes },
+        inspector,
+    ))
+}
+
+fn tx_sizes(
+    tx: &MegaTxEnvelope,
+    need_encode_size: bool,
+    need_da_size: bool,
+    raw_transactions: Option<&mut Vec<Vec<u8>>>,
+) -> (u64, u64) {
+    let need_tx_da = need_da_size && !tx.is_deposit();
+    if raw_transactions.is_none() && !need_tx_da {
+        return (if need_encode_size { tx.encode_2718_len() as u64 } else { 0 }, 0);
+    }
+    let encoded = tx.encoded_2718();
+    let tx_size = if need_encode_size { encoded.len() as u64 } else { 0 };
+    let da_size =
+        if need_tx_da { op_alloy_flz::tx_estimated_size_fjord_bytes(&encoded) } else { 0 };
+    if let Some(raw) = raw_transactions {
+        raw.push(encoded);
+    }
+    (tx_size, da_size)
 }
 
 fn build_block_executor<'a, 'c, DB, Ext, I>(
@@ -637,32 +639,21 @@ where
     executor.apply_pre_execution_changes()?;
     let limits = executor.block_limiter().limits;
     let need_encode_size =
-        limits.tx_encode_size_limit < u64::MAX || limits.block_txs_encode_size_limit < u64::MAX;
-    let need_da_size = limits.tx_da_size_limit < u64::MAX || limits.block_da_size_limit < u64::MAX;
+        limits.tx_encode_size_limit != u64::MAX || limits.block_txs_encode_size_limit != u64::MAX;
+    let need_da_size =
+        limits.tx_da_size_limit != u64::MAX || limits.block_da_size_limit != u64::MAX;
 
     for (index, tx) in txs.into_iter().take(stop_at.unwrap_or(usize::MAX)).enumerate() {
         if inspect_from == Some(index) {
             executor.evm_mut().set_inspector_enabled(true);
         }
         let (tx_env, recovered) = tx.into_parts();
-        let need_tx_da = need_da_size && !recovered.tx().is_deposit();
-        let (tx_size, da_size) = if let Some(raw) = raw_transactions.as_deref_mut() {
-            let encoded = recovered.tx().encoded_2718();
-            let tx_size = if need_encode_size { encoded.len() as u64 } else { 0 };
-            let da_size =
-                if need_tx_da { op_alloy_flz::tx_estimated_size_fjord_bytes(&encoded) } else { 0 };
-            raw.push(encoded);
-            (tx_size, da_size)
-        } else if need_tx_da {
-            let encoded = recovered.tx().encoded_2718();
-            let tx_size = if need_encode_size { encoded.len() as u64 } else { 0 };
-            let da_size = op_alloy_flz::tx_estimated_size_fjord_bytes(&encoded);
-            (tx_size, da_size)
-        } else if need_encode_size {
-            (recovered.tx().encode_2718_len() as u64, 0)
-        } else {
-            (0, 0)
-        };
+        let (tx_size, da_size) = tx_sizes(
+            recovered.tx(),
+            need_encode_size,
+            need_da_size,
+            raw_transactions.as_deref_mut(),
+        );
         let outcome = executor.run_tx_env_with_sizes(tx_env, recovered, tx_size, da_size)?;
         executor.commit_transaction_outcome(outcome)?;
     }
@@ -681,16 +672,12 @@ where
 
 #[cfg(test)]
 mod tests {
-    use core::convert::Infallible;
-
-    use alloy_consensus::{transaction::Recovered, Header, Signed, TxLegacy};
+    use alloy_consensus::{transaction::Recovered, Header, Sealed, Signed, TxLegacy};
     use alloy_primitives::{address, Address, Bytes, Signature, TxKind, B256, U256};
-    use mega_evm::{
-        test_utils::{BytecodeBuilder, MemoryDatabase},
-        ExternalEnvFactory, MegaTxEnvelope, TestExternalEnvs,
-    };
+    use mega_evm::{test_utils::MemoryDatabase, EmptyExternalEnv, MegaTxEnvelope};
+    use op_alloy_consensus::TxDeposit;
     use revm::{
-        bytecode::opcode::{ADD, PUSH0, SLOAD, SSTORE},
+        bytecode::opcode::{POP, PUSH0, STOP},
         context::ContextTr,
         database::State,
         interpreter::{Interpreter, InterpreterTypes},
@@ -703,108 +690,101 @@ mod tests {
     const CALLER: Address = address!("2000000000000000000000000000000000000002");
     const CONTRACT: Address = address!("1000000000000000000000000000000000000001");
 
-    /// Counts `step` invocations so the same inspector verifies both that `inspect_from = None`
-    /// keeps execution on `ExecuteEvm::transact` (0 hits) and that `inspect_from = Some(0)`
-    /// dispatches through `InspectEvm` (> 0 hits).
     #[derive(Default)]
-    struct HitInspector {
-        steps: usize,
+    struct HitInspector(usize);
+    impl<CTX: ContextTr, INTR: InterpreterTypes> Inspector<CTX, INTR> for HitInspector {
+        fn step(&mut self, _: &mut Interpreter<INTR>, _: &mut CTX) {
+            self.0 += 1;
+        }
     }
 
-    impl<CTX: ContextTr, INTR: InterpreterTypes> Inspector<CTX, INTR> for HitInspector {
-        fn step(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
-            self.steps += 1;
-        }
+    fn legacy_tx(nonce: u64) -> MegaTxEnvelope {
+        let tx = TxLegacy {
+            chain_id: Some(1337),
+            nonce,
+            gas_price: 2_000_000,
+            gas_limit: 1_000_000,
+            to: TxKind::Call(CONTRACT),
+            value: U256::ZERO,
+            input: Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef]),
+        };
+        MegaTxEnvelope::Legacy(Signed::new_unchecked(
+            tx,
+            Signature::test_signature(),
+            Default::default(),
+        ))
     }
 
     #[test]
     fn test_execute_block_with_no_inspect_from_keeps_inspector_disabled() {
         let chain = ChainConfig::from_chain_id(1337);
-        let header = Header {
-            parent_hash: B256::repeat_byte(0x11),
-            beneficiary: address!("4200000000000000000000000000000000000011"),
-            number: 1_000,
-            gas_limit: 30_000_000,
-            timestamp: 1_800_000_000,
-            mix_hash: B256::repeat_byte(0x22),
-            base_fee_per_gas: Some(1_000_000),
-            extra_data: Bytes::from_static(&[0, 0, 0, 0, 8, 0, 0, 0, 2]),
-            parent_beacon_block_root: Some(B256::repeat_byte(0x33)),
-            ..Default::default()
-        };
-        let env = derive_block_env_from_header(&header, &chain).unwrap();
-
-        let code = BytecodeBuilder::default()
-            .append(PUSH0)
-            .append(SLOAD)
-            .push_number(1u8)
-            .append(ADD)
-            .append(PUSH0)
-            .append(SSTORE)
-            .stop()
-            .build();
-        let make_state = || {
+        let env = derive_block_env_from_header(
+            &Header {
+                number: 1_000,
+                gas_limit: 30_000_000,
+                timestamp: 1_800_000_000,
+                base_fee_per_gas: Some(1_000_000),
+                extra_data: Bytes::from_static(&[0, 0, 0, 0, 8, 0, 0, 0, 2]),
+                parent_beacon_block_root: Some(B256::ZERO),
+                ..Default::default()
+            },
+            &chain,
+        )
+        .unwrap();
+        let txs = [Recovered::new_unchecked(legacy_tx(0), CALLER)];
+        let run = |inspect_from| {
             let mut db = MemoryDatabase::default();
-            db.set_account_code(CONTRACT, code.clone());
+            db.set_account_code(CONTRACT, Bytes::from_static(&[PUSH0, POP, STOP]));
             db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
-            State::builder().with_database(db).with_bundle_update().build()
+            let mut state = State::builder().with_database(db).build();
+            let (evm, receipts, _) = execute_block(
+                &env,
+                &chain,
+                &mut state,
+                ExternalEnvs::<EmptyExternalEnv>::default(),
+                &txs,
+                None,
+                None,
+                HitInspector::default(),
+                inspect_from,
+                None,
+            )
+            .unwrap();
+            assert!(receipts.len() == 1 && receipts[0].status());
+            evm.into_inner().inspector.0
         };
+        assert_eq!(run(None), 0);
+        assert!(run(Some(0)) > 0);
+    }
 
-        let txs: Vec<_> = (0..2)
-            .map(|nonce| {
-                let tx = TxLegacy {
-                    chain_id: Some(chain.chain_id),
-                    nonce,
-                    gas_price: 2_000_000,
-                    gas_limit: 1_000_000,
-                    to: TxKind::Call(CONTRACT),
-                    value: U256::ZERO,
-                    input: Bytes::new(),
-                };
-                let signed =
-                    Signed::new_unchecked(tx, Signature::test_signature(), Default::default());
-                Recovered::new_unchecked(MegaTxEnvelope::Legacy(signed), CALLER)
-            })
-            .collect();
+    #[test]
+    fn test_tx_sizes_skips_unneeded_work_and_exempts_deposits() {
+        let regular = legacy_tx(0);
+        let deposit = MegaTxEnvelope::Deposit(Sealed::new(TxDeposit {
+            source_hash: B256::repeat_byte(0x01),
+            from: CALLER,
+            to: TxKind::Call(CONTRACT),
+            mint: 0,
+            value: U256::ZERO,
+            gas_limit: 500_000,
+            is_system_transaction: false,
+            input: Bytes::new(),
+        }));
+        let (reg_enc, dep_enc) = (regular.encoded_2718(), deposit.encoded_2718());
+        let (reg_len, dep_len) = (reg_enc.len() as u64, dep_enc.len() as u64);
+        let reg_da = op_alloy_flz::tx_estimated_size_fjord_bytes(&reg_enc);
 
-        // Uninspected (`inspect_from = None`): inspector never fires.
-        let mut uninspected_state = make_state();
-        let ext_envs = TestExternalEnvs::<Infallible>::new().external_envs(env.number);
-        let (evm, receipts, _) = execute_block(
-            &env,
-            &chain,
-            &mut uninspected_state,
-            ext_envs,
-            &txs,
-            None,
-            None,
-            HitInspector::default(),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(receipts.len(), 2);
-        assert!(receipts.iter().all(TxReceipt::status));
-        assert_eq!(evm.into_inner().inspector.steps, 0);
+        assert_eq!(tx_sizes(&regular, false, false, None), (0, 0));
+        assert_eq!(tx_sizes(&regular, true, false, None), (reg_len, 0));
+        assert_eq!(tx_sizes(&regular, false, true, None), (0, reg_da));
+        assert_eq!(tx_sizes(&regular, true, true, None), (reg_len, reg_da));
+        assert_eq!(tx_sizes(&deposit, false, true, None), (0, 0));
+        assert_eq!(tx_sizes(&deposit, true, true, None), (dep_len, 0));
 
-        // Inspected (`inspect_from = Some(0)`): the same inspector fires.
-        let mut inspected_state = make_state();
-        let ext_envs = TestExternalEnvs::<Infallible>::new().external_envs(env.number);
-        let (evm, receipts, _) = execute_block(
-            &env,
-            &chain,
-            &mut inspected_state,
-            ext_envs,
-            &txs,
-            None,
-            None,
-            HitInspector::default(),
-            Some(0),
-            None,
-        )
-        .unwrap();
-        assert_eq!(receipts.len(), 2);
-        assert!(receipts.iter().all(TxReceipt::status));
-        assert!(evm.into_inner().inspector.steps > 0);
+        let mut raw = Vec::new();
+        assert_eq!(tx_sizes(&regular, false, false, Some(&mut raw)), (0, 0));
+        assert_eq!(tx_sizes(&regular, true, true, Some(&mut raw)), (reg_len, reg_da));
+        assert_eq!(tx_sizes(&deposit, false, true, Some(&mut raw)), (0, 0));
+        assert_eq!(raw, alloc::vec![reg_enc.clone(), reg_enc, dep_enc]);
     }
 }

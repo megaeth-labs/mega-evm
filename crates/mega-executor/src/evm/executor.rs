@@ -22,7 +22,7 @@ use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Ins
 
 use crate::{
     config::unsupported_op_fork, BlockLimiter, BlockTxOutcome, ExecutorConfigError,
-    MegaBlockExecutionCtx, MegaSystemCallOutcome, MegaTransactionExt, SequencerRegistryErrorKind,
+    MegaBlockExecutionCtx, MegaSystemCallOutcome, MegaTransactionExt,
     SequencerRegistryValidationError, StateChangePostBlockSource, StateChangePreBlockSource,
     StateChangeSource, TxCommitMeta, TxParts,
 };
@@ -342,9 +342,8 @@ where
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
             let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
-                BlockValidationError::other(SequencerRegistryValidationError::new(
-                    SequencerRegistryErrorKind::MissingConfig,
-                    "Rex5 active but SequencerRegistryConfig not configured",
+                BlockValidationError::other(SequencerRegistryValidationError::MissingConfig(
+                    "Rex5 active but SequencerRegistryConfig not configured".into(),
                 ))
             })?;
             let seed = SequencerRegistrySeed {
@@ -767,26 +766,26 @@ pub(super) fn block_number(number: U256) -> Result<u64, ExecutorConfigError> {
 
 fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
 where
-    E: core::fmt::Display + Into<Box<dyn core::error::Error + Send + Sync>>,
+    E: Into<Box<dyn core::error::Error + Send + Sync>>,
 {
-    let (kind, message) = match err {
+    let validation = match err {
         SequencerRegistryError::Database(e) => {
             return BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()));
         }
-        SequencerRegistryError::MissingConfig(message) => {
-            (SequencerRegistryErrorKind::MissingConfig, message)
+        SequencerRegistryError::MissingConfig(msg) => {
+            SequencerRegistryValidationError::MissingConfig(msg)
         }
-        err @ SequencerRegistryError::SystemCallFailed(_) => {
-            (SequencerRegistryErrorKind::SystemCallFailed, std::format!("{err}"))
+        SequencerRegistryError::SystemCallFailed(msg) => {
+            SequencerRegistryValidationError::SystemCallFailed(msg)
         }
-        err @ SequencerRegistryError::SystemCallReverted => {
-            (SequencerRegistryErrorKind::SystemCallReverted, std::format!("{err}"))
+        SequencerRegistryError::SystemCallReverted => {
+            SequencerRegistryValidationError::SystemCallReverted
         }
-        SequencerRegistryError::Validation(message) => {
-            (SequencerRegistryErrorKind::Validation, message)
+        SequencerRegistryError::Validation(msg) => {
+            SequencerRegistryValidationError::Validation(msg)
         }
     };
-    BlockValidationError::other(SequencerRegistryValidationError::new(kind, message)).into()
+    BlockValidationError::other(validation).into()
 }
 
 /// Block-hash accessors that require the concrete revm [`State`] database.

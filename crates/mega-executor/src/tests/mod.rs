@@ -40,37 +40,31 @@ fn test_chain_config_new_and_with_min_base_fee() {
 
     use crate::{BaseFeeParamsKind, ChainConfig};
 
-    assert_eq!(ChainConfig::DEFAULT_MIN_BASE_FEE, 1_000_000);
-
-    // Pin `const fn` evaluability of `ChainConfig::new` and `ChainConfig::with_min_base_fee`.
-    const CUSTOM_CONST: ChainConfig = ChainConfig::new(
+    const CUSTOM: ChainConfig = ChainConfig::new(
         42,
         MegaHardforkConfig::empty(),
         BaseFeeParamsKind::Constant(BaseFeeParams::new(50, 6)),
     )
     .with_min_base_fee(2_500_000);
-    assert_eq!(CUSTOM_CONST.chain_id, 42);
-    assert_eq!(CUSTOM_CONST.min_base_fee, 2_500_000);
+    assert_eq!(
+        (ChainConfig::DEFAULT_MIN_BASE_FEE, CUSTOM.chain_id, CUSTOM.min_base_fee),
+        (1_000_000, 42, 2_500_000)
+    );
 
+    for (cfg, hf) in [
+        (ChainConfig::mainnet(), mainnet_hardforks()),
+        (ChainConfig::testnet(), testnet_hardforks()),
+    ] {
+        assert_eq!(ChainConfig::new(cfg.chain_id, hf, cfg.base_fee_params), cfg);
+        assert_eq!(cfg.min_base_fee, ChainConfig::DEFAULT_MIN_BASE_FEE);
+    }
     let mainnet = ChainConfig::mainnet();
-    assert_eq!(
-        ChainConfig::new(mainnet.chain_id, mainnet_hardforks(), mainnet.base_fee_params),
-        mainnet
-    );
-    assert_eq!(mainnet.min_base_fee, ChainConfig::DEFAULT_MIN_BASE_FEE);
-
-    let testnet = ChainConfig::testnet();
-    assert_eq!(
-        ChainConfig::new(testnet.chain_id, testnet_hardforks(), testnet.base_fee_params),
-        testnet
-    );
-    assert_eq!(testnet.min_base_fee, ChainConfig::DEFAULT_MIN_BASE_FEE);
-
     let overridden = mainnet.clone().with_min_base_fee(500_000);
     assert_eq!(overridden.min_base_fee, 500_000);
-    assert_eq!(overridden.chain_id, mainnet.chain_id);
-    assert_eq!(overridden.hardforks, mainnet.hardforks);
-    assert_eq!(overridden.base_fee_params, mainnet.base_fee_params);
+    assert_eq!(
+        (overridden.chain_id, overridden.hardforks, overridden.base_fee_params),
+        (mainnet.chain_id, mainnet.hardforks, mainnet.base_fee_params)
+    );
 }
 
 #[test]
@@ -86,18 +80,16 @@ fn test_roots_accept_chain_config_and_custom_op_hardforks() {
 
     use crate::{roots, BaseFeeParamsKind, ChainConfig};
 
-    struct CustomOpHardforks {
+    struct CustomOp {
         regolith: u64,
         canyon: u64,
     }
-
-    impl EthereumHardforks for CustomOpHardforks {
-        fn ethereum_fork_activation(&self, _fork: EthereumHardfork) -> ForkCondition {
+    impl EthereumHardforks for CustomOp {
+        fn ethereum_fork_activation(&self, _: EthereumHardfork) -> ForkCondition {
             ForkCondition::Never
         }
     }
-
-    impl OpHardforks for CustomOpHardforks {
+    impl OpHardforks for CustomOp {
         fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
             match fork {
                 OpHardfork::Regolith => ForkCondition::Timestamp(self.regolith),
@@ -107,19 +99,15 @@ fn test_roots_accept_chain_config_and_custom_op_hardforks() {
         }
     }
 
-    let regolith = 10;
-    let canyon = 20;
-    let hardforks = MegaHardforkConfig::empty()
-        .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(regolith))
-        .with_op(OpHardfork::Canyon, ForkCondition::Timestamp(canyon));
+    let (regolith, canyon) = (10, 20);
     let chain = ChainConfig::new(
         99,
-        hardforks,
+        MegaHardforkConfig::empty()
+            .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(regolith))
+            .with_op(OpHardfork::Canyon, ForkCondition::Timestamp(canyon)),
         BaseFeeParamsKind::Constant(alloy_eips::eip1559::BaseFeeParams::ethereum()),
     );
-    let custom = CustomOpHardforks { regolith, canyon };
-    let dyn_custom: &dyn OpHardforks = &custom;
-
+    let custom = CustomOp { regolith, canyon };
     let receipts = [OpReceipt::Deposit(OpDepositReceipt {
         inner: Receipt {
             status: Eip658Value::Eip658(true),
@@ -130,30 +118,26 @@ fn test_roots_accept_chain_config_and_custom_op_hardforks() {
         deposit_receipt_version: Some(1),
     })];
 
-    let mut roots_by_ts = Vec::new();
-    for ts in [regolith - 1, regolith, canyon] {
-        let from_chain = roots::calculate_receipt_root(&receipts, &chain, ts);
-        let from_custom = roots::calculate_receipt_root(&receipts, &custom, ts);
-        let from_dyn = roots::calculate_receipt_root(&receipts, dyn_custom, ts);
-        assert_eq!(from_chain, from_custom, "timestamp={ts}");
-        assert_eq!(from_chain, from_dyn, "timestamp={ts}");
-
-        let mut enc_chain = Vec::new();
-        let mut enc_custom = Vec::new();
-        let mut enc_dyn = Vec::new();
-        roots::encode_receipt_for_trie(&receipts[0], &chain, ts, &mut enc_chain);
-        roots::encode_receipt_for_trie(&receipts[0], &custom, ts, &mut enc_custom);
-        roots::encode_receipt_for_trie(&receipts[0], dyn_custom, ts, &mut enc_dyn);
-        assert_eq!(enc_chain, enc_custom, "timestamp={ts}");
-        assert_eq!(enc_chain, enc_dyn, "timestamp={ts}");
-
-        roots_by_ts.push(from_chain);
-    }
-
+    let roots_by_ts: Vec<_> = [regolith - 1, regolith, canyon]
+        .into_iter()
+        .map(|ts| {
+            let from_chain = roots::calculate_receipt_root(&receipts, &chain, ts);
+            assert_eq!(from_chain, roots::calculate_receipt_root(&receipts, &custom, ts));
+            assert_eq!(
+                from_chain,
+                roots::calculate_receipt_root(&receipts, &custom as &dyn OpHardforks, ts)
+            );
+            let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
+            roots::encode_receipt_for_trie(&receipts[0], &chain, ts, &mut a);
+            roots::encode_receipt_for_trie(&receipts[0], &custom, ts, &mut b);
+            roots::encode_receipt_for_trie(&receipts[0], &custom as &dyn OpHardforks, ts, &mut c);
+            assert_eq!((&a, &a), (&b, &c));
+            from_chain
+        })
+        .collect();
     // Regolith-before-Canyon strips deposit_nonce, so its root differs from pre-Regolith and
     // Canyon+.
     assert_ne!(roots_by_ts[0], roots_by_ts[1]);
-    assert_ne!(roots_by_ts[1], roots_by_ts[2]);
     assert_eq!(roots_by_ts[0], roots_by_ts[2]);
 }
 

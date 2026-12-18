@@ -899,13 +899,34 @@ mod tests {
 
     #[test]
     fn test_from_hardforks_roundtrips_canonical_and_custom_configs() {
+        struct Foreign(MegaHardforkConfig);
+        impl EthereumHardforks for Foreign {
+            fn ethereum_fork_activation(&self, f: EthereumHardfork) -> ForkCondition {
+                self.0.ethereum_fork_activation(f)
+            }
+        }
+        impl OpHardforks for Foreign {
+            fn op_fork_activation(&self, f: OpHardfork) -> ForkCondition {
+                self.0.op_fork_activation(f)
+            }
+        }
+        impl MegaHardforks for Foreign {
+            fn mega_fork_activation(&self, f: MegaHardfork) -> ForkCondition {
+                self.0.mega_fork_activation(f)
+            }
+            fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
+                self.0.sequencer_registry_config()
+            }
+            fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
+                self.0.sequencer_registry_rex6_config()
+            }
+        }
+
         let rex5 = SequencerRegistryConfig::new(
             alloy_primitives::address!("0x2222222222222222222222222222222222222222"),
             alloy_primitives::address!("0x3333333333333333333333333333333333333333"),
         )
         .unwrap();
-        let rex6 = SequencerRegistryRex6Config::new(core::num::NonZeroU64::new(42).unwrap());
-
         let custom = MegaHardforkConfig::empty()
             .with_ethereum(EthereumHardfork::Frontier, ForkCondition::Block(0))
             .with_ethereum(
@@ -918,14 +939,15 @@ mod tests {
             )
             .with_ethereum(EthereumHardfork::Prague, ForkCondition::Timestamp(10))
             .with_op(OpHardfork::Bedrock, ForkCondition::Block(1))
-            .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(2))
             .with_op(OpHardfork::Isthmus, ForkCondition::Timestamp(10))
             .with_mega(MegaHardfork::MiniRex, ForkCondition::Timestamp(20))
             .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(30))
             .with_mega(MegaHardfork::Rex6, ForkCondition::Timestamp(40))
             .with_mega(MegaHardfork::MiniRex1, ForkCondition::Never)
             .with_sequencer_registry(rex5)
-            .with_sequencer_registry_rex6(rex6);
+            .with_sequencer_registry_rex6(SequencerRegistryRex6Config::new(
+                core::num::NonZeroU64::new(42).unwrap(),
+            ));
 
         for cfg in [
             MegaHardforkConfig::empty(),
@@ -936,43 +958,8 @@ mod tests {
         ] {
             assert_eq!(MegaHardforkConfig::from_hardforks(&cfg), cfg);
         }
-
-        // Also verify conversion from a foreign `MegaHardforks` implementation and via
-        // `&dyn MegaHardforks`.
-        struct ForeignHardforks {
-            inner: MegaHardforkConfig,
-        }
-
-        impl EthereumHardforks for ForeignHardforks {
-            fn ethereum_fork_activation(&self, fork: EthereumHardfork) -> ForkCondition {
-                self.inner.ethereum_fork_activation(fork)
-            }
-        }
-
-        impl OpHardforks for ForeignHardforks {
-            fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
-                self.inner.op_fork_activation(fork)
-            }
-        }
-
-        impl MegaHardforks for ForeignHardforks {
-            fn mega_fork_activation(&self, fork: MegaHardfork) -> ForkCondition {
-                self.inner.mega_fork_activation(fork)
-            }
-
-            fn sequencer_registry_config(&self) -> Option<&SequencerRegistryConfig> {
-                self.inner.sequencer_registry_config()
-            }
-
-            fn sequencer_registry_rex6_config(&self) -> Option<&SequencerRegistryRex6Config> {
-                self.inner.sequencer_registry_rex6_config()
-            }
-        }
-
-        let foreign = ForeignHardforks { inner: custom.clone() };
+        let foreign = Foreign(custom.clone());
         assert_eq!(MegaHardforkConfig::from_hardforks(&foreign), custom);
-
-        let dyn_ref: &dyn MegaHardforks = &foreign;
-        assert_eq!(MegaHardforkConfig::from_hardforks(dyn_ref), custom);
+        assert_eq!(MegaHardforkConfig::from_hardforks(&foreign as &dyn MegaHardforks), custom);
     }
 }
