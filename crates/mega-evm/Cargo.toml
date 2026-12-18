@@ -17,17 +17,15 @@ workspace = true
 alloy-consensus = { workspace = true, features = ["k256"] }
 alloy-eips.workspace = true
 alloy-evm.workspace = true
-alloy-hardforks.workspace = true
 alloy-op-evm.workspace = true
-alloy-op-hardforks.workspace = true
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
 op-alloy-consensus.workspace = true
-op-alloy-flz.workspace = true
 op-revm = { workspace = true, features = ["dev", "serde"] }
 
 # revm
 revm = { workspace = true, features = ["dev", "serde"] }
+revm-inspectors = { workspace = true, features = ["std"], optional = true }
 
 # megaeth
 mega-system-contracts = { workspace = true, default-features = false }
@@ -60,14 +58,12 @@ sha2.workspace = true
 [features]
 default = ["std", "revm/default", "op-revm/default"]
 std = ["revm/std", "op-revm/std", "revm/alloydb", "mega-system-contracts/std"]
+# Shared `revm-inspectors` helpers for tracing nested sandbox execution (`sandbox::trace`).
+inspectors = ["std", "dep:revm-inspectors"]
 test-utils = []
 
 [[bench]]
 name = "attack_replay"
-harness = false
-
-[[bench]]
-name = "block_bench"
 harness = false
 
 [[bench]]
@@ -76,10 +72,6 @@ harness = false
 
 [[bench]]
 name = "ctt"
-harness = false
-
-[[bench]]
-name = "enriched_tx"
 harness = false
 
 [[bench]]

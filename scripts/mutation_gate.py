@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score and gate a cargo-mutants run for mega-evm.
+"""Score and gate a cargo-mutants run for mega-evm, mega-executor and mega-hardforks.
 
 Subcommands:
 

@@ -9,13 +9,16 @@ System contract integration layer with canonical addresses, deployment transacti
 - `keyless_deploy.rs`: keyless deploy address, code constants, spec builder.
 - `control.rs`: MegaAccessControl address, selectors, spec builder, revert payload builders.
 - `limit_control.rs`: MegaLimitControl address and spec builder.
-- `sequencer_registry.rs`: SequencerRegistry address, seeded deploy, role-change application, system-address resolution.
+- `sequencer_registry.rs`: SequencerRegistry address, `SequencerRegistrySeed`, `SequencerRegistryError`, seeded deploy, role-change application, system-address resolution.
 - `intercept.rs`: interceptor dispatch and synthetic frame-result handling.
 - `tx.rs`: helpers for system/deposit-like transaction construction.
 
 ## KEY PATTERNS
 - Deployment helpers are idempotent and keyed by code hash equality.
-- Gating happens in each contract's `<name>_spec()` builder, which takes the resolved `MegaSpecId` and gates on `spec.reaches(...)` — POSITION comparison, so alias (rollback) windows do not retract deploys. Nothing in the deploy layer takes a hardfork config — the spec builders and the crate-private `*_for` helpers receive the resolved spec and typed params, so a per-fork activation gate cannot be reintroduced. The `pub` `transact_deploy_*` wrappers keep their `(hardforks, block_timestamp)` shape for external callers and resolve everything themselves.
+- Gating happens in each contract's `<name>_spec()` builder, which takes the resolved `MegaSpecId` and gates on `spec.reaches(...)` — POSITION comparison, so alias (rollback) windows do not retract deploys.
+  Nothing in this module takes a hardfork schedule: every helper receives the resolved `MegaSpecId` and plain data (`SequencerRegistrySeed`), so a per-fork activation gate cannot be reintroduced.
+  Resolving the spec, building the seed from the fork params, and ordering the pre-block calls belong to the block executor.
+- `SequencerRegistry` helpers return `SequencerRegistryError`; the block executor maps it to `BlockExecutionError`.
 - Builders must never gate on `is_enabled` (behavior): predeploys are one-way, and a hardfork that rolls behavior back does not un-deploy them or change which bytecode version is expected to be installed.
 - Interceptors return `None` to fall through to on-chain bytecode on unknown selectors.
 - View/control interceptors reject non-zero transfer values with `NonZeroTransfer()`.
@@ -39,7 +42,7 @@ The returned `EvmState` serves two purposes, both load-bearing, and `db.commit(s
 
 There is no separate pre-commit notification, and nothing may reach the state without going through `commit`. The hook receives only the state diff, so the `source` label on `MegaSystemCallOutcome` no longer reaches it; the field is retained for in-crate use, such as attributing an outcome while debugging.
 
-The counterpart block-executor side (collection and commit order) is documented in `crates/mega-evm/src/block/AGENTS.md`.
+The counterpart block-executor side (collection and commit order) is documented in `crates/mega-executor/src/evm/AGENTS.md`.
 
 ## ANTI-PATTERNS
 - Do not intercept unknown selectors with a synthetic revert unless spec requires it.
@@ -52,7 +55,7 @@ The counterpart block-executor side (collection and commit order) is documented 
 
 ## WHERE TO LOOK
 - Add a new flat (storage-less) system contract deployment: new `<name>.rs` with a `<name>_spec()` builder, registered in `deploy.rs::flat_system_contract_specs()`.
-- Add a stateful system contract with bespoke deploy logic (seeded storage, migration guards): own `transact_deploy_*` helper called from `block/executor.rs::pre_execution_changes` — see `sequencer_registry.rs`.
+- Add a stateful system contract with bespoke deploy logic (seeded storage, migration guards): own `transact_deploy_*` helper called from `mega-executor`'s `evm/executor.rs::pre_execution_changes` — see `sequencer_registry.rs`.
 - Add interceptor method behavior: `intercept.rs` for decode/dispatch and revert policy.
 - Change access-control volatile disable semantics: `control.rs` + `intercept.rs` + `access/tracker.rs`.
 - Change keyless deploy interception entrypoint: `intercept.rs` and `keyless_deploy.rs`.

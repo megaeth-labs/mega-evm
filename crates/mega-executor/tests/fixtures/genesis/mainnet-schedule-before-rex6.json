@@ -1,0 +1,16 @@
+{
+  "config": {
+    "chainId": 4326,
+    "miniRexTime": 0,
+    "miniRex1Time": 1764845637,
+    "miniRex2Time": 1764849932,
+    "rexTime": 1764851940,
+    "rex1Time": 1766282400,
+    "rex2Time": 1770246000,
+    "rex3Time": 1771639200,
+    "rex4Time": 1776659200,
+    "rex5Time": 1780632000,
+    "rex5InitialSequencer": "0x2222222222222222222222222222222222222222",
+    "rex5InitialAdmin": "0x3333333333333333333333333333333333333333"
+  }
+}

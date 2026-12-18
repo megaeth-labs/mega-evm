@@ -42,10 +42,10 @@ use alloy_primitives::{Bytes, B256};
 use alloy_provider::Provider;
 use alloy_rpc_types_eth::{Block, BlockId};
 use mega_evm::{
-    alloy_evm::EvmEnv,
     revm::{context::result::ExecutionResult, inspector::NoOpInspector, DatabaseRef},
-    MegaHaltReason, MegaHardforks, MegaSpecId, MegaTxEnvelope,
+    MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
+use mega_executor::{spec_id_at, ChainConfig};
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::{OpTransactionReceipt, Transaction};
 use serde::Serialize;
@@ -55,10 +55,10 @@ use tracing::{debug, info, warn};
 
 use crate::{
     common::{
-        cfg_env, print_transaction_report, BatchExitFloor, BatchFailureCounts, EvmeExternalEnvs,
+        print_transaction_report, BatchExitFloor, BatchFailureCounts, EvmeExternalEnvs,
         ExecutionSummary, ExitCode, OpTxReceipt, VerificationCounts,
     },
-    replay::{get_hardfork_config, ReplayHardforks},
+    replay::ReplayHardforks,
 };
 
 use super::{
@@ -767,7 +767,7 @@ where
             let mut seen = HashSet::new();
             block.transactions.hashes().any(|hash| !seen.insert(hash)).then_some(number)
         });
-        let outcome = replay_block(provider, chain_id, job, external_envs.clone(), &report).await;
+        let outcome = run_block_job(provider, chain_id, job, external_envs.clone(), &report).await;
         for entry in outcome.entries {
             if let BatchEntry::Executed(tx) = &entry {
                 match &tx.fixture {
@@ -836,7 +836,7 @@ where
 ///
 /// Grouping is by block number only. Each target keeps the inclusion hash its
 /// own lookup reported; agreement with the fetched block is checked later in
-/// [`replay_block`], so two same-height targets that disagree with each other
+/// [`run_block_job`], so two same-height targets that disagree with each other
 /// still get independent outcomes instead of a first-seen race.
 async fn resolve_targets<P>(provider: &P, hashes: &[B256]) -> (Vec<BlockJob>, Vec<FailedTx>)
 where
@@ -992,7 +992,7 @@ fn order_block_entries(
 /// target for fidelity and BLOCKHASH, and written only after the block
 /// `finish()` succeeds — so a commit-time rejection or finish failure cannot
 /// leave a fixture file on disk.
-async fn replay_block<P>(
+async fn run_block_job<P>(
     provider: &P,
     chain_id: u64,
     job: BlockJob,
@@ -1199,13 +1199,13 @@ where
         mega_env: fixture::mega_env_snapshot(&external_envs),
     });
 
-    let hardforks = get_hardfork_config(chain_id);
+    let chain = ChainConfig::from_chain_id(chain_id);
+    let hardforks = &chain.hardforks;
     let timestamp = block.header.timestamp();
-    let spec = hardforks.spec_id(timestamp);
+    let spec = spec_id_at(hardforks, timestamp);
     debug!(block = number, chain_id, spec = %spec, "Block configuration");
 
-    let cfg = cfg_env(chain_id, spec);
-    let block_env = match world::retrieve_block_env(&block) {
+    let evm_env = match world::retrieve_block_env(&block, &chain, spec) {
         Ok(env) => env,
         Err(e) => {
             return BlockReplayOutcome::ordered(
@@ -1216,13 +1216,12 @@ where
             );
         }
     };
-    let executed_spec = cfg.spec;
-    let evm_env = EvmEnv::new(cfg, block_env);
+    let executed_spec = evm_env.cfg_env.spec;
 
     // A batch replays the chain's own schedule, so a block older than its first hardfork fails
     // here for want of limits to execute under.
     let block_ctx =
-        match world::block_ctx(&ReplayHardforks::Chain(&hardforks), &block, parent_block.hash()) {
+        match world::block_ctx(&ReplayHardforks::Chain(hardforks), &block, parent_block.hash()) {
             Ok(block_ctx) => block_ctx,
             Err(message) => {
                 return BlockReplayOutcome::ordered(
@@ -1257,7 +1256,7 @@ where
     let run = kernel::execute_until_targets(
         provider,
         kernel::MinedBlockRun {
-            hardforks: &hardforks,
+            hardforks,
             external_envs,
             block_ctx,
             evm_env,
@@ -1274,14 +1273,16 @@ where
 
     // A block that never started reports the same failure for every target it
     // was asked about, classified by what stopped it: a failed fork is an
-    // unanswered endpoint question, while rejected pre-execution changes are
-    // the executor's own verdict on the block.
+    // unanswered endpoint question, while a rejected configuration or rejected
+    // pre-execution changes are the executor's own verdict on the block.
     let kernel::BlockRun { loop_outcome, finish } = match run {
         Ok(run) => run,
         Err(setup) => {
             let (kind, message) = match setup {
                 kernel::SetupError::Fork(e) => (BatchErrorKind::Rpc, e.to_string()),
-                kernel::SetupError::PreExecution(e) => (classify(&e), e.to_string()),
+                kernel::SetupError::Config(e) | kernel::SetupError::PreExecution(e) => {
+                    (classify(&e), e.to_string())
+                }
             };
             return BlockReplayOutcome::ordered(
                 fail_remaining(&targets, entries, kind, &message),
@@ -1295,7 +1296,7 @@ where
     // Judged before the harvest consumes the run: the verdict reads the whole
     // block the kernel handed back, or why it could not.
     let (block_report, block_floor) = if verify_block {
-        let (report, floor) = verify_executed_block(&block, &loop_outcome, &finish);
+        let (report, floor) = verify_executed_block(&block, &chain, &loop_outcome, &finish);
         (Some(report), floor)
     } else {
         (None, None)
@@ -1520,6 +1521,7 @@ fn attribute_unreported(
 /// class floors the run's exit so it cannot pass as a clean run.
 fn verify_executed_block<D>(
     block: &Block<Transaction>,
+    chain: &ChainConfig,
     loop_outcome: &kernel::LoopOutcome,
     finish: &kernel::FinishOutcome<D>,
 ) -> (BlockReport, Option<BatchErrorKind>) {
@@ -1527,7 +1529,8 @@ fn verify_executed_block<D>(
         |message: String| BlockReport::answered(block, BlockVerification::unavailable(message));
     match (loop_outcome, finish) {
         (_, kernel::FinishOutcome::Harvested { whole_block: Some(whole), .. }) => {
-            (judge_block(block, &whole.transactions, &BlockSummary::of(whole)), None)
+            let summary = BlockSummary::of(whole, chain, block.header.timestamp());
+            (judge_block(block, &whole.transactions, &summary), None)
         }
         (kernel::LoopOutcome::Aborted { error, .. }, _) => {
             (unavailable(format!("the block body did not execute in full: {error}")), None)

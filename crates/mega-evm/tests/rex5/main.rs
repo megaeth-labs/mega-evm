@@ -1,6 +1,5 @@
 //! Tests for `Rex5` hardfork features.
 
-mod apply_pending_changes_gas_budget;
 mod call_too_deep_guard;
 mod callcode_storage_gas;
 mod code_deposit_precharge_bounds;
@@ -23,7 +22,6 @@ mod keyless_fee_free;
 mod keyless_gas_cap_postcap_recheck;
 mod keyless_replay_barrier;
 mod oracle_hint_metering;
-mod pre_block_system_calls;
 mod precompile_compute_gas;
 mod sandbox_accounting;
 mod selfdestruct_beneficiary;
@@ -31,4 +29,3 @@ mod selfdestruct_cold_skip_refund;
 mod selfdestruct_oog_remaining_gas;
 mod sstore_storage_gas_error;
 mod stipend_accounting;
-mod system_tx_replay;

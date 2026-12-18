@@ -1,12 +1,12 @@
 # AGENTS.md
 
 ## OVERVIEW
-Core MegaEVM crate implementation layer that composes execution, block processing, limits, system contracts, and external environments.
+Core MegaEVM crate implementation layer that composes execution, limits, system contracts, and external environments.
+Block execution and hardfork schedules live in the `mega-executor` and `mega-hardforks` crates, which depend on this one.
 
 ## STRUCTURE
 - `lib.rs`: crate module wiring, public re-exports, type aliases.
 - `evm/`: transaction execution engine, instruction table, host hooks, context and factory.
-- `block/`: block executor, hardfork mapping, block-level limit pipeline.
 - `limit/`: per-tx and per-frame resource trackers plus exceed handling.
 - `system/`: system contract addresses, deployment helpers, frame interceptors.
 - `access/`: volatile-data access bitmaps and disable/enable depth tracking.
@@ -26,8 +26,8 @@ Core MegaEVM crate implementation layer that composes execution, block processin
 ## WHERE TO LOOK
 - Add or modify opcode semantics: `evm/instructions.rs` and `evm/host.rs`.
 - Add transaction-level runtime constraints: `limit/limit.rs` and tracker submodules.
-- Add block inclusion or accounting rules: `block/limit.rs` and `block/executor.rs`.
-- Add/adjust hardfork activation logic: `block/hardfork.rs`.
+- Add block inclusion or accounting rules: `crates/mega-executor/src/evm/limit.rs` and `crates/mega-executor/src/evm/executor.rs`.
+- Add/adjust hardfork activation logic: `crates/mega-hardforks/src/hardfork.rs`.
 - Add system contract deployment or interception behavior: `system/*.rs` plus block pre-execution deployment calls.
 - Add external dependency plumbing: `external/factory.rs`, `external/gas.rs`, `external/oracle.rs`, `external/salt.rs`.
 - Add reusable constants: `constants.rs`.

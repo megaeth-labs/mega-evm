@@ -3,10 +3,13 @@
 mod common;
 
 use alloy_consensus::{proofs::ordered_trie_root_with_encoder, Sealable};
-use alloy_primitives::B256;
+use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_sol_types::{SolCall, SolError};
 use mega_evm::{
+    alloy_consensus::{Signed, TxLegacy},
     alloy_eips::Encodable2718,
     op_alloy_consensus::{OpTxEnvelope, TxDeposit},
+    IKeylessDeploy, KEYLESS_DEPLOY_ADDRESS,
 };
 use op_alloy_rpc_types::{OpTransactionReceipt, Transaction};
 use serde_json::{json, Value};
@@ -104,6 +107,17 @@ impl RepeatedBlock {
         transaction["transactionIndex"] = json!(format!("0x{:x}", receipts.len() - 1));
 
         Self { number, block, transaction, receipts }
+    }
+
+    /// Moves the block to `timestamp`, so it runs under that timestamp's spec, and reseals it.
+    fn at_timestamp(mut self, timestamp: u64) -> Self {
+        self.block["timestamp"] = json!(format!("0x{timestamp:x}"));
+        self.block = common::sealed_block(self.block);
+        for receipt in &mut self.receipts {
+            receipt["blockHash"] = self.block["hash"].clone();
+        }
+        self.transaction["blockHash"] = self.block["hash"].clone();
+        self
     }
 
     async fn serve(&self, server: &MockRpcServer) {
@@ -878,4 +892,135 @@ fn repeated_system_transaction_block() -> RepeatedBlock {
         })
         .collect();
     RepeatedBlock::from_transaction(BLOCK, &chain::parent_hash(), transaction, receipts)
+}
+
+/// A mainnet timestamp inside the `Rex3` window, where `KeylessDeploy` calls are intercepted.
+const REX3_TIMESTAMP: u64 = 1_772_000_000;
+
+/// Gas limit of the keyless deployment transaction, also passed as its `gasLimitOverride`.
+const KEYLESS_GAS_LIMIT: u64 = 1_000_000;
+
+/// A pre-EIP-155 contract creation with a fixed `r = s = 0x22..22` signature: its signer is
+/// whatever the signature recovers to, funded by the mock's blanket balance. The constructor
+/// stores 1 in slot 0 and returns a one-byte runtime.
+fn keyless_deployment_tx() -> (Bytes, Address) {
+    // SSTORE(0, 1); CODECOPY(0, 0, 1); RETURN(0, 1)
+    let init_code = Bytes::from_static(&[
+        0x60, 0x01, 0x60, 0x00, 0x55, 0x60, 0x01, 0x60, 0x00, 0x60, 0x00, 0x39, 0x60, 0x01, 0x60,
+        0x00, 0xf3,
+    ]);
+    let tx = TxLegacy {
+        nonce: 0,
+        gas_price: 100_000_000_000,
+        gas_limit: KEYLESS_GAS_LIMIT,
+        to: alloy_primitives::TxKind::Create,
+        value: U256::ZERO,
+        input: init_code,
+        chain_id: None,
+    };
+    let word = U256::from_be_bytes([0x22; 32]);
+    let signed =
+        Signed::new_unchecked(tx, alloy_primitives::Signature::new(word, word, false), B256::ZERO);
+    let mut encoded = Vec::new();
+    signed.rlp_encode(&mut encoded);
+    let signer = signed.recover_signer().expect("the fixed signature recovers");
+    (encoded.into(), signer)
+}
+
+/// A `Rex3` block whose two entries are one deposit calling `KeylessDeploy`. The first
+/// occurrence deploys the contract; the second makes the identical call after the address
+/// is taken, so its sandbox never starts.
+fn keyless_block() -> (RepeatedBlock, Address) {
+    let (keyless_tx, signer) = keyless_deployment_tx();
+    let deposit = TxDeposit {
+        from: DEPOSIT_FROM.parse().expect("deposit sender"),
+        to: alloy_primitives::TxKind::Call(KEYLESS_DEPLOY_ADDRESS),
+        gas_limit: 5_000_000,
+        input: IKeylessDeploy::keylessDeployCall {
+            keylessDeploymentTransaction: keyless_tx,
+            gasLimitOverride: U256::from(KEYLESS_GAS_LIMIT),
+        }
+        .abi_encode()
+        .into(),
+        ..Default::default()
+    };
+    let tx = OpTxEnvelope::Deposit(deposit.clone().seal_slow());
+    let mut transaction = serde_json::to_value(deposit).expect("deposit transaction");
+    transaction["type"] = json!("0x7e");
+    transaction["hash"] = json!(tx.tx_hash());
+    transaction["gasPrice"] = json!("0x0");
+    // The receipts only locate each occurrence; this test does not verify them.
+    let receipts = [true, false]
+        .into_iter()
+        .enumerate()
+        .map(|(index, success)| {
+            let mut receipt = chain::receipt_json();
+            receipt["type"] = json!("0x7e");
+            receipt["status"] = json!(if success { "0x1" } else { "0x0" });
+            receipt["from"] = json!(DEPOSIT_FROM);
+            receipt["to"] = json!(KEYLESS_DEPLOY_ADDRESS);
+            receipt["effectiveGasPrice"] = json!("0x0");
+            receipt["depositNonce"] = json!(format!("0x{index:x}"));
+            receipt["depositReceiptVersion"] = json!("0x1");
+            receipt
+        })
+        .collect();
+    let block =
+        RepeatedBlock::from_transaction(BLOCK, &chain::parent_hash(), transaction, receipts)
+            .at_timestamp(REX3_TIMESTAMP);
+    (block, signer.create(0))
+}
+
+/// A traced replay of a repeated `KeylessDeploy` hash renders the sandbox of the occurrence
+/// it targets and no other. Index 0 deploys, and its call trace hangs the sandbox CREATE
+/// under the `KeylessDeploy` CALL. Index 1 runs after index 0 has executed untraced and
+/// taken the address, so its sandbox never starts; its outer CALL is identical to index 0's,
+/// so a recording of index 0's sandbox would match it, and its trace must have no CREATE.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_repeated_keyless_hash_traces_only_the_targeted_occurrences_sandbox() {
+    for index in 0..2 {
+        let server = mock_chain().await;
+        let (mut block, deployed) = keyless_block();
+        let receipt = block.receipts[index].clone();
+        block.transaction["transactionIndex"] = receipt["transactionIndex"].clone();
+        block.serve_with_receipt(&server, &receipt).await;
+        let hash = block.transaction["hash"].as_str().expect("transaction hash").to_owned();
+
+        let run: Run = common::mega_evme()
+            .args([
+                "replay",
+                "--trace",
+                "--tracer",
+                "call",
+                "--json",
+                "--rpc",
+                &server.uri(),
+                "--rpc.no-cache-file",
+            ])
+            .arg(&hash)
+            .output()
+            .expect("run mega-evme")
+            .into();
+
+        assert_eq!(run.code(), 0, "index={index}: {}\n{}", run.stdout, run.stderr);
+        let summary = run.summary();
+        let root = &summary["trace"];
+        assert_eq!(root["type"], "CALL", "index={index}: {root}");
+        assert_eq!(root["to"], json!(KEYLESS_DEPLOY_ADDRESS), "index={index}: {root}");
+        let creates: Vec<&Value> = root["calls"]
+            .as_array()
+            .map(|calls| calls.iter().filter(|call| call["type"] == "CREATE").collect())
+            .unwrap_or_default();
+        if index == 0 {
+            assert_eq!(summary["success"], true, "index=0: {summary}");
+            assert_eq!(creates.len(), 1, "index=0: one sandbox CREATE: {root}");
+            assert_eq!(creates[0]["to"], json!(deployed), "index=0: {root}");
+            assert!(creates[0].get("error").is_none_or(Value::is_null), "index=0: {root}");
+        } else {
+            let already_exists = Bytes::from(IKeylessDeploy::ContractAlreadyExists::SELECTOR);
+            assert_eq!(summary["success"], false, "index=1: {summary}");
+            assert_eq!(summary["revert_reason"], json!(already_exists), "index=1: {summary}");
+            assert!(creates.is_empty(), "index=1: no sandbox ran, so no CREATE: {root}");
+        }
+    }
 }

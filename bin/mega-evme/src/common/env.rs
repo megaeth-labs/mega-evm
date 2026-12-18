@@ -60,8 +60,7 @@ pub fn parse_spec(name: &str) -> Result<MegaSpecId> {
 /// Creates the [`CfgEnv`] for `chain_id` executing under `spec`.
 ///
 /// Infallible: the spec is already resolved. Commands that start from a spec
-/// name parse it first ([`ChainArgs::create_cfg_env`]); replay resolves the spec
-/// from its hardfork schedule and calls this directly.
+/// name parse it first ([`ChainArgs::create_cfg_env`]).
 pub fn cfg_env(chain_id: u64, spec: MegaSpecId) -> CfgEnv<MegaSpecId> {
     let mut cfg = CfgEnv::default();
     cfg.chain_id = chain_id;

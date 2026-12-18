@@ -1,7 +1,7 @@
 pub use alloy_evm::InvalidTxError;
 use alloy_primitives::Address;
 pub use op_revm::{OpHaltReason, OpTransactionError};
-use revm::{context::result::ResultAndState, state::EvmState};
+use revm::context::result::ResultAndState;
 pub use revm::{
     context::result::{EVMError, InvalidTransaction},
     context_interface::{
@@ -32,45 +32,6 @@ pub struct MegaTransactionOutcome {
     pub compute_gas_used: u64,
     /// The state growth used.
     pub state_growth_used: u64,
-}
-
-/// Identifies which stage of block execution produced a state change.
-///
-/// The state commit hook no longer carries this label, so it is kept for `MegaETH`'s own
-/// pre/post-block bookkeeping and for the ordering guarantees documented on the block executor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateChangeSource {
-    /// Change produced by the transaction at the given index within the block.
-    Transaction(usize),
-    /// Change produced before any transaction ran.
-    PreBlock(StateChangePreBlockSource),
-    /// Change produced after every transaction ran.
-    PostBlock(StateChangePostBlockSource),
-}
-
-/// The pre-block stage that produced a state change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateChangePreBlockSource {
-    /// EIP-4788 beacon block root contract call.
-    BeaconRootContract,
-    /// EIP-2935 block hashes contract call.
-    BlockHashesContract,
-}
-
-/// The post-block stage that produced a state change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateChangePostBlockSource {
-    /// Block reward and withdrawal balance increments.
-    BalanceIncrements,
-}
-
-/// The execution outcome of system call in `MegaETH`.
-#[derive(Debug, Clone)]
-pub struct MegaSystemCallOutcome {
-    /// Source of the state change
-    pub source: StateChangeSource,
-    /// The post-call evm state
-    pub state: EvmState,
 }
 
 /// `MegaETH` transaction validation error type.

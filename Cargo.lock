@@ -3059,14 +3059,12 @@ dependencies = [
 
 [[package]]
 name = "mega-evm"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
  "alloy-evm",
- "alloy-hardforks",
  "alloy-op-evm",
- "alloy-op-hardforks",
  "alloy-primitives",
  "alloy-sol-types",
  "auto_impl",
@@ -3079,7 +3077,6 @@ dependencies = [
  "mega-system-contracts",
  "once_cell",
  "op-alloy-consensus",
- "op-alloy-flz",
  "op-revm",
  "rand 0.10.2",
  "revm",
@@ -3093,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "mega-evme"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -3112,6 +3109,8 @@ dependencies = [
  "dirs",
  "mega-evm",
  "mega-evme",
+ "mega-executor",
+ "mega-hardforks",
  "mega-state-test",
  "op-alloy-consensus",
  "op-alloy-network",
@@ -3132,8 +3131,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "mega-executor"
+version = "1.7.5"
+dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-evm",
+ "alloy-hardforks",
+ "alloy-op-evm",
+ "alloy-primitives",
+ "alloy-rlp",
+ "alloy-sol-types",
+ "auto_impl",
+ "codspeed-criterion-compat",
+ "delegate",
+ "derive_more",
+ "mega-evm",
+ "mega-executor",
+ "mega-hardforks",
+ "mega-system-contracts",
+ "op-alloy-consensus",
+ "op-alloy-flz",
+ "op-revm",
+ "rand 0.10.2",
+ "revm",
+ "revm-inspectors",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "mega-hardforks"
+version = "1.7.5"
+dependencies = [
+ "alloy-hardforks",
+ "alloy-op-hardforks",
+ "alloy-primitives",
+ "auto_impl",
+ "derive_more",
+ "serde",
+]
+
+[[package]]
 name = "mega-state-test"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-eips",
  "alloy-primitives",
@@ -3153,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "mega-system-contracts"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -3165,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "mega-t8n"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-consensus",
  "alloy-primitives",
@@ -5042,7 +5084,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "state-test"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "clap",
  "mega-evm",
@@ -5166,7 +5208,7 @@ dependencies = [
 
 [[package]]
 name = "system-contract-artifacts"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "alloy-primitives",
  "anyhow",

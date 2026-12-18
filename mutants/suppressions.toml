@@ -564,9 +564,9 @@ reviewer = "RealiCZ (cz)"
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/sandbox/execution.rs"
-line = 356
+line = 370
 column = 13
-mutant = "delete field nonce from struct TxEnv expression in execute_keyless_deploy_call"
+mutant = "delete field nonce from struct TxEnv expression in execute_keyless_deploy_call_at_depth"
 justification = "Equivalent: the pre-REX5 sandbox TxEnv literal ends in ..Default::default(), and TxEnv::default() (TxEnvBuilder::new().build(), revm-context 18.0.3) has nonce 0, so deleting the explicit nonce: 0 builds an identical TxEnv."
 reviewer = "RealiCZ (cz)"
 
@@ -574,7 +574,7 @@ reviewer = "RealiCZ (cz)"
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/sandbox/execution.rs"
-line = 531
+line = 628
 column = 9
 mutant = "delete field gas_price from struct TxEnv expression in build_fee_free_sandbox_deposit_tx"
 justification = "Equivalent: the deposit-style sandbox TxEnv literal ends in ..Default::default(), and TxEnv::default() (TxEnvBuilder::new().build(), revm-context 18.0.3) has gas_price 0, so deleting the explicit gas_price: 0 builds an identical TxEnv."
@@ -584,7 +584,7 @@ reviewer = "RealiCZ (cz)"
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/sandbox/execution.rs"
-line = 532
+line = 629
 column = 9
 mutant = "delete field nonce from struct TxEnv expression in build_fee_free_sandbox_deposit_tx"
 justification = "Equivalent: the deposit-style sandbox TxEnv literal ends in ..Default::default(), and TxEnv::default() (TxEnvBuilder::new().build(), revm-context 18.0.3) has nonce 0, so deleting the explicit nonce: 0 builds an identical TxEnv."
@@ -620,44 +620,44 @@ reviewer = "RealiCZ (cz)"
 #
 # Each entry is either unreachable at the spec where the flip takes effect, or reached but unable to
 # change anything a block, transaction, receipt or tracer can observe. The MiniRex1 alias window on
-# mainnet (block/chain.rs:38-39) does execute these code paths with the gate off, so the reason is
-# never "this spec never ran".
+# mainnet (the MiniRex1 and MiniRex2 activations in `mainnet_hardforks`, crates/mega-hardforks/src/chain.rs)
+# does execute these code paths with the gate off, so the reason is never "this spec never ran".
 #
-# The sandbox survivor at sandbox/execution.rs:603 is closed by a test
+# The sandbox survivor at sandbox/execution.rs:706 is closed by a test
 # (test_rex5_sandbox_balance_precheck_ignores_gas_price).
 # ─────────────────────────────────────────────────────────────────────────────
 
-# --- crates/mega-evm/src/evm/execution.rs:1774 ---
+# --- crates/mega-evm/src/evm/execution.rs:1775 ---
 
 [[suppress]]
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/evm/execution.rs"
-line = 1774
+line = 1775
 column = 1
 mutant = "spec-gate let gas_remaining_before = match (&action, ctx.spec.is_enabled(MegaSpecId::MINI_REX)) { -> let gas_remaining_before = match (&action, ctx.spec.is_enabled(MegaSpecId::EQUIVALENCE)) {"
 justification = "Unobservable in the window: the inspected-return path reads gas into the same local snapshot and passes it to the same `after_frame_run`, which returns before reading it in the alias window (execution.rs:509). Neither the normal nor the intercepted callback can observe the snapshot."
 reviewer = "RealiCZ (cz)"
 
-# --- crates/mega-evm/src/evm/execution.rs:1586 ---
+# --- crates/mega-evm/src/evm/execution.rs:1587 ---
 
 [[suppress]]
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/evm/execution.rs"
-line = 1586
+line = 1587
 column = 1
 mutant = "spec-gate if self.ctx_ref().spec.is_enabled(MegaSpecId::REX4) { -> if self.ctx_ref().spec.is_enabled(MegaSpecId::REX3) {"
 justification = "Reachable check, unobservable state: this line clears a volatile-access disable on frame return. A disable is created only by `AccessControlInterceptor::handle_disable` (system/intercept.rs:357), whose `ACTIVATION_SPEC` is `MegaSpecId::REX4` (system/intercept.rs:340), and the tx-start reset sets the depth to `None`. At REX3 `disable_depth` is therefore always `None`, so `enable_access_if_returning` has nothing to clear; a normal REX3 transaction cannot build the state this clears. Producing one by calling the public `disable_access` from a callback is outside this proof."
 reviewer = "RealiCZ (cz)"
 
-# --- crates/mega-evm/src/evm/execution.rs:1539 ---
+# --- crates/mega-evm/src/evm/execution.rs:1540 ---
 
 [[suppress]]
 kind = "line"
 category = "equivalent"
 file = "crates/mega-evm/src/evm/execution.rs"
-line = 1539
+line = 1540
 column = 1
 mutant = "spec-gate let gas_remaining_before = match (&action, context.spec.is_enabled(MegaSpecId::MINI_REX)) { -> let gas_remaining_before = match (&action, context.spec.is_enabled(MegaSpecId::EQUIVALENCE)) {"
 justification = "Unobservable in the window: the value recorded here is a local snapshot consumed only by `after_frame_run` (execution.rs:1557). In the alias window that consumer returns before reading it (`!is_enabled(MINI_REX)` at execution.rs:509), and `process_next_action` never receives the snapshot."
@@ -733,4 +733,57 @@ line = 3089
 column = 1
 mutant = "spec-gate .is_enabled(MegaSpecId::REX5) && -> .is_enabled(MegaSpecId::REX6) &&"
 justification = "The gate is evaluated on MINI_REX/MINI_REX_2 CALLCODE, but its true branch is the CALL_STIPEND subtraction, and that branch is unreachable there: the wrapped handler is installed only by the mini_rex table (instructions.rs:201-203, CALLCODE assignment at :1015); from `mod rex` the entry is `forward_gas_ext::call_code` (:305) and from REX4 `volatile_data_ext::call_code` (:418); `mod rex5` inherits rex4's table (:467). On the specs that reach this line `is_enabled(REX4)`, `is_enabled(REX5)` and `is_enabled(REX6)` are all false, so `stipend_from_revm` stays 0. The macro's DELEGATECALL and STATICCALL schemes cannot satisfy the value condition at :3090 either."
+reviewer = "RealiCZ (cz)"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# crates/mega-executor/src/evm/spec.rs
+#
+# `alias_set_matches_specs` checks a property of each fork on its own (its alias flag against the
+# alias flag of the spec it schedules), and the compile-time assertion over `MegaHardfork::VARIANTS`
+# establishes it for every fork, so the checker returns true on every input and no test can feed it
+# a disagreeing one. A mutant that makes it return true early is indistinguishable; the mutants that
+# make it return false or index past the end fail the build (unviable).
+#
+# `spec_id_to_hardfork` is the one loop helper that no compile-time assertion evaluates, so its
+# non-terminating mutant builds and hangs the tests that call it instead of failing the build.
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[suppress]]
+kind = "line"
+category = "equivalent"
+file = "crates/mega-executor/src/evm/spec.rs"
+line = 81
+column = 5
+mutant = "replace alias_set_matches_specs -> bool with true"
+justification = "Equivalent: the function is true on every input, because the property is per fork and the compile-time assertion over MegaHardfork::VARIANTS (every fork, pinned by follows_declaration_order and the exhaustive name match) proves it for each one."
+reviewer = "RealiCZ (cz)"
+
+[[suppress]]
+kind = "line"
+category = "equivalent"
+file = "crates/mega-executor/src/evm/spec.rs"
+line = 82
+column = 13
+mutant = "replace < with == in alias_set_matches_specs"
+justification = "Equivalent: on a non-empty slice the loop body never runs and the function returns true, which is what the unmutated function returns on every input (see the replace-with-true entry above); on an empty slice the loop indexes past the end."
+reviewer = "RealiCZ (cz)"
+
+[[suppress]]
+kind = "line"
+category = "equivalent"
+file = "crates/mega-executor/src/evm/spec.rs"
+line = 82
+column = 13
+mutant = "replace < with > in alias_set_matches_specs"
+justification = "Equivalent: the loop body never runs and the function returns true, which is what the unmutated function returns on every input (see the replace-with-true entry above)."
+reviewer = "RealiCZ (cz)"
+
+[[suppress]]
+kind = "line"
+category = "equivalent"
+file = "crates/mega-executor/src/evm/spec.rs"
+line = 36
+column = 11
+mutant = "replace += with *= in spec_id_to_hardfork"
+justification = "Non-terminating, not a test gap: the index starts at 0, so i *= 1 never advances and the first call that misses forks[0] (any spec other than MINI_REX) loops forever; test_spec_id_to_hardfork_inverts_hardfork_to_spec_id makes such calls and hangs, which the run reports as a timeout."
 reviewer = "RealiCZ (cz)"

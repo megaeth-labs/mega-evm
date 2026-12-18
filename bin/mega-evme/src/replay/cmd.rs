@@ -1,7 +1,8 @@
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     collections::HashSet,
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -13,9 +14,10 @@ use clap::{ArgGroup, Parser};
 use mega_evm::{
     alloy_evm::EvmEnv,
     revm::{context::result::ExecutionResult, state::EvmState, DatabaseRef},
-    MegaBlockExecutionCtx, MegaHaltReason, MegaHardforks, MegaSpecId, MegaTxEnvelope,
+    sandbox::trace::{SandboxTracer, SharedTracingInspector},
+    MegaHaltReason, MegaSpecId, MegaTxEnvelope,
 };
-use revm_inspectors::tracing::TracingInspector;
+use mega_executor::{spec_id_at, ChainConfig, MegaBlockExecutionCtx};
 use state_test::types::MegaEnv;
 use tracing::{debug, error, info, trace};
 
@@ -24,13 +26,13 @@ use op_alloy_rpc_types::Transaction;
 use crate::{
     cache::warn_user,
     common::{
-        cfg_env, external_envs_from, log_execution_result, parse_spec, print_run_artifacts,
+        external_envs_from, log_execution_result, parse_spec, print_run_artifacts,
         print_transaction_report, BuildProviderOutput, EvmeExternalEnvs, EvmeOutcome,
         ExecutionSummary, ExtEnvArgs, ExternalEnvSnapshot, OpTxReceipt, OutputArgs, OverriddenTx,
         RpcArgs, RpcCacheStore, StateDumpArgs, TraceArgs, TxOverrideArgs, TxOverrides,
         VerificationCounts,
     },
-    replay::{get_hardfork_config, ReplayHardforks},
+    replay::ReplayHardforks,
 };
 
 use super::{
@@ -286,12 +288,16 @@ struct SingleTxLifecycle<'a> {
     executed_spec: MegaSpecId,
     /// Block the target belongs to.
     block: &'a Block<Transaction>,
+    /// Recorder for the target's keyless sandboxes, present iff tracing is enabled.
+    /// Its recordings are spliced under the outer trace when the trace is rendered.
+    sandbox: Option<Rc<RefCell<SandboxTracer>>>,
 }
 
 impl<'a> kernel::TargetLifecycle for SingleTxLifecycle<'a> {
     /// A single-transaction replay may be asked for a trace, so it always brings
-    /// a real tracer rather than a place-holder.
-    type Inspector = TracingInspector;
+    /// a real tracer rather than a place-holder. It is shared so the trace can be
+    /// read back with the target's keyless sandboxes spliced in.
+    type Inspector = SharedTracingInspector;
     /// Kept on unconditionally, which is what this path has always done: the
     /// executor was built with an inspector and never told to bypass it, so the
     /// inspected execution path is the one every single-transaction replay has
@@ -307,7 +313,7 @@ impl<'a> kernel::TargetLifecycle for SingleTxLifecycle<'a> {
     fn before_target<'tx>(
         &mut self,
         tx: &'tx Transaction,
-        inspector: &mut TracingInspector,
+        inspector: &mut SharedTracingInspector,
     ) -> Result<Self::Tx<'tx>> {
         info!("Executing target transaction");
         if self.cmd.tx_override_args.has_overrides() {
@@ -330,11 +336,16 @@ impl<'a> kernel::TargetLifecycle for SingleTxLifecycle<'a> {
         Ok(wrapped_tx)
     }
 
+    /// The target's keyless sandboxes are recorded iff a trace was asked for.
+    fn sandbox_tracer(&self) -> Option<Rc<RefCell<SandboxTracer>>> {
+        self.sandbox.clone()
+    }
+
     /// Read the trace, the state diff and the fixture draft off the target.
     fn on_target_executed<DB>(
         &mut self,
         target: kernel::TargetExecution<'_, DB>,
-        inspector: &TracingInspector,
+        inspector: &SharedTracingInspector,
     ) -> Result<Self::Draft>
     where
         DB: DatabaseRef,
@@ -343,8 +354,13 @@ impl<'a> kernel::TargetLifecycle for SingleTxLifecycle<'a> {
         trace!(tx_hash = %target.tx_hash, result = ?target.result_and_state.result, "Target transaction executed");
         log_execution_result!(target: "mega_evme::replay::cmd", &target.result_and_state.result);
 
-        let trace_data = self.cmd.trace_args.is_tracing_enabled().then(|| {
-            self.cmd.trace_args.generate_trace(inspector, target.result_and_state, target.db)
+        let trace_data = self.sandbox.as_ref().map(|sandbox| {
+            self.cmd.trace_args.generate_trace_with_sandbox(
+                inspector,
+                sandbox,
+                target.result_and_state,
+                target.db,
+            )
         });
 
         // Build the self-validating fixture draft while the database still
@@ -974,18 +990,17 @@ impl Cmd {
         // synthesized schedule drives the pre-block predeploys and the block-level limits too, so
         // the replay is a coherent what-if rather than a mix of the historical setup with forced
         // semantics.
-        let chain_hardforks = get_hardfork_config(ctx.chain_id);
+        let chain = ChainConfig::from_chain_id(ctx.chain_id);
         let spec_override = self.resolve_spec_override()?;
         if let Some(spec_override) = spec_override {
             info!(spec_override = %spec_override, "Overriding EVM spec");
         }
-        let hardforks = ReplayHardforks::resolve(&chain_hardforks, spec_override);
-        let spec = hardforks.spec_id(ctx.block.header.timestamp());
+        let hardforks = ReplayHardforks::resolve(&chain, spec_override);
+        let spec = spec_id_at(&hardforks, ctx.block.header.timestamp());
         debug!(chain_id = ctx.chain_id, spec = %spec, "Chain configuration");
 
-        let block_env = world::retrieve_block_env(&ctx.block)?;
-        trace!(?block_env, "Block environment built");
-        let evm_env = EvmEnv::new(cfg_env(ctx.chain_id, spec), block_env);
+        let evm_env = world::retrieve_block_env(&ctx.block, &chain, spec)?;
+        trace!(block_env = ?evm_env.block_env, "Block environment built");
 
         // A pending transaction has no receipt yet, so the fidelity gate cannot
         // run; fail clearly here, ahead of the receipt lookup, where the missing
@@ -1147,6 +1162,10 @@ impl Cmd {
             chain_id: ctx.chain_id,
             executed_spec: setup.executed_spec,
             block: &ctx.block,
+            sandbox: self
+                .trace_args
+                .is_tracing_enabled()
+                .then(|| SandboxTracer::handle(self.trace_args.inspector_config())),
         };
 
         // Timed across the whole kernel run — state fork, walk and block finish.
@@ -1165,7 +1184,7 @@ impl Cmd {
                 external_envs: setup.external_envs,
                 block_ctx: setup.block_ctx,
                 evm_env: setup.evm_env,
-                inspector: self.trace_args.create_inspector(),
+                inspector: SharedTracingInspector::new(self.trace_args.create_inspector()),
                 fork_block: ctx.parent_block.header.number(),
                 identity: kernel::BlockIdentity {
                     number: ctx.block.number(),
@@ -1182,7 +1201,9 @@ impl Cmd {
         // One target means one report, so a block that never started is simply
         // this run's failure — there is no second target to classify it for.
         .map_err(|e| match e {
-            kernel::SetupError::Fork(e) | kernel::SetupError::PreExecution(e) => e,
+            kernel::SetupError::Fork(e) |
+            kernel::SetupError::Config(e) |
+            kernel::SetupError::PreExecution(e) => e,
         })?;
         let exec_time = start.elapsed();
 

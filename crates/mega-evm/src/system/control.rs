@@ -9,7 +9,7 @@ use alloy_primitives::{address, Address};
 use alloy_sol_types::SolError;
 use revm::state::EvmState;
 
-use crate::{MegaHardforks, MegaSpecId, SystemContractSpec};
+use crate::{MegaSpecId, SystemContractSpec};
 
 /// The address of the access control system contract.
 pub const ACCESS_CONTROL_ADDRESS: Address = address!("0x6342000000000000000000000000000000000004");
@@ -46,13 +46,10 @@ pub const DISABLED_BY_PARENT_REVERT_DATA: [u8; 4] = IMegaAccessControl::Disabled
 /// state changes.
 /// The caller is responsible for committing the returned `EvmState` changes to the database.
 pub fn transact_deploy_access_control_contract<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     db: &mut DB,
 ) -> Result<Option<EvmState>, DB::Error> {
-    access_control_spec(hardforks.spec_id(block_timestamp))
-        .map(|s| crate::transact_deploy(db, &s))
-        .transpose()
+    access_control_spec(spec).map(|s| crate::transact_deploy(db, &s)).transpose()
 }
 
 /// Builds the [`SystemContractSpec`] for the access-control contract active under
@@ -78,9 +75,6 @@ mod tests {
         database::{InMemoryDB, State},
         state::{AccountInfo, Bytecode},
     };
-
-    use crate::{MegaHardfork, MegaHardforkConfig};
-    use alloy_hardforks::ForkCondition;
 
     #[test]
     fn test_volatile_data_access_disabled_selector() {
@@ -123,8 +117,7 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result =
-            transact_deploy_access_control_contract(MegaHardforkConfig::default(), 0, &mut state)
-                .unwrap();
+            transact_deploy_access_control_contract(MegaSpecId::EQUIVALENCE, &mut state).unwrap();
         assert_eq!(result, None);
     }
 
@@ -132,10 +125,10 @@ mod tests {
     fn test_deploy_access_control_contract_on_fresh_db() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_access_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_access_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&ACCESS_CONTROL_ADDRESS).unwrap();
 
         assert!(account.is_touched());
@@ -158,10 +151,10 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_access_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_access_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&ACCESS_CONTROL_ADDRESS).unwrap();
 
         assert_eq!(account.info.code_hash, ACCESS_CONTROL_CODE_HASH);
@@ -173,17 +166,15 @@ mod tests {
     fn test_deploy_access_control_contract_at_later_timestamp() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks =
-            MegaHardforkConfig::default().with(MegaHardfork::Rex4, ForkCondition::Timestamp(50));
 
         assert_eq!(
-            transact_deploy_access_control_contract(&hardforks, 49, &mut state).unwrap(),
+            transact_deploy_access_control_contract(MegaSpecId::EQUIVALENCE, &mut state).unwrap(),
             None,
             "should not deploy before Rex4 activation"
         );
 
         let result =
-            transact_deploy_access_control_contract(&hardforks, 50, &mut state).unwrap().unwrap();
+            transact_deploy_access_control_contract(MegaSpecId::REX4, &mut state).unwrap().unwrap();
         let account = result.get(&ACCESS_CONTROL_ADDRESS).unwrap();
         assert!(account.is_created());
         assert_eq!(account.info.code_hash, ACCESS_CONTROL_CODE_HASH);
@@ -203,10 +194,10 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_access_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_access_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&ACCESS_CONTROL_ADDRESS).unwrap();
 
         assert_eq!(account.info.code_hash, ACCESS_CONTROL_CODE_HASH);
