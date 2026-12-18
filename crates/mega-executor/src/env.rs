@@ -76,6 +76,18 @@ pub struct DerivedBlockEnv {
     pub active_hardfork: Option<MegaHardfork>,
 }
 
+#[cfg(feature = "evm")]
+impl DerivedBlockEnv {
+    /// Returns the execution spec active for this block: the spec of [`Self::active_hardfork`],
+    /// or [`mega_evm::MegaSpecId::EQUIVALENCE`] when no `MegaETH` hardfork is active.
+    pub const fn spec_id(&self) -> mega_evm::MegaSpecId {
+        match self.active_hardfork {
+            Some(fork) => crate::evm::hardfork_to_spec_id(fork),
+            None => mega_evm::MegaSpecId::EQUIVALENCE,
+        }
+    }
+}
+
 /// A block environment could not be derived from the supplied inputs.
 #[derive(Debug, thiserror::Error)]
 pub enum EnvDerivationError {
