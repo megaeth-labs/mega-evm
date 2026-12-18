@@ -500,11 +500,12 @@ where
         })
     }
 
-    /// Get the bucket IDs used during transaction execution.
+    /// Get the bucket IDs used during transaction execution, including any buckets queried by
+    /// nested `KeylessDeploy` sandboxes that shared this EVM's `SaltEnv` (`REX4+`).
     ///
     /// # Returns
     ///
-    /// Returns the bucket IDs used during transaction execution.
+    /// Returns the deduplicated bucket IDs used during transaction execution.
     pub fn get_accessed_bucket_ids(&self) -> Vec<BucketId> {
         self.ctx_ref().dynamic_storage_gas_cost.borrow().get_bucket_ids()
     }

@@ -393,7 +393,7 @@ where
             });
             if due {
                 let ResultAndState { state, .. } = transact_apply_pending_changes(&mut self.evm)
-                    .map_err(apply_pending_changes_error)?;
+                    .map_err(sequencer_registry_error)?;
                 outcomes.push(MegaSystemCallOutcome {
                     source: StateChangeSource::Transaction(0),
                     state,
@@ -422,13 +422,6 @@ where
         seed: &SequencerRegistrySeed,
         outcomes: &mut Vec<MegaSystemCallOutcome>,
     ) -> Result<(), BlockExecutionError> {
-        if setup_spec.reaches(MegaSpecId::REX6) && seed.min_rotation_delay.is_none() {
-            return Err(BlockValidationError::other(SequencerRegistryValidationError::new(
-                SequencerRegistryErrorKind::MissingConfig,
-                "Rex6 active but SequencerRegistryRex6Config not configured",
-            ))
-            .into());
-        }
         let result_and_state =
             transact_deploy_sequencer_registry(setup_spec, block_number, seed, self.evm.db_mut())
                 .map_err(sequencer_registry_error)?;
@@ -774,36 +767,26 @@ pub(super) fn block_number(number: U256) -> Result<u64, ExecutorConfigError> {
 
 fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
 where
-    E: Into<Box<dyn core::error::Error + Send + Sync>>,
+    E: core::fmt::Display + Into<Box<dyn core::error::Error + Send + Sync>>,
 {
-    match err {
+    let (kind, message) = match err {
         SequencerRegistryError::Database(e) => {
-            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
+            return BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()));
         }
-        SequencerRegistryError::Validation(message) => BlockValidationError::other(
-            SequencerRegistryValidationError::new(SequencerRegistryErrorKind::Validation, message),
-        )
-        .into(),
-    }
-}
-
-fn apply_pending_changes_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
-where
-    E: Into<Box<dyn core::error::Error + Send + Sync>>,
-{
-    match err {
-        SequencerRegistryError::Database(e) => {
-            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
+        SequencerRegistryError::MissingConfig(message) => {
+            (SequencerRegistryErrorKind::MissingConfig, message)
+        }
+        err @ SequencerRegistryError::SystemCallFailed(_) => {
+            (SequencerRegistryErrorKind::SystemCallFailed, std::format!("{err}"))
+        }
+        err @ SequencerRegistryError::SystemCallReverted => {
+            (SequencerRegistryErrorKind::SystemCallReverted, std::format!("{err}"))
         }
         SequencerRegistryError::Validation(message) => {
-            let kind = if message == "SequencerRegistry applyPendingChanges() reverted or halted" {
-                SequencerRegistryErrorKind::SystemCallReverted
-            } else {
-                SequencerRegistryErrorKind::SystemCallFailed
-            };
-            BlockValidationError::other(SequencerRegistryValidationError::new(kind, message)).into()
+            (SequencerRegistryErrorKind::Validation, message)
         }
-    }
+    };
+    BlockValidationError::other(SequencerRegistryValidationError::new(kind, message)).into()
 }
 
 /// Block-hash accessors that require the concrete revm [`State`] database.

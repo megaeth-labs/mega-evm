@@ -779,6 +779,46 @@ fn test_apply_pending_changes_database_failure_is_an_internal_error() {
     );
 }
 
+fn run_registry_pre_exec_err<Ext: mega_evm::ExternalEnvFactory + Clone>(
+    mut db: MemoryDatabase,
+    chain_spec: MegaHardforkConfig,
+    evm_env: EvmEnv<MegaSpecId>,
+    ext_factory: Ext,
+) -> BlockExecutionError {
+    let mut state = State::builder().with_database(&mut db).build();
+    let evm_factory = MegaEvmFactory::new().with_external_env_factory(ext_factory);
+    let block_executor_factory =
+        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
+    let block_ctx = MegaBlockExecutionCtx::new(
+        B256::ZERO,
+        Some(B256::ZERO),
+        Bytes::new(),
+        BlockLimits::no_limits(),
+    );
+    let mut executor =
+        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, evm_env);
+    executor.apply_pre_execution_changes().expect_err("expected pre-execution error")
+}
+
+fn assert_registry_pre_exec_error(
+    err: BlockExecutionError,
+    expected_kind: SequencerRegistryErrorKind,
+) -> SequencerRegistryValidationError {
+    match err {
+        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
+            let cause = cause
+                .downcast_ref::<SequencerRegistryValidationError>()
+                .expect("the cause is SequencerRegistryValidationError");
+            assert_eq!(cause.kind(), expected_kind);
+            assert_eq!(cause.to_string(), cause.message());
+            cause.clone()
+        }
+        other => {
+            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
+        }
+    }
+}
+
 #[test]
 fn test_registry_unexpected_code_hash_classifies_as_validation() {
     let wrong_code = Bytecode::new_raw(Bytes::from_static(&[0x60, 0x00]));
@@ -791,39 +831,17 @@ fn test_registry_unexpected_code_hash_classifies_as_validation() {
             ..Default::default()
         },
     );
-    let mut state = State::builder().with_database(&mut db).build();
-    let evm_factory =
-        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let chain_spec = MegaHardforkConfig::default()
         .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
         .with_sequencer_registry(sequencer_registry_config());
-    let block_executor_factory =
-        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let block_ctx = MegaBlockExecutionCtx::new(
-        B256::ZERO,
-        Some(B256::ZERO),
-        Bytes::new(),
-        BlockLimits::no_limits(),
+    let err = run_registry_pre_exec_err(
+        db,
+        chain_spec,
+        create_evm_env(),
+        TestExternalEnvs::<Infallible>::new(),
     );
-
-    let mut executor =
-        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
-    let err = executor
-        .apply_pre_execution_changes()
-        .expect_err("unexpected existing code hash must fail validation");
-    match err {
-        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
-            let cause = cause
-                .downcast_ref::<SequencerRegistryValidationError>()
-                .expect("the cause is SequencerRegistryValidationError");
-            assert_eq!(cause.kind(), SequencerRegistryErrorKind::Validation);
-            assert!(cause.message().contains("unexpected code hash"), "{}", cause.message());
-            assert_eq!(cause.to_string(), cause.message());
-        }
-        other => {
-            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
-        }
-    }
+    let cause = assert_registry_pre_exec_error(err, SequencerRegistryErrorKind::Validation);
+    assert!(cause.message().contains("unexpected code hash"), "{}", cause.message());
 }
 
 #[test]
@@ -848,47 +866,18 @@ fn test_apply_pending_changes_revert_classifies_as_system_call_reverted() {
     ] {
         db.insert_account_storage(SEQUENCER_REGISTRY_ADDRESS, slot, value).unwrap();
     }
-    let mut state = State::builder().with_database(&mut db).build();
-    let evm_factory =
-        MegaEvmFactory::new().with_external_env_factory(TestExternalEnvs::<Infallible>::new());
     let chain_spec = MegaHardforkConfig::default()
         .with_all_activated_through(Some(MegaHardfork::Rex6))
         .with_sequencer_registry(sequencer_registry_config())
         .with_sequencer_registry_rex6(mega_hardforks::SequencerRegistryRex6Config::new(
             std::num::NonZeroU64::new(1).unwrap(),
         ));
-    let block_executor_factory =
-        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let block_ctx = MegaBlockExecutionCtx::new(
-        B256::ZERO,
-        Some(B256::ZERO),
-        Bytes::new(),
-        BlockLimits::no_limits(),
-    );
     let mut evm_env = create_evm_env();
     evm_env.cfg_env.spec = MegaSpecId::REX6;
-
-    let mut executor =
-        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, evm_env);
-    let err = executor
-        .apply_pre_execution_changes()
-        .expect_err("reverted applyPendingChanges() must fail");
-    match err {
-        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
-            let cause = cause
-                .downcast_ref::<SequencerRegistryValidationError>()
-                .expect("the cause is SequencerRegistryValidationError");
-            assert_eq!(cause.kind(), SequencerRegistryErrorKind::SystemCallReverted);
-            assert_eq!(
-                cause.message(),
-                "SequencerRegistry applyPendingChanges() reverted or halted"
-            );
-            assert_eq!(cause.to_string(), cause.message());
-        }
-        other => {
-            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
-        }
-    }
+    let err =
+        run_registry_pre_exec_err(db, chain_spec, evm_env, TestExternalEnvs::<Infallible>::new());
+    let cause = assert_registry_pre_exec_error(err, SequencerRegistryErrorKind::SystemCallReverted);
+    assert_eq!(cause.message(), "SequencerRegistry applyPendingChanges() reverted or halted");
 }
 
 #[test]
@@ -945,50 +934,18 @@ fn test_apply_pending_changes_custom_evm_error_classifies_as_system_call_failed(
     ] {
         db.insert_account_storage(SEQUENCER_REGISTRY_ADDRESS, slot, value).unwrap();
     }
-    let mut state = State::builder().with_database(&mut db).build();
     // Pre-REX6 `applyPendingChanges()` queries `SaltEnv` for dynamic storage gas when appending to
     // the history array; a failed SALT lookup surfaces as `EVMError::Custom`, exercising the
     // `SystemCallFailed` branch.
-    let evm_factory = MegaEvmFactory::new().with_external_env_factory(FailingSaltFactory);
     let chain_spec = MegaHardforkConfig::default()
         .with_mega(MegaHardfork::Rex5, ForkCondition::Timestamp(0))
         .with_sequencer_registry(sequencer_registry_config());
-    let block_executor_factory =
-        MegaBlockExecutorFactory::new(chain_spec, evm_factory, OpAlloyReceiptBuilder::default());
-    let block_ctx = MegaBlockExecutionCtx::new(
-        B256::ZERO,
-        Some(B256::ZERO),
-        Bytes::new(),
-        BlockLimits::no_limits(),
+    let err = run_registry_pre_exec_err(db, chain_spec, create_evm_env(), FailingSaltFactory);
+    let cause = assert_registry_pre_exec_error(err, SequencerRegistryErrorKind::SystemCallFailed);
+    assert!(
+        cause.message().starts_with("SequencerRegistry applyPendingChanges() system call failed:"),
+        "{}",
+        cause.message()
     );
-
-    let mut executor =
-        block_executor_factory.create_executor_unchecked(&mut state, block_ctx, create_evm_env());
-    let err = executor
-        .apply_pre_execution_changes()
-        .expect_err("failed SALT lookup in applyPendingChanges() must fail");
-    match err {
-        BlockExecutionError::Validation(BlockValidationError::Other(cause)) => {
-            let cause = cause
-                .downcast_ref::<SequencerRegistryValidationError>()
-                .expect("the cause is SequencerRegistryValidationError");
-            assert_eq!(cause.kind(), SequencerRegistryErrorKind::SystemCallFailed);
-            assert!(
-                cause
-                    .message()
-                    .starts_with("SequencerRegistry applyPendingChanges() system call failed:"),
-                "{}",
-                cause.message()
-            );
-            assert!(
-                cause.message().contains("injected salt lookup failure"),
-                "{}",
-                cause.message()
-            );
-            assert_eq!(cause.to_string(), cause.message());
-        }
-        other => {
-            panic!("expected Validation(Other(SequencerRegistryValidationError)), got: {other:?}")
-        }
-    }
+    assert!(cause.message().contains("injected salt lookup failure"), "{}", cause.message());
 }

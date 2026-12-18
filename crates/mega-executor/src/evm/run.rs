@@ -1,11 +1,6 @@
 //! Block-level entry points over the stepwise [`MegaBlockExecutor`].
 
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    vec::Vec,
-};
-use core::cell::RefCell;
+use alloc::{collections::BTreeMap, vec::Vec};
 
 use alloy_consensus::{Header, TxReceipt};
 use alloy_eips::eip2718::Encodable2718;
@@ -14,11 +9,11 @@ use alloy_evm::{
     Database, Evm, EvmEnv, RecoveredTx,
 };
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{B256, U256};
 use mega_evm::{
     resolve_system_address, BucketId, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs,
     MegaContext, MegaEvm, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError,
-    MegaTransactionOutcome, MegaTxEnvelope, SaltEnv, SequencerRegistryError,
+    MegaTransactionOutcome, MegaTxEnvelope, SequencerRegistryError,
 };
 use op_alloy_consensus::OpReceiptEnvelope;
 use revm::{
@@ -39,82 +34,6 @@ use crate::{
 /// [`new_block_executor_with_inspector`].
 pub type BlockExecutorFor<'a, 'c, DB, Ext, I = NoOpInspector> =
     MegaBlockExecutor<&'c ChainConfig, MegaEvm<&'a mut State<DB>, I, Ext>, OpAlloyReceiptBuilder>;
-
-/// External environment bundle pairing a [`RecordingSaltEnv`] with the underlying oracle
-/// environment.
-pub type RecordingExternalEnvs<Ext> =
-    (RecordingSaltEnv<<Ext as ExternalEnvTypes>::SaltEnv>, <Ext as ExternalEnvTypes>::OracleEnv);
-
-/// A [`SaltEnv`] wrapper that records every [`BucketId`] whose capacity was successfully queried
-/// through it.
-///
-/// Nested sandbox executions (such as `KeylessDeploy` on `REX4+`) share the parent EVM's
-/// `SaltEnv` handle while keeping their own local dynamic-gas cache, so their bucket queries are
-/// absent from [`MegaEvm::get_accessed_bucket_ids`]. Wrapping a [`SaltEnv`] in
-/// `RecordingSaltEnv` captures every bucket capacity lookup across both the parent EVM and nested
-/// sandboxes.
-///
-/// Cloning a `RecordingSaltEnv` clones its shared recording handle
-/// (`Rc<RefCell<BTreeSet<BucketId>>>`), so all clones observe and contribute to the same recorded
-/// set.
-#[derive(Debug, Clone)]
-pub struct RecordingSaltEnv<S> {
-    inner: S,
-    accessed: Rc<RefCell<BTreeSet<BucketId>>>,
-}
-
-impl<S> RecordingSaltEnv<S> {
-    /// Wraps `inner` with an empty bucket-access recorder.
-    pub fn new(inner: S) -> Self {
-        Self { inner, accessed: Rc::new(RefCell::new(BTreeSet::new())) }
-    }
-
-    /// Returns a reference to the wrapped [`SaltEnv`].
-    pub const fn inner(&self) -> &S {
-        &self.inner
-    }
-
-    /// Consumes the wrapper and returns the wrapped [`SaltEnv`].
-    pub fn into_inner(self) -> S {
-        self.inner
-    }
-
-    /// Returns a shared handle to the recorded bucket-ID set.
-    ///
-    /// Stepwise callers that move `RecordingSaltEnv` into [`ExternalEnvs`] can keep this handle
-    /// to read the recorded buckets after execution completes.
-    pub fn accessed_handle(&self) -> Rc<RefCell<BTreeSet<BucketId>>> {
-        Rc::clone(&self.accessed)
-    }
-
-    /// Returns the recorded bucket IDs in ascending order.
-    pub fn accessed_bucket_ids(&self) -> Vec<BucketId> {
-        self.accessed.borrow().iter().copied().collect()
-    }
-
-    /// Drains and returns the recorded bucket IDs in ascending order.
-    pub fn take_accessed_bucket_ids(&self) -> Vec<BucketId> {
-        core::mem::take(&mut *self.accessed.borrow_mut()).into_iter().collect()
-    }
-}
-
-impl<S: SaltEnv> SaltEnv for RecordingSaltEnv<S> {
-    type Error = S::Error;
-
-    fn get_bucket_capacity(&self, bucket_id: BucketId) -> Result<u64, Self::Error> {
-        let capacity = self.inner.get_bucket_capacity(bucket_id)?;
-        self.accessed.borrow_mut().insert(bucket_id);
-        Ok(capacity)
-    }
-
-    fn bucket_id_for_account(account: Address) -> BucketId {
-        S::bucket_id_for_account(account)
-    }
-
-    fn bucket_id_for_slot(address: Address, key: U256) -> BucketId {
-        S::bucket_id_for_slot(address, key)
-    }
-}
 
 /// Builds the EVM environment a block executes in, with the spec of
 /// [`DerivedBlockEnv::spec_id`].
@@ -388,7 +307,7 @@ where
     }
 
     let mut transactions = Vec::new();
-    let executed = execute_block(
+    let (evm, receipts, gas_used) = execute_block(
         env,
         chain,
         state,
@@ -400,6 +319,7 @@ where
         None,
         Some(&mut transactions),
     )?;
+    drop(evm);
     state.merge_transitions(retention);
 
     let output =
@@ -407,14 +327,14 @@ where
     let commitments = BlockCommitments {
         state_root: output.state_root,
         transactions_root: roots::calculate_raw_transactions_root(&transactions),
-        receipts_root: roots::calculate_receipt_root(&executed.receipts, chain, env.timestamp),
-        logs_bloom: roots::calculate_logs_bloom(&executed.receipts),
-        gas_used: executed.gas_used,
+        receipts_root: roots::calculate_receipt_root(&receipts, chain, env.timestamp),
+        logs_bloom: roots::calculate_logs_bloom(&receipts),
+        gas_used,
         withdrawals_root: output.withdrawals_root,
     };
     let header = assemble_header(env, &commitments, chain)?;
 
-    Ok(BlockBuildOutcome { header, receipts: executed.receipts })
+    Ok(BlockBuildOutcome { header, receipts })
 }
 
 /// [`build_block_on_state`] over a fresh bundle-updating state on `db`, merged with
@@ -466,7 +386,7 @@ where
     Ext: ExternalEnvTypes,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let executed = execute_block(
+    let (evm, receipts, gas_used) = execute_block(
         env,
         chain,
         state,
@@ -478,16 +398,13 @@ where
         None,
         None,
     )?;
+    let (accessed_bucket_ids, accessed_block_hashes) = collect_replay_accesses(&evm);
+    drop(evm);
     if let Some(retention) = retention {
         state.merge_transitions(retention);
     }
 
-    Ok(BlockReplayOutcome {
-        receipts: executed.receipts,
-        gas_used: executed.gas_used,
-        accessed_bucket_ids: executed.accessed_bucket_ids,
-        accessed_block_hashes: executed.accessed_block_hashes,
-    })
+    Ok(BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes })
 }
 
 /// [`replay_block_on_state`] over a fresh bundle-updating state on `db`, merged with
@@ -542,10 +459,10 @@ pub fn replay_block_on_state_with_inspector<DB, Ext, I, Tx>(
 where
     DB: Database,
     Ext: ExternalEnvTypes,
-    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, RecordingExternalEnvs<Ext>>>,
+    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let executed = execute_block(
+    let (evm, receipts, gas_used) = execute_block(
         env,
         chain,
         state,
@@ -557,16 +474,18 @@ where
         Some(inspect_from),
         None,
     )?;
+    let (accessed_bucket_ids, accessed_block_hashes) = collect_replay_accesses(&evm);
+    let inspector = evm.into_inner().inspector;
     if let Some(retention) = retention {
         state.merge_transitions(retention);
     }
 
     Ok(InspectedBlockReplayOutcome {
-        receipts: executed.receipts,
-        gas_used: executed.gas_used,
-        accessed_bucket_ids: executed.accessed_bucket_ids,
-        accessed_block_hashes: executed.accessed_block_hashes,
-        inspector: executed.inspector,
+        receipts,
+        gas_used,
+        accessed_bucket_ids,
+        accessed_block_hashes,
+        inspector,
     })
 }
 
@@ -586,7 +505,7 @@ pub fn replay_block_with_inspector<DB, Ext, I, Tx>(
 where
     DB: Database,
     Ext: ExternalEnvTypes,
-    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, RecordingExternalEnvs<Ext>>>,
+    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
     let mut state = State::builder().with_database(db).with_bundle_update().build();
@@ -643,12 +562,18 @@ where
     Ok(SingleTxOutcome { outcome, inspector: evm.into_inner().inspector })
 }
 
-struct Executed<I> {
-    receipts: Vec<OpReceiptEnvelope>,
-    gas_used: u64,
-    accessed_bucket_ids: Vec<BucketId>,
-    accessed_block_hashes: BTreeMap<u64, B256>,
-    inspector: I,
+fn collect_replay_accesses<'a, DB, Ext, I>(
+    evm: &MegaEvm<&'a mut State<DB>, I, Ext>,
+) -> (Vec<BucketId>, BTreeMap<u64, B256>)
+where
+    DB: Database,
+    Ext: ExternalEnvTypes,
+    I: Inspector<MegaContext<&'a mut State<DB>, Ext>>,
+{
+    let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
+    accessed_bucket_ids.sort_unstable();
+    let accessed_block_hashes = evm.get_accessed_block_hashes();
+    (accessed_bucket_ids, accessed_block_hashes)
 }
 
 fn build_block_executor<'a, 'c, DB, Ext, I>(
@@ -687,11 +612,11 @@ where
     MegaBlockExecutor::try_new(evm, ctx, chain, OpAlloyReceiptBuilder::default())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn execute_block<DB, Ext, I, Tx>(
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn execute_block<'a, DB, Ext, I, Tx>(
     env: &DerivedBlockEnv,
     chain: &ChainConfig,
-    state: &mut State<DB>,
+    state: &'a mut State<DB>,
     ext_envs: ExternalEnvs<Ext>,
     txs: impl IntoIterator<Item = Tx>,
     block_limits: Option<BlockLimits>,
@@ -699,21 +624,15 @@ fn execute_block<DB, Ext, I, Tx>(
     inspector: I,
     inspect_from: Option<usize>,
     mut raw_transactions: Option<&mut Vec<Vec<u8>>>,
-) -> Result<Executed<I>, ReplayBlockError>
+) -> Result<(MegaEvm<&'a mut State<DB>, I, Ext>, Vec<OpReceiptEnvelope>, u64), ReplayBlockError>
 where
     DB: Database,
     Ext: ExternalEnvTypes,
-    I: for<'a> Inspector<MegaContext<&'a mut State<DB>, RecordingExternalEnvs<Ext>>>,
+    I: Inspector<MegaContext<&'a mut State<DB>, Ext>>,
     Tx: ExecutableTxParts<MegaTransaction, MegaTxEnvelope>,
 {
-    let recording_salt_env = RecordingSaltEnv::new(ext_envs.salt_env);
-    let accessed_buckets = recording_salt_env.accessed_handle();
-    let wrapped_ext_envs = ExternalEnvs::<RecordingExternalEnvs<Ext>> {
-        salt_env: recording_salt_env,
-        oracle_env: ext_envs.oracle_env,
-    };
     let mut executor =
-        build_block_executor(env, chain, state, wrapped_ext_envs, block_limits, inspector, false)?;
+        build_block_executor(env, chain, state, ext_envs, block_limits, inspector, false)?;
 
     executor.apply_pre_execution_changes()?;
     let limits = executor.block_limiter().limits;
@@ -757,18 +676,7 @@ where
         (evm, result.receipts, result.gas_used)
     };
 
-    let accessed_block_hashes = evm.get_accessed_block_hashes();
-    let mut accessed = accessed_buckets.borrow_mut();
-    accessed.extend(evm.get_accessed_bucket_ids());
-    let accessed_bucket_ids = accessed.iter().copied().collect();
-    drop(accessed);
-    Ok(Executed {
-        receipts,
-        gas_used,
-        accessed_bucket_ids,
-        accessed_block_hashes,
-        inspector: evm.into_inner().inspector,
-    })
+    Ok((evm, receipts, gas_used))
 }
 
 #[cfg(test)]
@@ -785,10 +693,7 @@ mod tests {
         bytecode::opcode::{ADD, PUSH0, SLOAD, SSTORE},
         context::ContextTr,
         database::State,
-        interpreter::{
-            CallInputs, CallOutcome, CreateInputs, CreateOutcome, Interpreter, InterpreterTypes,
-        },
-        primitives::Log,
+        interpreter::{Interpreter, InterpreterTypes},
         Inspector,
     };
 
@@ -798,55 +703,17 @@ mod tests {
     const CALLER: Address = address!("2000000000000000000000000000000000000002");
     const CONTRACT: Address = address!("1000000000000000000000000000000000000001");
 
-    /// Panics if any inspector hook runs, pinning that uninspected execution stays on
-    /// `ExecuteEvm::transact` rather than dispatching through `InspectEvm`.
-    struct ForbidInspector;
+    /// Counts `step` invocations so the same inspector verifies both that `inspect_from = None`
+    /// keeps execution on `ExecuteEvm::transact` (0 hits) and that `inspect_from = Some(0)`
+    /// dispatches through `InspectEvm` (> 0 hits).
+    #[derive(Default)]
+    struct HitInspector {
+        steps: usize,
+    }
 
-    impl<CTX: ContextTr, INTR: InterpreterTypes> Inspector<CTX, INTR> for ForbidInspector {
-        fn initialize_interp(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
-            panic!("inspector hook initialize_interp must not run when inspect is disabled");
-        }
-
+    impl<CTX: ContextTr, INTR: InterpreterTypes> Inspector<CTX, INTR> for HitInspector {
         fn step(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
-            panic!("inspector hook step must not run when inspect is disabled");
-        }
-
-        fn step_end(&mut self, _interp: &mut Interpreter<INTR>, _context: &mut CTX) {
-            panic!("inspector hook step_end must not run when inspect is disabled");
-        }
-
-        fn log(&mut self, _context: &mut CTX, _log: Log) {
-            panic!("inspector hook log must not run when inspect is disabled");
-        }
-
-        fn call(&mut self, _context: &mut CTX, _inputs: &mut CallInputs) -> Option<CallOutcome> {
-            panic!("inspector hook call must not run when inspect is disabled");
-        }
-
-        fn call_end(
-            &mut self,
-            _context: &mut CTX,
-            _inputs: &CallInputs,
-            _outcome: &mut CallOutcome,
-        ) {
-            panic!("inspector hook call_end must not run when inspect is disabled");
-        }
-
-        fn create(
-            &mut self,
-            _context: &mut CTX,
-            _inputs: &mut CreateInputs,
-        ) -> Option<CreateOutcome> {
-            panic!("inspector hook create must not run when inspect is disabled");
-        }
-
-        fn create_end(
-            &mut self,
-            _context: &mut CTX,
-            _inputs: &CreateInputs,
-            _outcome: &mut CreateOutcome,
-        ) {
-            panic!("inspector hook create_end must not run when inspect is disabled");
+            self.steps += 1;
         }
     }
 
@@ -876,10 +743,12 @@ mod tests {
             .append(SSTORE)
             .stop()
             .build();
-        let mut db = MemoryDatabase::default();
-        db.set_account_code(CONTRACT, code);
-        db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
-        let mut state = State::builder().with_database(db).with_bundle_update().build();
+        let make_state = || {
+            let mut db = MemoryDatabase::default();
+            db.set_account_code(CONTRACT, code.clone());
+            db.set_account_balance(CALLER, U256::from(10u128.pow(18)));
+            State::builder().with_database(db).with_bundle_update().build()
+        };
 
         let txs: Vec<_> = (0..2)
             .map(|nonce| {
@@ -898,78 +767,44 @@ mod tests {
             })
             .collect();
 
+        // Uninspected (`inspect_from = None`): inspector never fires.
+        let mut uninspected_state = make_state();
         let ext_envs = TestExternalEnvs::<Infallible>::new().external_envs(env.number);
-        let executed = execute_block(
+        let (evm, receipts, _) = execute_block(
             &env,
             &chain,
-            &mut state,
+            &mut uninspected_state,
             ext_envs,
             &txs,
             None,
             None,
-            ForbidInspector,
+            HitInspector::default(),
             None,
             None,
         )
         .unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert!(receipts.iter().all(TxReceipt::status));
+        assert_eq!(evm.into_inner().inspector.steps, 0);
 
-        assert_eq!(executed.receipts.len(), 2);
-        assert!(executed.receipts.iter().all(TxReceipt::status));
-    }
-
-    #[test]
-    fn test_recording_salt_env_records_successful_lookups_only() {
-        #[derive(Debug, Clone)]
-        struct StubSaltEnv {
-            fail_bucket: BucketId,
-        }
-
-        impl SaltEnv for StubSaltEnv {
-            type Error = &'static str;
-
-            fn get_bucket_capacity(&self, bucket_id: BucketId) -> Result<u64, Self::Error> {
-                if bucket_id == self.fail_bucket {
-                    Err("bucket missing")
-                } else {
-                    Ok(mega_evm::MIN_BUCKET_SIZE as u64 * (u64::from(bucket_id) + 1))
-                }
-            }
-
-            fn bucket_id_for_account(account: Address) -> BucketId {
-                u32::from(account.0[19])
-            }
-
-            fn bucket_id_for_slot(_address: Address, key: U256) -> BucketId {
-                key.to::<u32>()
-            }
-        }
-
-        let env = RecordingSaltEnv::new(StubSaltEnv { fail_bucket: 99 });
-        let handle = env.accessed_handle();
-        let cloned = env.clone();
-
-        assert_eq!(env.inner().fail_bucket, 99);
-        assert_eq!(RecordingSaltEnv::<StubSaltEnv>::bucket_id_for_account(CALLER), 2);
-        assert_eq!(
-            RecordingSaltEnv::<StubSaltEnv>::bucket_id_for_slot(CONTRACT, U256::from(17)),
-            17
-        );
-
-        // Record out of order with duplicates and one failing lookup.
-        assert_eq!(env.get_bucket_capacity(20).unwrap(), mega_evm::MIN_BUCKET_SIZE as u64 * 21);
-        assert_eq!(cloned.get_bucket_capacity(5).unwrap(), mega_evm::MIN_BUCKET_SIZE as u64 * 6);
-        assert_eq!(env.get_bucket_capacity(20).unwrap(), mega_evm::MIN_BUCKET_SIZE as u64 * 21);
-        assert_eq!(env.get_bucket_capacity(99), Err("bucket missing"));
-
-        assert_eq!(env.accessed_bucket_ids(), alloc::vec![5, 20]);
-        assert_eq!(cloned.accessed_bucket_ids(), alloc::vec![5, 20]);
-        assert_eq!(handle.borrow().iter().copied().collect::<Vec<_>>(), alloc::vec![5, 20]);
-
-        assert_eq!(env.take_accessed_bucket_ids(), alloc::vec![5, 20]);
-        assert!(env.accessed_bucket_ids().is_empty());
-        assert!(handle.borrow().is_empty());
-
-        let inner = env.into_inner();
-        assert_eq!(inner.fail_bucket, 99);
+        // Inspected (`inspect_from = Some(0)`): the same inspector fires.
+        let mut inspected_state = make_state();
+        let ext_envs = TestExternalEnvs::<Infallible>::new().external_envs(env.number);
+        let (evm, receipts, _) = execute_block(
+            &env,
+            &chain,
+            &mut inspected_state,
+            ext_envs,
+            &txs,
+            None,
+            None,
+            HitInspector::default(),
+            Some(0),
+            None,
+        )
+        .unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert!(receipts.iter().all(TxReceipt::status));
+        assert!(evm.into_inner().inspector.steps > 0);
     }
 }

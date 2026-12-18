@@ -40,7 +40,10 @@ pub const fn spec_id_to_hardfork(spec: MegaSpecId) -> Option<MegaHardfork> {
 
 /// Returns the spec active at `timestamp`: the latest activated fork's spec, or
 /// [`MegaSpecId::EQUIVALENCE`] before any `MegaHardfork` activates.
-pub fn spec_id_at(hardforks: &impl MegaHardforks, timestamp: BlockTimestamp) -> MegaSpecId {
+pub fn spec_id_at(
+    hardforks: &(impl MegaHardforks + ?Sized),
+    timestamp: BlockTimestamp,
+) -> MegaSpecId {
     hardforks.hardfork(timestamp).map_or(MegaSpecId::EQUIVALENCE, hardfork_to_spec_id)
 }
 
@@ -478,6 +481,8 @@ mod tests {
         assert_eq!(spec_id_at(&config, 200), MegaSpecId::REX4);
         assert_eq!(spec_id_at(&config, 300), MegaSpecId::REX5);
         assert_eq!(spec_id_at(&config, 400), MegaSpecId::REX6);
+        let dyn_hf: &dyn MegaHardforks = &config;
+        assert_eq!(spec_id_at(dyn_hf, 400), MegaSpecId::REX6);
     }
 
     #[test]

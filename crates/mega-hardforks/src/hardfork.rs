@@ -479,23 +479,25 @@ impl MegaHardforkConfig {
     /// [`ForkCondition::Never`] entries) together with the configured `SequencerRegistry`
     /// parameters.
     pub fn from_hardforks(hardforks: &(impl MegaHardforks + ?Sized)) -> Self {
-        let mut config = Self::empty();
+        let mut ethereum = BTreeMap::new();
         for &fork in EthereumHardfork::VARIANTS {
-            config = config.with_ethereum(fork, hardforks.ethereum_fork_activation(fork));
+            set(&mut ethereum, fork, hardforks.ethereum_fork_activation(fork));
         }
+        let mut op = BTreeMap::new();
         for &fork in OpHardfork::VARIANTS {
-            config = config.with_op(fork, hardforks.op_fork_activation(fork));
+            set(&mut op, fork, hardforks.op_fork_activation(fork));
         }
+        let mut mega = BTreeMap::new();
         for &fork in MegaHardfork::VARIANTS {
-            config = config.with_mega(fork, hardforks.mega_fork_activation(fork));
+            set(&mut mega, fork, hardforks.mega_fork_activation(fork));
         }
-        if let Some(params) = hardforks.sequencer_registry_config() {
-            config = config.with_sequencer_registry(*params);
+        Self {
+            ethereum,
+            op,
+            mega,
+            sequencer_registry: hardforks.sequencer_registry_config().copied(),
+            sequencer_registry_rex6: hardforks.sequencer_registry_rex6_config().copied(),
         }
-        if let Some(params) = hardforks.sequencer_registry_rex6_config() {
-            config = config.with_sequencer_registry_rex6(*params);
-        }
-        config
     }
 
     /// Sets the activation of an Ethereum hardfork.

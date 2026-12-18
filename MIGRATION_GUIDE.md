@@ -88,10 +88,11 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
 - `transact_deploy_sequencer_registry(hardforks, ts, block_number, db, &config)` → `transact_deploy_sequencer_registry(spec, block_number, &seed, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - `resolve_system_address(hardforks, spec, db)` → `resolve_system_address(spec, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - New: `SequencerRegistrySeed { initial_sequencer, initial_admin, min_rotation_delay }`, filled from `sequencer_registry_config()` and, from Rex6, `sequencer_registry_rex6_config()`.
-- `transact_deploy_sequencer_registry` rejects a seed field the spec uses and that is zero with `SequencerRegistryError::Validation`, in every build.
-- New: `SequencerRegistryError::{Database, Validation}`.
+- `transact_deploy_sequencer_registry` rejects a seed field the spec uses and that is zero with `SequencerRegistryError::Validation`, and a missing Rex6 rotation delay with `SequencerRegistryError::MissingConfig`, in every build.
+- New: `SequencerRegistryError::{Database, MissingConfig, SystemCallFailed, SystemCallReverted, Validation}`.
 - Newly public: `is_apply_pending_changes_due`, `transact_apply_pending_changes`, `MegaContext::set_system_address` and `MegaEvm::set_system_address`.
-- `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, and `Validation` any other failure of the system call.
+- `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, `SystemCallFailed` any other EVM execution error, and `SystemCallReverted` a call that reverted or halted.
+- `MegaEvm::get_accessed_bucket_ids` (and `MegaContext::accessed_bucket_ids`) now includes SALT bucket lookups made by nested `KeylessDeploy` sandboxes (`REX4+`), while keeping the parent's dynamic-gas multiplier cache isolated.
 - The block executor does all of this itself; only code that called these system-contract helpers directly changes.
 - New: `MegaEvmFactory::create_evm_with_external_envs(db, evm_env, external_envs)` builds the EVM `create_evm` builds, over external environments you supply.
 
@@ -147,7 +148,6 @@ New; the block entry points run one block through `MegaBlockExecutor`, which sta
 - `replay_block(&env, &chain, db, ext_envs, txs, &options)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
 - `replay_block_on_state_with_inspector(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspect_from, inspector)` enables `inspector` from transaction index `inspect_from` and returns `InspectedBlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes, inspector }` or `ReplayBlockError`.
 - `replay_block_with_inspector(&env, &chain, db, ext_envs, txs, &options, inspect_from, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-- New: `RecordingSaltEnv<S>` (and `RecordingExternalEnvs<Ext>`) wraps a `SaltEnv` to record every bucket ID queried across both parent EVM and nested sandbox executions; the replay entry points apply it automatically so `accessed_bucket_ids` includes sandbox bucket reads, and stepwise callers can wrap their own `SaltEnv` with it.
 - `execute_single_tx(&env, &mut db, ext_envs, limits, tx, inspector)` runs one `MegaTransaction` under `EvmTxRuntimeLimits` in a fresh EVM without committing it, returning `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
 - `retention` is a `BundleRetention` for building and an `Option<BundleRetention>` for replay, where `None` leaves the block's transitions unmerged.
 - `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at }` are `#[non_exhaustive]`, so start from `Default` (with `with_block_limits` / `with_stop_at`).

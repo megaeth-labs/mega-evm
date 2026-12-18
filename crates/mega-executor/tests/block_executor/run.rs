@@ -1486,9 +1486,9 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     let deploy_signer = signed_keyless.recover_signer().expect("recover keyless deploy signer");
     let deployed_addr = calculate_keyless_deploy_address(deploy_signer);
 
-    let sandbox_account_bucket =
+    let expected_contract_bucket =
         <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(deployed_addr);
-    let sandbox_slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
+    let expected_slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
         deployed_addr,
         U256::from(SANDBOX_SLOT),
     );
@@ -1540,8 +1540,8 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     let env = env();
     let chain = chain();
 
-    // Baseline: plain stepwise `new_block_executor` without `RecordingSaltEnv` misses sandbox
-    // bucket reads because the sandbox keeps a local dynamic-gas cache.
+    // Stepwise `new_block_executor` captures sandbox bucket reads directly through `MegaEvm`
+    // without any external wrapper.
     let mut plain_state = State::builder().with_database(make_db()).with_bundle_update().build();
     let mut plain_exec =
         new_block_executor(&env, &chain, &mut plain_state, ext_envs(), None).unwrap();
@@ -1550,10 +1550,15 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
         plain_exec.execute_transaction(tx).unwrap();
     }
     let (plain_evm, _) = plain_exec.finish().unwrap();
-    let plain_buckets = plain_evm.get_accessed_bucket_ids();
+    let mut plain_buckets = plain_evm.get_accessed_bucket_ids();
+    plain_buckets.sort_unstable();
     assert!(
-        !plain_buckets.contains(&sandbox_slot_bucket),
-        "sandbox slot bucket {sandbox_slot_bucket} should be absent from parent EVM's local cache"
+        plain_buckets.contains(&expected_contract_bucket),
+        "stepwise executor missed sandbox contract bucket"
+    );
+    assert!(
+        plain_buckets.contains(&expected_slot_bucket),
+        "stepwise executor missed sandbox slot bucket"
     );
 
     // Uninspected `replay_block_on_state` captures both sandbox buckets and accessed block hashes.
@@ -1570,20 +1575,38 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     .unwrap();
     assert!(outcome.receipts[1].status());
     assert!(
-        outcome.accessed_bucket_ids.contains(&sandbox_account_bucket),
-        "missing sandbox account bucket {sandbox_account_bucket} in {:?}",
-        outcome.accessed_bucket_ids
+        outcome.accessed_bucket_ids.contains(&expected_contract_bucket),
+        "replay missed sandbox contract bucket"
     );
     assert!(
-        outcome.accessed_bucket_ids.contains(&sandbox_slot_bucket),
-        "missing sandbox slot bucket {sandbox_slot_bucket} in {:?}",
-        outcome.accessed_bucket_ids
+        outcome.accessed_bucket_ids.contains(&expected_slot_bucket),
+        "replay missed sandbox slot bucket"
     );
+    assert_eq!(outcome.accessed_bucket_ids, plain_buckets);
     assert!(outcome.accessed_bucket_ids.windows(2).all(|w| w[0] < w[1]));
     assert_eq!(outcome.accessed_block_hashes.get(&QUERIED_BLOCK), Some(&expected_block_hash));
     assert_eq!(outcome.accessed_block_hashes.len(), 1);
 
-    // Inspected `replay_block_with_inspector` reports the exact same buckets and block hashes.
+    // Inspected `replay_block_with_inspector` accepts a concrete-`Ext` inspector (no wrapper leak
+    // in the `Inspector` bound) and reports the exact same buckets and block hashes.
+    #[derive(Default)]
+    struct ConcreteExtInspector {
+        steps: usize,
+    }
+
+    impl<'a, DB: alloy_evm::Database>
+        revm::Inspector<mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>>
+        for ConcreteExtInspector
+    {
+        fn step(
+            &mut self,
+            _interp: &mut revm::interpreter::Interpreter,
+            _context: &mut mega_evm::MegaContext<&'a mut State<DB>, TestExternalEnvs<Infallible>>,
+        ) {
+            self.steps += 1;
+        }
+    }
+
     let (inspected, _) = replay_block_with_inspector(
         &env,
         &chain,
@@ -1592,23 +1615,48 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
         &txs,
         &ReplayOptions::default(),
         0,
-        StepCounter::default(),
+        ConcreteExtInspector::default(),
     )
     .unwrap();
     assert_eq!(inspected.accessed_bucket_ids, outcome.accessed_bucket_ids);
     assert_eq!(inspected.accessed_block_hashes, outcome.accessed_block_hashes);
-    assert!(inspected.inspector.0 > 0);
+    assert!(inspected.inspector.steps > 0);
 
     // Reusing `&mut State` across blocks preserves `state.block_hashes` until reset.
-    replay_state.block_hashes = Default::default();
-    let next_header = Header {
+    assert_eq!(replay_state.block_hashes.get(QUERIED_BLOCK), Some(expected_block_hash));
+    let preserved_header = Header {
         number: env.number + 1,
         timestamp: env.timestamp + 1,
         parent_hash: B256::repeat_byte(0x99),
         ..header()
     };
+    let preserved_env = derive_block_env_from_header(&preserved_header, &chain).unwrap();
+    let preserved_txs = [make_call(2, CONTRACT, Bytes::new())];
+    let preserved_outcome = replay_block_on_state(
+        &preserved_env,
+        &chain,
+        &mut replay_state,
+        Some(BundleRetention::Reverts),
+        envs().external_envs(preserved_env.number),
+        &preserved_txs,
+        &ReplayOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        preserved_outcome.accessed_block_hashes.get(&QUERIED_BLOCK),
+        Some(&expected_block_hash)
+    );
+
+    // Resetting `state.block_hashes` isolates a subsequent block that reads no `BLOCKHASH`.
+    replay_state.block_hashes = Default::default();
+    let next_header = Header {
+        number: env.number + 2,
+        timestamp: env.timestamp + 2,
+        parent_hash: B256::repeat_byte(0x88),
+        ..header()
+    };
     let next_env = derive_block_env_from_header(&next_header, &chain).unwrap();
-    let next_txs = [make_call(2, CONTRACT, Bytes::new())];
+    let next_txs = [make_call(3, CONTRACT, Bytes::new())];
     let next_outcome = replay_block_on_state(
         &next_env,
         &chain,
@@ -1787,45 +1835,83 @@ fn test_execute_block_unbounded_vs_finite_encode_and_da_limits_equivalence() {
     assert_eq!(built_unbounded, built_finite);
     assert_eq!(build_unbounded_state.take_bundle(), build_finite_state.take_bundle());
 
-    // 5. Tight finite DA limit rejects non-deposit tx while still exempting the deposit tx.
-    let tight_da = base_limits.with_tx_da_size_limit(1);
-    let deposit_only = replay_block(
-        &env,
-        &chain,
-        database(),
-        ext_envs(),
-        &txs[..1],
-        &ReplayOptions::default().with_block_limits(tight_da),
-    )
-    .unwrap();
-    assert_eq!(deposit_only.0.receipts.len(), 1);
-    let err = replay_block(
-        &env,
-        &chain,
-        database(),
-        ext_envs(),
-        &txs,
-        &ReplayOptions::default().with_block_limits(tight_da),
-    )
-    .unwrap_err();
-    assert!(
-        err.to_string().contains("Data availability size limit exceeded") ||
-            err.to_string().contains("data availability"),
-        "{err}"
-    );
+    // 5. Tight finite tx-level and block-level DA limits reject non-deposit txs in both replay and
+    //    build while still exempting the deposit tx.
+    for tight_da in [base_limits.with_tx_da_size_limit(1), base_limits.with_block_da_size_limit(1)]
+    {
+        let deposit_only = replay_block(
+            &env,
+            &chain,
+            database(),
+            ext_envs(),
+            &txs[..1],
+            &ReplayOptions::default().with_block_limits(tight_da),
+        )
+        .unwrap();
+        assert_eq!(deposit_only.0.receipts.len(), 1);
 
-    // 6. Tight finite encode size limit rejects oversized tx in both replay and build.
-    let tight_encode = base_limits.with_tx_encode_size_limit(1);
-    let err = replay_block(
-        &env,
-        &chain,
-        database(),
-        ext_envs(),
-        &txs,
-        &ReplayOptions::default().with_block_limits(tight_encode),
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("encode size limit exceeded"), "{err}");
+        let replay_err = replay_block(
+            &env,
+            &chain,
+            database(),
+            ext_envs(),
+            &txs,
+            &ReplayOptions::default().with_block_limits(tight_da),
+        )
+        .unwrap_err();
+        assert!(
+            replay_err.to_string().contains("data availability size limit exceeded"),
+            "{replay_err}"
+        );
+
+        let mut commitment =
+            FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+        let build_err = build_block(
+            &env,
+            &chain,
+            database(),
+            ext_envs(),
+            &txs,
+            &BuildOptions::default().with_block_limits(tight_da),
+            &mut commitment,
+        )
+        .unwrap_err();
+        assert!(
+            build_err.to_string().contains("data availability size limit exceeded"),
+            "{build_err}"
+        );
+    }
+
+    // 6. Tight finite tx-level and block-level encode size limits reject oversized txs in both
+    //    replay and build.
+    for tight_encode in
+        [base_limits.with_tx_encode_size_limit(1), base_limits.with_block_txs_encode_size_limit(1)]
+    {
+        let replay_err = replay_block(
+            &env,
+            &chain,
+            database(),
+            ext_envs(),
+            &txs,
+            &ReplayOptions::default().with_block_limits(tight_encode),
+        )
+        .unwrap_err();
+        assert!(replay_err.to_string().contains("encode size limit exceeded"), "{replay_err}");
+
+        let mut commitment =
+            FixedCommitment { withdrawals_root: Some(MESSAGE_PASSER_ROOT), ..Default::default() };
+        let build_err = build_block(
+            &env,
+            &chain,
+            database(),
+            ext_envs(),
+            &txs,
+            &BuildOptions::default().with_block_limits(tight_encode),
+            &mut commitment,
+        )
+        .unwrap_err();
+        assert!(build_err.to_string().contains("encode size limit exceeded"), "{build_err}");
+    }
 
     // 7. EVM validation failure (e.g. bad nonce) reports the transaction's hash via `tx.tx_hash`.
     let bad_nonce_tx = {

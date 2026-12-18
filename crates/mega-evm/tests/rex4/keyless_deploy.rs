@@ -339,3 +339,182 @@ fn test_rex3_keyless_deploy_constructor_ignores_oracle_env() {
         "pre-REX4 sandbox should not forward oracle hints",
     );
 }
+
+/// REX4+ keyless deploy sandboxes record their `SaltEnv` bucket accesses into the parent EVM's
+/// `get_accessed_bucket_ids()` regardless of whether the sandbox succeeds, reverts, or halts,
+/// while keeping the parent's `DynamicGasCost` multiplier cache and gas pricing isolated.
+/// Pre-REX4 sandboxes run on `EmptyExternalEnv` and do not pollute the parent's accessed buckets.
+#[test]
+fn test_keyless_deploy_sandbox_records_accessed_buckets_without_affecting_parent_gas() {
+    use core::{cell::RefCell, convert::Infallible};
+    use std::rc::Rc;
+
+    use mega_evm::{revm::primitives::HashMap, BucketId, ExternalEnvs, OracleEnv};
+    use revm::bytecode::opcode::{INVALID, REVERT, SSTORE};
+
+    #[derive(Debug, Clone)]
+    struct CountingSaltEnv {
+        capacity_multiplier: u64,
+        lookups: Rc<RefCell<HashMap<BucketId, usize>>>,
+    }
+
+    impl SaltEnv for CountingSaltEnv {
+        type Error = Infallible;
+
+        fn get_bucket_capacity(&self, bucket_id: BucketId) -> Result<u64, Self::Error> {
+            *self.lookups.borrow_mut().entry(bucket_id).or_default() += 1;
+            Ok(MIN_BUCKET_SIZE as u64 * self.capacity_multiplier)
+        }
+
+        fn bucket_id_for_account(account: Address) -> BucketId {
+            <TestExternalEnvs as SaltEnv>::bucket_id_for_account(account)
+        }
+
+        fn bucket_id_for_slot(address: Address, key: U256) -> BucketId {
+            <TestExternalEnvs as SaltEnv>::bucket_id_for_slot(address, key)
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct DummyOracle;
+
+    impl OracleEnv for DummyOracle {
+        fn get_oracle_storage(&self, _slot: U256) -> Option<U256> {
+            None
+        }
+
+        fn on_hint(&self, _from: Address, _topic: B256, _data: Bytes) {}
+    }
+
+    struct NopSandboxHook;
+    impl<E: mega_evm::ExternalEnvTypes> mega_evm::sandbox::SandboxInspector<E> for NopSandboxHook {}
+
+    const SANDBOX_SLOT: u64 = 0xdead_beef;
+    let init_halt = BytecodeBuilder::default()
+        .push_number(1u8)
+        .push_number(SANDBOX_SLOT)
+        .append(SSTORE)
+        .append(INVALID)
+        .build();
+    let init_revert = BytecodeBuilder::default()
+        .push_number(1u8)
+        .push_number(SANDBOX_SLOT)
+        .append(SSTORE)
+        .append(PUSH0)
+        .append(PUSH0)
+        .append(REVERT)
+        .build();
+    let init_success = BytecodeBuilder::default()
+        .push_number(1u8)
+        .push_number(SANDBOX_SLOT)
+        .append(SSTORE)
+        .push_number(0x00u8)
+        .push_number(0u8)
+        .append(MSTORE)
+        .push_number(1u8)
+        .push_number(31u8)
+        .append(RETURN)
+        .build();
+
+    let run_case = |spec: MegaSpecId, init_code: Bytes, with_hook: bool| {
+        let (tx_bytes, signer) = create_pre_eip155_deploy_tx(init_code);
+        let deployed_addr = calculate_keyless_deploy_address(signer);
+        let expected_contract_bucket =
+            <CountingSaltEnv as SaltEnv>::bucket_id_for_account(deployed_addr);
+        let expected_slot_bucket = <CountingSaltEnv as SaltEnv>::bucket_id_for_slot(
+            deployed_addr,
+            U256::from(SANDBOX_SLOT),
+        );
+
+        let mut db = MemoryDatabase::default();
+        db.set_account_balance(signer, U256::from(1_000_000_000_000_000_000_000u128));
+
+        let lookups = Rc::new(RefCell::new(HashMap::default()));
+        let salt_env = CountingSaltEnv { capacity_multiplier: 3, lookups: lookups.clone() };
+        let external_envs: ExternalEnvs<(CountingSaltEnv, DummyOracle)> =
+            ExternalEnvs { salt_env, oracle_env: DummyOracle };
+
+        let mut context = MegaContext::new(db, spec).with_external_envs(external_envs);
+        context.modify_chain(|chain| {
+            chain.operator_fee_scalar = Some(U256::ZERO);
+            chain.operator_fee_constant = Some(U256::ZERO);
+        });
+
+        let call_data = IKeylessDeploy::keylessDeployCall {
+            keylessDeploymentTransaction: tx_bytes,
+            gasLimitOverride: U256::from(LARGE_GAS_LIMIT_OVERRIDE),
+        }
+        .abi_encode();
+        let tx = TxEnv {
+            caller: TEST_CALLER,
+            kind: TxKind::Call(KEYLESS_DEPLOY_ADDRESS),
+            data: call_data.into(),
+            value: U256::ZERO,
+            gas_limit: 100_000_000,
+            gas_price: 0,
+            ..Default::default()
+        };
+        let mut tx = MegaTransaction::new(tx);
+        tx.enveloped_tx = Some(Bytes::new());
+
+        let mut evm = MegaEvm::new(context);
+        if with_hook {
+            evm.set_keyless_sandbox_hook(Rc::new(RefCell::new(NopSandboxHook)));
+        }
+        let outcome = evm.execute_transaction(tx).expect("outer keyless deploy tx must execute");
+        assert!(outcome.result.is_success());
+
+        let accessed = evm.get_accessed_bucket_ids();
+        (evm, lookups, accessed, deployed_addr, expected_contract_bucket, expected_slot_bucket)
+    };
+
+    // 1. REX4, REX5, REX6: halt, revert, and success (with and without sandbox hook) all record the
+    //    sandbox's contract and slot buckets into parent `get_accessed_bucket_ids()`.
+    for (spec, init_code, with_hook) in [
+        (MegaSpecId::REX4, init_halt.clone(), false),
+        (MegaSpecId::REX5, init_halt.clone(), false),
+        (MegaSpecId::REX6, init_halt.clone(), true),
+        (MegaSpecId::REX5, init_revert, false),
+        (MegaSpecId::REX6, init_success, false),
+    ] {
+        let (evm, lookups, accessed, deployed_addr, expected_contract_bucket, expected_slot_bucket) =
+            run_case(spec, init_code, with_hook);
+        assert!(
+            accessed.contains(&expected_contract_bucket),
+            "spec={spec:?} hook={with_hook}: missing expected sandbox contract bucket",
+        );
+        assert!(
+            accessed.contains(&expected_slot_bucket),
+            "spec={spec:?} hook={with_hook}: missing expected sandbox slot bucket",
+        );
+
+        // Parent's own `DynamicGasCost` multiplier cache must remain isolated: pricing the same
+        // slot on the parent still misses `bucket_cost_mulitipers` and queries `SaltEnv`, yields
+        // the exact parent storage gas, and leaves no duplicate entries in
+        // `get_accessed_bucket_ids`.
+        let before_lookups = lookups.borrow().get(&expected_slot_bucket).copied().unwrap_or(0);
+        assert_eq!(before_lookups, 1, "sandbox should have queried the slot bucket once");
+        let parent_gas = evm
+            .ctx
+            .dynamic_storage_gas_cost
+            .borrow_mut()
+            .sstore_set_gas(deployed_addr, U256::from(SANDBOX_SLOT))
+            .unwrap();
+        assert_eq!(parent_gas, mega_evm::constants::rex::SSTORE_SET_STORAGE_GAS_BASE * 2);
+        assert_eq!(
+            lookups.borrow().get(&expected_slot_bucket).copied(),
+            Some(2),
+            "parent lookup must still hit SaltEnv instead of reusing a sandbox cache entry",
+        );
+        let after = evm.get_accessed_bucket_ids();
+        let slot_occurrences = after.iter().filter(|&&id| id == expected_slot_bucket).count();
+        assert_eq!(slot_occurrences, 1, "accessed bucket IDs must remain deduplicated");
+    }
+
+    // 2. Pre-REX4 (`REX3`): sandbox runs on `EmptyExternalEnv`, never queries parent's `SaltEnv`,
+    //    and must not pollute parent's `get_accessed_bucket_ids()`.
+    let (_evm, lookups, accessed, _deployed_addr, _contract_bucket, _slot_bucket) =
+        run_case(MegaSpecId::REX3, init_halt, false);
+    assert!(lookups.borrow().is_empty(), "pre-REX4 sandbox must not query parent SaltEnv");
+    assert!(accessed.is_empty(), "pre-REX4 sandbox must not pollute parent accessed buckets");
+}
