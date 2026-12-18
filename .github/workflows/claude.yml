@@ -167,7 +167,7 @@ jobs:
         id: filter
         run: |
           FILES=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-          if echo "$FILES" | grep -qE '^crates/mega-evm/src/|^crates/system-contracts/|^bin/mega-evme/src/'; then
+          if echo "$FILES" | grep -qE '^crates/mega-evm/src/|^crates/mega-executor/src/|^crates/mega-hardforks/src/|^crates/system-contracts/|^bin/mega-evme/src/'; then
             echo "has_source_changes=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_source_changes=false" >> "$GITHUB_OUTPUT"

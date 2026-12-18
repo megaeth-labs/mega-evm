@@ -28,6 +28,8 @@ ignore:
   - "crates/mega-evm/src/external/test_utils.rs"
   - "crates/mega-evm/src/test_utils/**/*"
   - "crates/mega-evm/tests/**/*"
+  - "crates/mega-executor/benches/**/*"
+  - "crates/mega-executor/tests/**/*"
 
 fixes:
   - "/home/runner/work/mega-evm/mega-evm/::"

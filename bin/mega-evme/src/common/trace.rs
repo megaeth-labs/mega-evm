@@ -306,7 +306,7 @@ mod tests {
     use alloy_rpc_types_trace::parity::{Action, TraceOutput};
     use alloy_sol_types::SolCall;
     use mega_evm::{
-        alloy_evm::EvmEnv,
+        alloy_evm::{block::BlockExecutor as _, EvmEnv},
         alloy_op_evm::block::OpAlloyReceiptBuilder,
         revm::{
             bytecode::opcode::{CODECOPY, RETURN, SSTORE},
@@ -317,10 +317,11 @@ mod tests {
             deep_mixed_init, nested_keyless_call_init, revert_after_create_init, BytecodeBuilder,
             MemoryDatabase, DEEP_MIXED_LOG_TOPIC, REVERTING_RUNTIME,
         },
-        BlockLimits, EmptyExternalEnv, IKeylessDeploy, MegaBlockExecutionCtx,
-        MegaBlockExecutorFactory, MegaEvmFactory, MegaHardforkConfig, MegaSpecId,
-        MegaTransactionNew as _, MegaTxEnvelope, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
+        EmptyExternalEnv, IKeylessDeploy, MegaEvmFactory, MegaSpecId, MegaTransactionNew as _,
+        MegaTxEnvelope, KEYLESS_DEPLOY_ADDRESS, KEYLESS_DEPLOY_CODE,
     };
+    use mega_executor::{BlockLimits, MegaBlockExecutionCtx, MegaBlockExecutorFactory};
+    use mega_hardforks::{MegaHardfork, MegaHardforkConfig};
 
     const REVERTER: Address = address!("0000000000000000000000000000000000aaaaaa");
 
@@ -560,7 +561,8 @@ mod tests {
         let mut state = StateBuilder::new().with_database(&mut db).with_bundle_update().build();
 
         let evm_factory = MegaEvmFactory::new().with_external_env_factory(EvmeExternalEnvs::new());
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
+        let hardforks =
+            MegaHardforkConfig::default().with_all_activated_through(Some(MegaHardfork::Rex5));
         let factory = MegaBlockExecutorFactory::new(
             &hardforks,
             evm_factory,
@@ -575,7 +577,7 @@ mod tests {
             B256::ZERO,
             Some(B256::ZERO),
             Bytes::new(),
-            BlockLimits::no_limits(),
+            BlockLimits::no_limits().with_block_gas_limit(OUTER_GAS_LIMIT),
         );
 
         let (outer, sandbox) = paired(TracingInspectorConfig::all());
@@ -584,7 +586,7 @@ mod tests {
         // Skip `apply_pre_execution_changes`: it needs a configured SequencerRegistry on
         // REX5+, and KeylessDeploy interception does not require the predeploy bytecode.
         executor.inspector_mut().fuse();
-        executor.evm.ctx.modify_chain(|chain| {
+        executor.evm_mut().ctx.modify_chain(|chain| {
             chain.operator_fee_scalar = Some(U256::ZERO);
             chain.operator_fee_constant = Some(U256::ZERO);
         });

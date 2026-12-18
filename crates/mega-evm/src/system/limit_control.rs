@@ -8,7 +8,7 @@ use alloy_evm::Database;
 use alloy_primitives::{address, Address};
 use revm::state::EvmState;
 
-use crate::{MegaHardforks, MegaSpecId, SystemContractSpec};
+use crate::{MegaSpecId, SystemContractSpec};
 
 /// The address of the `MegaLimitControl` system contract.
 pub const LIMIT_CONTROL_ADDRESS: Address = address!("0x6342000000000000000000000000000000000005");
@@ -25,13 +25,10 @@ pub use mega_system_contracts::limit_control::IMegaLimitControl;
 /// the state changes.
 /// The caller is responsible for committing the returned `EvmState` changes to the database.
 pub fn transact_deploy_limit_control_contract<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     db: &mut DB,
 ) -> Result<Option<EvmState>, DB::Error> {
-    limit_control_spec(hardforks.spec_id(block_timestamp))
-        .map(|s| crate::transact_deploy(db, &s))
-        .transpose()
+    limit_control_spec(spec).map(|s| crate::transact_deploy(db, &s)).transpose()
 }
 
 /// Builds the [`SystemContractSpec`] for the `MegaLimitControl` contract active
@@ -54,9 +51,6 @@ mod tests {
         state::{AccountInfo, Bytecode},
     };
 
-    use crate::{MegaHardfork, MegaHardforkConfig};
-    use alloy_hardforks::ForkCondition;
-
     #[test]
     fn test_limit_control_contract_code_hash_matches() {
         let computed_hash = keccak256(&LIMIT_CONTROL_CODE);
@@ -69,8 +63,7 @@ mod tests {
         let mut state = State::builder().with_database(&mut db).build();
 
         let result =
-            transact_deploy_limit_control_contract(MegaHardforkConfig::default(), 0, &mut state)
-                .unwrap();
+            transact_deploy_limit_control_contract(MegaSpecId::EQUIVALENCE, &mut state).unwrap();
         assert_eq!(result, None);
     }
 
@@ -78,10 +71,10 @@ mod tests {
     fn test_deploy_limit_control_contract_on_fresh_db() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_limit_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_limit_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&LIMIT_CONTROL_ADDRESS).unwrap();
 
         assert!(account.is_touched());
@@ -104,10 +97,10 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_limit_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_limit_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&LIMIT_CONTROL_ADDRESS).unwrap();
 
         assert_eq!(account.info.code_hash, LIMIT_CONTROL_CODE_HASH);
@@ -119,17 +112,15 @@ mod tests {
     fn test_deploy_limit_control_contract_at_later_timestamp() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks =
-            MegaHardforkConfig::default().with(MegaHardfork::Rex4, ForkCondition::Timestamp(50));
 
         assert_eq!(
-            transact_deploy_limit_control_contract(&hardforks, 49, &mut state).unwrap(),
+            transact_deploy_limit_control_contract(MegaSpecId::EQUIVALENCE, &mut state).unwrap(),
             None,
             "should not deploy before Rex4 activation"
         );
 
         let result =
-            transact_deploy_limit_control_contract(&hardforks, 50, &mut state).unwrap().unwrap();
+            transact_deploy_limit_control_contract(MegaSpecId::REX4, &mut state).unwrap().unwrap();
         let account = result.get(&LIMIT_CONTROL_ADDRESS).unwrap();
         assert!(account.is_created());
         assert_eq!(account.info.code_hash, LIMIT_CONTROL_CODE_HASH);
@@ -149,10 +140,10 @@ mod tests {
             },
         );
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result =
-            transact_deploy_limit_control_contract(&hardforks, 0, &mut state).unwrap().unwrap();
+        let result = transact_deploy_limit_control_contract(MegaSpecId::default(), &mut state)
+            .unwrap()
+            .unwrap();
         let account = result.get(&LIMIT_CONTROL_ADDRESS).unwrap();
 
         assert_eq!(account.info.code_hash, LIMIT_CONTROL_CODE_HASH);

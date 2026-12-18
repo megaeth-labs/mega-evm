@@ -70,7 +70,7 @@
 //!
 //! Nested sandbox execution is otherwise invisible to a parent inspector. A
 //! [`SandboxInspector`] attaches through [`crate::MegaContext::set_keyless_sandbox_hook`]
-//! (also forwarded from [`crate::MegaEvm`] and [`crate::MegaBlockExecutor`]): every hook of
+//! (also forwarded from [`crate::MegaEvm`] and `mega_executor::MegaBlockExecutor`): every hook of
 //! revm's `Inspector`, with its `&mut` inputs and override return values, plus a paired
 //! `sandbox_start` / `sandbox_end` lifecycle. Interventions take effect inside the sandbox as they
 //! would on a top-level EVM; a hook that returns `None` from `frame_start`/`call`/`create` and

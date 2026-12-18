@@ -1,0 +1,8 @@
+{
+  "config": {
+    "chainId": 123,
+    "rex5InitialSequencer": "bad",
+    "rex5InitialAdmin": "0x0000000000000000000000000000000000000000",
+    "rex6MinRotationDelay": "not-a-number"
+  }
+}

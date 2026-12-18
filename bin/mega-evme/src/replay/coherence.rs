@@ -24,9 +24,10 @@
 use alloy_primitives::{logs_bloom, Bloom, Bytes, Log, B256};
 use alloy_rpc_types_eth::Header;
 use core::fmt;
+use mega_executor::roots::calculate_raw_transactions_root;
 use op_alloy_consensus::OpReceiptEnvelope;
 
-use super::header::{receipts_root, transactions_root};
+use super::header::receipts_root;
 
 /// Where the endpoint placed a target, as read from its `(block_number,
 /// block_hash)` pair.
@@ -443,7 +444,7 @@ pub(super) fn require_committed_body(
     committed: B256,
     transactions: &[Bytes],
 ) -> Result<(), Incoherence> {
-    let served = transactions_root(transactions);
+    let served = calculate_raw_transactions_root(transactions);
     if served != committed {
         return Err(Incoherence::UncommittedBody { number, block_hash, served, committed });
     }
@@ -888,7 +889,7 @@ mod tests {
     #[test]
     fn test_require_committed_body_accepts_only_the_committed_body() {
         let body = [Bytes::from_static(&[0x7e, 0x01]), Bytes::from_static(&[0x02, 0xc0])];
-        let committed = transactions_root(&body);
+        let committed = calculate_raw_transactions_root(&body);
 
         assert_eq!(require_committed_body(7, HASH_A, committed, &body), Ok(()));
         for served in [vec![body[0].clone()], vec![body[1].clone(), body[0].clone()], vec![]] {
@@ -897,7 +898,7 @@ mod tests {
                 Err(Incoherence::UncommittedBody {
                     number: 7,
                     block_hash: HASH_A,
-                    served: transactions_root(&served),
+                    served: calculate_raw_transactions_root(&served),
                     committed,
                 }),
                 "{served:?}"

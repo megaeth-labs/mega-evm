@@ -625,10 +625,9 @@ where
 
         // Flat predeploys (Oracle, high-precision timestamp Oracle, KeylessDeploy,
         // MegaAccessControl, MegaLimitControl) come from the canonical registry shared
-        // with the block executor. mega-evme runs with a fixed spec, so activations are
-        // resolved via a `FixedHardfork` at timestamp 0, and the bytecode is applied as a
-        // raw state patch (no witness / storage seeding needed for local execution).
-        for contract in flat_system_contract_specs(super::FixedHardfork::new(spec), 0) {
+        // with the block executor. The bytecode is applied as a raw state patch (no witness /
+        // storage seeding needed for local execution).
+        for contract in flat_system_contract_specs(spec) {
             self.set_account_code(contract.address, Bytecode::new_raw(contract.code));
         }
 

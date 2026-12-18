@@ -75,9 +75,12 @@ use mega_evm::{
         DatabaseRef, Inspector,
     },
     sandbox::trace::SandboxTracer,
-    MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaContext, MegaEvmFactory, MegaHaltReason,
-    MegaHardforks, MegaSpecId, MegaTransaction, MegaTransactionExt, MegaTxEnvelope,
+    MegaContext, MegaEvmFactory, MegaHaltReason, MegaSpecId, MegaTransaction, MegaTxEnvelope,
 };
+use mega_executor::{
+    MegaBlockExecutionCtx, MegaBlockExecutorFactory, MegaTransactionExt, TxCommitMeta,
+};
+use mega_hardforks::MegaHardforks;
 use op_alloy_consensus::OpReceiptEnvelope;
 use op_alloy_rpc_types::Transaction;
 use tracing::info;
@@ -175,12 +178,15 @@ pub(super) struct MinedBlockRun<'a, H, I> {
 
 /// A failure that stopped the block before any transaction ran.
 ///
-/// The two arms are kept apart because they are not the same kind of failure:
-/// forking is an endpoint question, while pre-execution changes are the
-/// executor rejecting the block. The driver decides how each is reported.
+/// The arms are kept apart because they are not the same kind of failure:
+/// forking is an endpoint question, while a rejected configuration or rejected
+/// pre-execution changes are the executor's verdict on the block. The driver
+/// decides how each is reported.
 pub(super) enum SetupError {
     /// Forking the parent block's state failed.
     Fork(ReplayError),
+    /// The block environment, limits and schedule do not fit together.
+    Config(ReplayError),
     /// The executor's pre-execution changes failed.
     PreExecution(ReplayError),
 }
@@ -212,6 +218,7 @@ pub(super) trait TargetLifecycle {
     /// it. The transaction borrows the endpoint's answer, hence the lifetime.
     type Tx<'a>: IntoTxEnv<MegaTransaction>
         + RecoveredTx<MegaTxEnvelope>
+        + TxCommitMeta<MegaTxEnvelope>
         + MegaTransactionExt
         + Encodable2718
         + Copy;
@@ -501,7 +508,12 @@ where
         MegaBlockExecutorFactory::new(hardforks, evm_factory, OpAlloyReceiptBuilder::default());
     let mut state = StateBuilder::new().with_database(database).with_bundle_update().build();
     let mut block_executor = block_executor_factory
-        .create_executor_with_inspector(&mut state, block_ctx, evm_env, inspector);
+        .try_create_executor_with_inspector(&mut state, block_ctx, evm_env, inspector)
+        .map_err(|e| {
+            SetupError::Config(ReplayError::Other(format!(
+                "invalid block executor configuration: {e}"
+            )))
+        })?;
     // The executor is always built holding the driver's inspector, but only a
     // driver that has something to inspect pays for the inspected execution
     // path. Set before the pre-execution changes so the whole block, system
@@ -767,11 +779,12 @@ mod tests {
     use alloy_rpc_types_eth::Block;
     use clap::Parser;
     use mega_evm::revm::inspector::NoOpInspector;
+    use mega_executor::{spec_id_at, ChainConfig};
 
     use super::*;
     use crate::{
-        common::{cfg_env, OpProvider, RpcArgs},
-        replay::{get_hardfork_config, world, ReplayHardforks},
+        common::{ExitCode, OpProvider, RpcArgs},
+        replay::{world, ReplayHardforks},
     };
 
     /// The transaction the committed offline capture can replay.
@@ -878,19 +891,20 @@ mod tests {
         body.push(target);
         let targets = HashSet::from([body.len() - 1]);
 
-        let chain_id = 4326;
-        let chain = get_hardfork_config(chain_id);
-        let hardforks = ReplayHardforks::Chain(&chain);
-        let spec = hardforks.spec_id(block.header.timestamp());
-        let block_env = world::retrieve_block_env(block).expect("the header builds a block env");
+        let chain = ChainConfig::from_chain_id(4326);
+        let hardforks = ReplayHardforks::Chain(&chain.hardforks);
+        let spec = spec_id_at(&hardforks, block.header.timestamp());
+        let evm_env =
+            world::retrieve_block_env(block, &chain, spec).expect("the header builds a block env");
+        let block_ctx =
+            world::block_ctx(&hardforks, block, parent.hash()).expect("a fork is active");
         let run = execute_until_targets(
             provider,
             MinedBlockRun {
                 hardforks,
                 external_envs: EvmeExternalEnvs::new(),
-                block_ctx: world::block_ctx(&hardforks, block, parent.hash())
-                    .expect("a fork is active"),
-                evm_env: EvmEnv::new(cfg_env(chain_id, spec), block_env),
+                block_ctx,
+                evm_env,
                 inspector: NoOpInspector,
                 fork_block: BLOCK - 1,
                 identity: BlockIdentity {
@@ -919,6 +933,62 @@ mod tests {
         match targets.pop() {
             Some(TargetHarvest::Receipt(target)) => *target,
             _ => panic!("the target must have a receipt"),
+        }
+    }
+
+    /// A block whose environment does not fit the schedule stops before any
+    /// transaction runs, as an execution-class setup error rather than a panic.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_a_configuration_the_executor_rejects_is_a_setup_error() {
+        let provider = offline_provider(&capture()).await;
+        let (block, parent) = target_block(&provider).await;
+        let chain = ChainConfig::from_chain_id(4326);
+        let hardforks = ReplayHardforks::Chain(&chain.hardforks);
+        let spec = spec_id_at(&hardforks, block.header.timestamp());
+        let evm_env =
+            world::retrieve_block_env(&block, &chain, spec).expect("the header builds a block env");
+        let block_ctx =
+            world::block_ctx(&hardforks, &block, parent.hash()).expect("a fork is active");
+        let mut other_gas_limit = block_ctx.clone();
+        other_gas_limit.block_limits =
+            block_ctx.block_limits.with_block_gas_limit(block.header.gas_limit() + 1);
+        let other_spec = if spec == MegaSpecId::REX6 { MegaSpecId::REX5 } else { MegaSpecId::REX6 };
+        let spec_env = world::retrieve_block_env(&block, &chain, other_spec)
+            .expect("the header builds a block env");
+        let body = [BodyEntry::Listed(TARGET)];
+        let targets = HashSet::from([0]);
+
+        for (evm_env, block_ctx, expected) in [
+            (evm_env, other_gas_limit, "is not the block gas limit"),
+            (spec_env, block_ctx, "is not the scheduled spec"),
+        ] {
+            let run = execute_until_targets(
+                &provider,
+                MinedBlockRun {
+                    hardforks: hardforks.clone(),
+                    external_envs: EvmeExternalEnvs::new(),
+                    block_ctx,
+                    evm_env,
+                    inspector: NoOpInspector,
+                    fork_block: BLOCK - 1,
+                    identity: BlockIdentity {
+                        number: BLOCK,
+                        timestamp: block.header.timestamp(),
+                        hash: block.hash(),
+                    },
+                    body: &body,
+                    body_len: block.transactions.len(),
+                    targets: &targets,
+                },
+                &mut ReceiptsOnly,
+            )
+            .await;
+
+            let Err(SetupError::Config(error)) = run else {
+                panic!("a configuration the executor rejects must be a setup error")
+            };
+            assert!(error.to_string().contains(expected), "{error}");
+            assert_eq!(ExitCode::from_evme_error(&error), ExitCode::ExecutionError);
         }
     }
 

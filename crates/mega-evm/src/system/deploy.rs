@@ -24,7 +24,7 @@ use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use revm::state::{Account, Bytecode, EvmState, EvmStorageSlot, TransactionId};
 use std::vec::Vec;
 
-use crate::{MegaHardforks, MegaSpecId};
+use crate::MegaSpecId;
 
 /// Declarative description of a single system-contract deployment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,9 +127,9 @@ pub fn transact_deploy<DB: Database>(
     Ok(EvmState::from_iter([(spec.address, revm_acc)]))
 }
 
-/// Returns the deploy descriptors for the "flat" system contracts active at the
-/// given block timestamp, in deploy order: Oracle, high-precision timestamp
-/// Oracle, `KeylessDeploy`, `MegaAccessControl`, `MegaLimitControl`.
+/// Returns the deploy descriptors for the "flat" system contracts active under
+/// `spec`, in deploy order: Oracle, high-precision timestamp Oracle,
+/// `KeylessDeploy`, `MegaAccessControl`, `MegaLimitControl`.
 ///
 /// This is the canonical, single-source-of-truth list both the block executor
 /// and `mega-evme` iterate to materialize predeploys, instead of each hardcoding
@@ -139,18 +139,7 @@ pub fn transact_deploy<DB: Database>(
 /// from chain-config parameters, guards against overwriting foreign state, and is
 /// paired with a pre-block `applyPendingChanges` system call — see
 /// [`transact_deploy_sequencer_registry`](crate::transact_deploy_sequencer_registry).
-pub fn flat_system_contract_specs(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
-) -> Vec<SystemContractSpec> {
-    flat_system_contract_specs_for(hardforks.spec_id(block_timestamp))
-}
-
-/// [`flat_system_contract_specs`] against an already-resolved spec.
-///
-/// The block executor resolves the spec once per block and calls this directly; the public
-/// wrapper above resolves it for callers that hold a hardfork config.
-pub(crate) fn flat_system_contract_specs_for(spec: MegaSpecId) -> Vec<SystemContractSpec> {
+pub fn flat_system_contract_specs(spec: MegaSpecId) -> Vec<SystemContractSpec> {
     // Compose the per-contract spec builders (each its own single source of gate
     // + bytecode-version selection). `None` entries (inactive contracts) drop out.
     [
@@ -169,11 +158,9 @@ pub(crate) fn flat_system_contract_specs_for(spec: MegaSpecId) -> Vec<SystemCont
 mod tests {
     use super::*;
     use crate::{
-        MegaHardfork, MegaHardforkConfig, HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS,
-        ORACLE_CONTRACT_ADDRESS, ORACLE_CONTRACT_CODE_HASH, ORACLE_CONTRACT_CODE_HASH_REX2,
-        ORACLE_CONTRACT_CODE_HASH_REX5,
+        HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS, ORACLE_CONTRACT_ADDRESS,
+        ORACLE_CONTRACT_CODE_HASH, ORACLE_CONTRACT_CODE_HASH_REX2, ORACLE_CONTRACT_CODE_HASH_REX5,
     };
-    use alloy_hardforks::ForkCondition;
     use alloy_primitives::address;
     use revm::{
         database::{InMemoryDB, State},
@@ -299,16 +286,12 @@ mod tests {
 
     #[test]
     fn test_registry_empty_before_mini_rex() {
-        // MiniRex activates at timestamp 100; nothing is active before it.
-        let hf = MegaHardforkConfig::default()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(100));
-        assert!(flat_system_contract_specs(&hf, 99).is_empty());
+        assert!(flat_system_contract_specs(MegaSpecId::EQUIVALENCE).is_empty());
     }
 
     #[test]
     fn test_registry_grows_with_hardforks_and_picks_oracle_version() {
-        let hf = MegaHardforkConfig::default().with_all_activated();
-        let specs = flat_system_contract_specs(&hf, 0);
+        let specs = flat_system_contract_specs(MegaSpecId::default());
         // Rex5 active → all five flat contracts, in deploy order, Oracle first.
         assert_eq!(specs.len(), 5);
         assert_eq!(specs[0].address, ORACLE_CONTRACT_ADDRESS);
@@ -324,18 +307,12 @@ mod tests {
     /// them their read-only witness entries — a replay-observable change on frozen history.
     #[test]
     fn test_registry_survives_mainnet_rollback_window() {
-        let hf = crate::mainnet_hardforks();
-        let ForkCondition::Timestamp(ts) = hf.mega_fork_activation(MegaHardfork::MiniRex1) else {
-            panic!("mainnet must schedule MiniRex1 by timestamp");
-        };
-
-        let spec = hf.spec_id(ts);
-        assert_eq!(spec, crate::MegaSpecId::MINI_REX_1);
-        assert_eq!(spec.behavior(), crate::MegaSpecId::EQUIVALENCE);
+        let spec = MegaSpecId::MINI_REX_1;
+        assert_eq!(spec.behavior(), MegaSpecId::EQUIVALENCE);
 
         // The single scheduled spec keeps setup via position comparison even while its
         // behavior projects back to EQUIVALENCE.
-        let specs = flat_system_contract_specs(&hf, ts);
+        let specs = flat_system_contract_specs(spec);
         assert_eq!(
             addrs(&specs),
             [ORACLE_CONTRACT_ADDRESS, HIGH_PRECISION_TIMESTAMP_ORACLE_ADDRESS]
@@ -345,21 +322,12 @@ mod tests {
         assert!(specs[0].force_create_on_upgrade);
     }
 
-    /// A config that schedules Rex6 without Rex5 must still materialize every lower-spec
-    /// predeploy, at the Rex5 Oracle version. Under per-fork gating none of them deployed.
+    /// A config that schedules Rex6 without Rex5 resolves to `REX6`, which must still
+    /// materialize every lower-spec predeploy, at the Rex5 Oracle version. Under per-fork gating
+    /// none of them deployed.
     #[test]
     fn test_registry_complete_on_partial_ladder() {
-        let hf = MegaHardforkConfig::new()
-            .with(MegaHardfork::Rex5, ForkCondition::Never)
-            .with(MegaHardfork::Rex6, ForkCondition::Timestamp(0));
-
-        assert_eq!(
-            hf.mega_fork_activation(MegaHardfork::MiniRex),
-            ForkCondition::Never,
-            "no lower fork is scheduled"
-        );
-
-        let specs = flat_system_contract_specs(&hf, 0);
+        let specs = flat_system_contract_specs(MegaSpecId::REX6);
         assert_eq!(specs.len(), 5, "the partial ladder must still deploy all five flat contracts");
         assert_eq!(specs[0].address, ORACLE_CONTRACT_ADDRESS);
         assert_eq!(specs[0].code_hash, ORACLE_CONTRACT_CODE_HASH_REX5);
@@ -370,18 +338,13 @@ mod tests {
     fn test_registry_oracle_version_by_spec() {
         // Only MiniRex active: Oracle v1.0.0, force-created on upgrade (pre-Rex5),
         // and just Oracle + high-precision Oracle.
-        let mini =
-            MegaHardforkConfig::default().with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0));
-        let mini = flat_system_contract_specs(&mini, 0);
+        let mini = flat_system_contract_specs(MegaSpecId::MINI_REX);
         assert_eq!(mini.len(), 2);
         assert_eq!(mini[0].code_hash, ORACLE_CONTRACT_CODE_HASH);
         assert!(mini[0].force_create_on_upgrade);
 
         // Rex2 active but not Rex5: Oracle v1.1.0, still force-created on upgrade.
-        let rex2 = MegaHardforkConfig::default()
-            .with(MegaHardfork::MiniRex, ForkCondition::Timestamp(0))
-            .with(MegaHardfork::Rex2, ForkCondition::Timestamp(0));
-        let rex2 = flat_system_contract_specs(&rex2, 0);
+        let rex2 = flat_system_contract_specs(MegaSpecId::REX2);
         assert_eq!(rex2[0].code_hash, ORACLE_CONTRACT_CODE_HASH_REX2);
         assert!(rex2[0].force_create_on_upgrade);
     }

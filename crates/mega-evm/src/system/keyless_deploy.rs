@@ -21,7 +21,7 @@ use alloy_evm::Database;
 use alloy_primitives::{address, Address};
 use revm::state::EvmState;
 
-use crate::{MegaHardforks, MegaSpecId, SystemContractSpec};
+use crate::{MegaSpecId, SystemContractSpec};
 
 // Re-export error types and transaction functions from sandbox
 pub use crate::sandbox::{
@@ -44,13 +44,10 @@ pub use mega_system_contracts::keyless_deploy::IKeylessDeploy;
 /// state changes. Note that the database `db` is not modified in this function. The caller is
 /// responsible to commit the changes to database.
 pub fn transact_deploy_keyless_deploy_contract<DB: Database>(
-    hardforks: impl MegaHardforks,
-    block_timestamp: u64,
+    spec: MegaSpecId,
     db: &mut DB,
 ) -> Result<Option<EvmState>, DB::Error> {
-    keyless_deploy_spec(hardforks.spec_id(block_timestamp))
-        .map(|s| crate::transact_deploy(db, &s))
-        .transpose()
+    keyless_deploy_spec(spec).map(|s| crate::transact_deploy(db, &s)).transpose()
 }
 
 /// Builds the [`SystemContractSpec`] for the keyless-deploy contract active under
@@ -71,7 +68,6 @@ pub(crate) fn keyless_deploy_spec(spec: MegaSpecId) -> Option<SystemContractSpec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MegaHardforkConfig;
     use revm::{
         database::{InMemoryDB, State},
         state::{AccountInfo, Bytecode},
@@ -81,9 +77,8 @@ mod tests {
     fn test_deploy_keyless_deploy_contract_on_fresh_db() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result = transact_deploy_keyless_deploy_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_keyless_deploy_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -113,9 +108,8 @@ mod tests {
         );
 
         let mut state = State::builder().with_database(&mut db).build();
-        let hardforks = MegaHardforkConfig::default().with_all_activated();
 
-        let result = transact_deploy_keyless_deploy_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_keyless_deploy_contract(MegaSpecId::default(), &mut state)
             .expect("Deployment should succeed")
             .expect("Should return state");
 
@@ -132,10 +126,8 @@ mod tests {
     fn test_deploy_keyless_deploy_contract_requires_rex2() {
         let mut db = InMemoryDB::default();
         let mut state = State::builder().with_database(&mut db).build();
-        // A complete ladder topping out at Rex1: Rex2 is genuinely not reached.
-        let hardforks = MegaHardforkConfig::default().with_all_activated_through(MegaSpecId::REX1);
 
-        let result = transact_deploy_keyless_deploy_contract(&hardforks, 0, &mut state)
+        let result = transact_deploy_keyless_deploy_contract(MegaSpecId::REX1, &mut state)
             .expect("Should succeed");
         assert_eq!(result, None, "should not deploy before Rex2 activation");
     }

@@ -215,6 +215,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/scripts"
           cp .github/scripts/bench_paired.sh "$RUNNER_TEMP/scripts/"
           chmod +x "$RUNNER_TEMP/scripts/bench_paired.sh"
+          # The workspace package that owns a bench target, resolved at whichever commit is
+          # checked out (a target can move between crates).
+          cat > "$RUNNER_TEMP/scripts/bench_package.sh" <<'EOF'
+          bench_package() {
+            cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg t "$1" '.packages[] | select(any(.targets[]; .name == $t and (.kind | index("bench")))) | .name'
+          }
+          EOF
 
       # Fetch the PR head commit by its pull ref, which GitHub keeps in the base
       # repo for fork PRs and even after the source branch is deleted (merged
@@ -242,9 +250,12 @@ jobs:
       # (or working-tree checkout) cannot disturb it.
       - name: Build feature bench binary
         run: |
+          source "$RUNNER_TEMP/scripts/bench_package.sh"
           git checkout --quiet ${{ needs.prepare.outputs.feature_sha }}
           git submodule update --init --recursive
-          bin=$(cargo bench --no-run -p mega-evm --bench ${{ matrix.target }} --message-format=json \
+          pkg=$(bench_package ${{ matrix.target }})
+          test -n "$pkg" || { echo "no package owns bench target '${{ matrix.target }}'"; exit 1; }
+          bin=$(cargo bench --no-run -p "$pkg" --bench ${{ matrix.target }} --message-format=json \
             | jq -r 'select(.reason=="compiler-artifact" and .target.name=="${{ matrix.target }}" and (.target.kind|index("bench")) and .executable!=null) | .executable' \
             | tail -1)
           test -n "$bin" || { echo "could not locate feature bench binary"; exit 1; }
@@ -261,13 +272,15 @@ jobs:
             echo "A/A self-check: baseline binary = feature binary"
             exit 0
           fi
+          source "$RUNNER_TEMP/scripts/bench_package.sh"
           git checkout --quiet ${{ needs.prepare.outputs.baseline_sha }}
           git submodule update --init --recursive
-          if ! grep -q 'name = "${{ matrix.target }}"' crates/mega-evm/Cargo.toml; then
+          pkg=$(bench_package ${{ matrix.target }})
+          if [ -z "$pkg" ]; then
             echo "target '${{ matrix.target }}' absent at baseline commit — feature-only"
             exit 0
           fi
-          bin=$(cargo bench --no-run -p mega-evm --bench ${{ matrix.target }} --message-format=json \
+          bin=$(cargo bench --no-run -p "$pkg" --bench ${{ matrix.target }} --message-format=json \
             | jq -r 'select(.reason=="compiler-artifact" and .target.name=="${{ matrix.target }}" and (.target.kind|index("bench")) and .executable!=null) | .executable' \
             | tail -1)
           test -n "$bin" || { echo "could not locate baseline bench binary"; exit 1; }

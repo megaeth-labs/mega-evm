@@ -6,9 +6,8 @@
 //! the gas used, the blob gas used, and the EIP-7685 requests.
 //!
 //! The header's transactions root is not one of them: it is checked first, as
-//! endpoint coherence ([`super::coherence::require_committed_body`] over
-//! [`transactions_root`]), and the execution outputs are compared only for a
-//! body the header commits to.
+//! endpoint coherence ([`super::coherence::require_committed_body`]), and the
+//! execution outputs are compared only for a body the header commits to.
 //!
 //! The header compared against is the one the replay already authenticated: its
 //! hash is recomputed from its own fields before anything reads it, and it links
@@ -27,9 +26,13 @@
 //! body did not execute in full has no summary; that is reported as an
 //! unavailable verdict, never as a mismatch.
 
-use alloy_consensus::{proofs::ordered_trie_root_with_encoder, BlockHeader, TxReceipt};
+use alloy_consensus::{proofs::ordered_trie_root_with_encoder, BlockHeader};
 use alloy_eips::{eip7685::Requests, Encodable2718};
-use alloy_primitives::{Bloom, Bytes, B256};
+use alloy_primitives::{Bloom, B256};
+use mega_executor::{
+    roots::{calculate_logs_bloom, calculate_receipt_root},
+    ChainConfig,
+};
 use op_alloy_consensus::OpReceiptEnvelope;
 use serde::Serialize;
 
@@ -42,9 +45,9 @@ use super::{
 /// carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BlockSummary {
-    /// Root of the ordered trie over the produced receipts' EIP-2718 encodings.
+    /// Receipts root of the produced receipts, as the node commits to it.
     pub receipts_root: B256,
-    /// Union of every produced receipt's bloom.
+    /// Bloom of every produced log.
     pub logs_bloom: Bloom,
     /// Gas the block used, as the block executor accounted it.
     pub gas_used: u64,
@@ -55,9 +58,16 @@ pub(super) struct BlockSummary {
 }
 
 impl BlockSummary {
-    /// Summarize a block the replay executed in full.
-    pub(super) fn of(block: &WholeBlock) -> Self {
-        Self::new(&block.receipts, block.gas_used, block.blob_gas_used, block.requests.clone())
+    /// Summarize a block at `timestamp` that the replay executed in full.
+    pub(super) fn of(block: &WholeBlock, chain: &ChainConfig, timestamp: u64) -> Self {
+        Self::new(
+            &block.receipts,
+            chain,
+            timestamp,
+            block.gas_used,
+            block.blob_gas_used,
+            block.requests.clone(),
+        )
     }
 
     /// Summarize a block whose body lists no transaction.
@@ -68,19 +78,27 @@ impl BlockSummary {
     /// transactions commits to the empty receipts root, an empty bloom and zero
     /// gas whatever the pre-block system calls did.
     pub(super) fn of_empty_body() -> Self {
-        Self::new(&[], 0, 0, Requests::default())
+        Self {
+            receipts_root: alloy_consensus::EMPTY_ROOT_HASH,
+            logs_bloom: Bloom::ZERO,
+            gas_used: 0,
+            blob_gas_used: 0,
+            requests: Requests::default(),
+        }
     }
 
-    /// Summarize a block from what the block executor produced for it.
+    /// Summarize a block at `timestamp` from what the block executor produced for it.
     fn new(
         receipts: &[OpReceiptEnvelope],
+        chain: &ChainConfig,
+        timestamp: u64,
         gas_used: u64,
         blob_gas_used: u64,
         requests: Requests,
     ) -> Self {
         Self {
-            receipts_root: receipts_root(receipts),
-            logs_bloom: logs_bloom(receipts),
+            receipts_root: calculate_receipt_root(receipts, chain, timestamp),
+            logs_bloom: calculate_logs_bloom(receipts),
             gas_used,
             blob_gas_used,
             requests,
@@ -88,24 +106,11 @@ impl BlockSummary {
     }
 }
 
-/// Root of the ordered trie over the transactions' EIP-2718 encodings, in body
-/// order — the value a header's `transactionsRoot` commits to.
-pub(super) fn transactions_root(raw_transactions: &[Bytes]) -> B256 {
-    ordered_trie_root_with_encoder(raw_transactions, |raw, buf| buf.extend_from_slice(raw))
-}
-
-/// Root of the ordered trie over the receipts' EIP-2718 encodings — the value a
-/// header's `receiptsRoot` commits to.
+/// Root of the ordered trie over the receipts' EIP-2718 encodings as served,
+/// each with the bloom it carries — the value a header's `receiptsRoot` commits
+/// to when the receipts are authentic.
 pub(super) fn receipts_root(receipts: &[OpReceiptEnvelope]) -> B256 {
     ordered_trie_root_with_encoder(receipts, |receipt, buf| receipt.encode_2718(buf))
-}
-
-/// Union of the receipts' blooms — the value a header's `logsBloom` commits to.
-fn logs_bloom(receipts: &[OpReceiptEnvelope]) -> Bloom {
-    receipts.iter().fold(Bloom::ZERO, |mut bloom, receipt| {
-        bloom |= receipt.bloom();
-        bloom
-    })
 }
 
 /// The verdict for one verified block, in the same three wire shapes as a
@@ -214,9 +219,12 @@ pub(super) fn compare<H: BlockHeader>(header: &H, summary: &BlockSummary) -> Blo
 
 #[cfg(test)]
 mod tests {
-    use alloy_consensus::{Eip658Value, Header, Receipt, ReceiptWithBloom, EMPTY_ROOT_HASH};
+    use alloy_consensus::{
+        Eip658Value, Header, Receipt, ReceiptWithBloom, TxReceipt, EMPTY_ROOT_HASH,
+    };
     use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
-    use alloy_primitives::{address, b256, bytes, Log, LogData};
+    use alloy_primitives::{address, b256, bytes, Bytes, Log, LogData};
+    use mega_executor::roots::calculate_raw_transactions_root;
     use op_alloy_consensus::{OpDepositReceipt, OpDepositReceiptWithBloom};
 
     use super::*;
@@ -252,7 +260,7 @@ mod tests {
     /// Two transactions, a deposit and a call emitting one log.
     fn summary() -> BlockSummary {
         let receipts = [deposit_receipt(40_000), receipt(61_000, vec![log()])];
-        BlockSummary::new(&receipts, 61_000, 0, Requests::default())
+        BlockSummary::new(&receipts, &ChainConfig::mainnet(), 0, 61_000, 0, Requests::default())
     }
 
     /// A header that commits to exactly what `summary` holds, with an
@@ -278,8 +286,11 @@ mod tests {
     fn test_summary_of_an_empty_body_commits_to_the_empty_roots() {
         let summary = BlockSummary::of_empty_body();
 
-        assert_eq!(summary, BlockSummary::new(&[], 0, 0, Requests::default()));
-        assert_eq!(transactions_root(&[]), EMPTY_ROOT_HASH);
+        assert_eq!(
+            summary,
+            BlockSummary::new(&[], &ChainConfig::mainnet(), 0, 0, 0, Requests::default())
+        );
+        assert_eq!(calculate_raw_transactions_root::<Bytes>(&[]), EMPTY_ROOT_HASH);
         assert_eq!(summary.receipts_root, EMPTY_ROOT_HASH);
         assert_eq!(summary.gas_used, 0);
         assert_eq!(summary.blob_gas_used, 0);
@@ -292,7 +303,14 @@ mod tests {
     #[test]
     fn test_summary_uses_the_consensus_encodings() {
         let receipts = [deposit_receipt(40_000), receipt(61_000, vec![log()])];
-        let summary = BlockSummary::new(&receipts, 61_000, 0, Requests::default());
+        let summary = BlockSummary::new(
+            &receipts,
+            &ChainConfig::mainnet(),
+            0,
+            61_000,
+            0,
+            Requests::default(),
+        );
 
         assert_eq!(
             summary.receipts_root,
@@ -309,11 +327,11 @@ mod tests {
         let raw = [bytes!("7e01"), bytes!("02c0")];
 
         let expected = ordered_trie_root_with_encoder(&raw, |raw, buf| buf.extend_from_slice(raw));
-        assert_eq!(transactions_root(&raw), expected);
-        assert_ne!(transactions_root(&raw), EMPTY_ROOT_HASH);
+        assert_eq!(calculate_raw_transactions_root(&raw), expected);
+        assert_ne!(calculate_raw_transactions_root(&raw), EMPTY_ROOT_HASH);
         assert_ne!(
-            transactions_root(&[bytes!("02c0"), bytes!("7e01")]),
-            transactions_root(&raw),
+            calculate_raw_transactions_root(&[bytes!("02c0"), bytes!("7e01")]),
+            calculate_raw_transactions_root(&raw),
             "order is committed"
         );
     }
@@ -348,6 +366,8 @@ mod tests {
         let header = header_for(&summary);
         let diverged = BlockSummary::new(
             &[deposit_receipt(40_000), receipt(62_000, vec![log()])],
+            &ChainConfig::mainnet(),
+            0,
             62_000,
             0,
             Requests::default(),

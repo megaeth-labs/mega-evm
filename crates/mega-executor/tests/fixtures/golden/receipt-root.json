@@ -1,0 +1,40 @@
+{
+  "genesis": {
+    "config": {
+      "chainId": 123,
+      "bedrockBlock": 0,
+      "regolithTime": 10,
+      "canyonTime": 20
+    }
+  },
+  "receipts": [
+    {
+      "type": "0x7e",
+      "status": true,
+      "cumulative_gas_used": 21000,
+      "logs": [],
+      "deposit_nonce": 7,
+      "deposit_receipt_version": null
+    },
+    {
+      "type": "0x2",
+      "status": true,
+      "cumulative_gas_used": 42000,
+      "logs": []
+    }
+  ],
+  "cases": [
+    {
+      "timestamp": 9,
+      "expected_receipts_root": "0x234ad74ced0f2a4bbd825aaf02127d7d33d48c7c1f974ce503667eacb7270c9e"
+    },
+    {
+      "timestamp": 10,
+      "expected_receipts_root": "0x0adad312560c3befe31ff98b723b8b0ee04968789aa936cea0477cf0ba480c5f"
+    },
+    {
+      "timestamp": 20,
+      "expected_receipts_root": "0x234ad74ced0f2a4bbd825aaf02127d7d33d48c7c1f974ce503667eacb7270c9e"
+    }
+  ]
+}

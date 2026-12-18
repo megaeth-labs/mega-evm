@@ -1,0 +1,132 @@
+[package]
+name = "mega-executor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "MegaETH block execution: fork-to-spec mapping, block executor, and block-level limits"
+
+[lints]
+workspace = true
+
+[dependencies]
+# alloy
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-evm = { workspace = true, optional = true }
+alloy-op-evm = { workspace = true, optional = true }
+alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+op-alloy-consensus.workspace = true
+op-alloy-flz = { workspace = true, optional = true }
+op-revm = { workspace = true, optional = true }
+
+# revm
+revm = { workspace = true, optional = true }
+
+# megaeth
+mega-evm = { workspace = true, optional = true }
+mega-hardforks.workspace = true
+
+# misc
+auto_impl = { workspace = true, optional = true }
+delegate = { workspace = true, optional = true }
+derive_more = { workspace = true, features = ["as_ref", "deref", "deref_mut"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, features = ["alloc"], optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+alloy-consensus = { workspace = true, features = ["serde"] }
+alloy-hardforks.workspace = true
+alloy-primitives = { workspace = true, features = ["serde"] }
+alloy-sol-types.workspace = true
+# CodSpeed drop-in: `codspeed-criterion-compat` re-exports criterion's API, so
+# `use criterion::...` in the benches is unchanged. Under a normal `cargo bench`
+# it behaves exactly like criterion; under `cargo codspeed` it runs each bench
+# once under valgrind and reports layout-insensitive instruction counts.
+criterion = { package = "codspeed-criterion-compat", version = "5.0.1", default-features = false, features = ["cargo_bench_support", "html_reports", "plotters"] }
+mega-evm = { workspace = true, features = ["default", "inspectors", "test-utils"] }
+mega-executor = { path = ".", default-features = false, features = ["test-utils"] }
+mega-system-contracts.workspace = true
+op-alloy-consensus = { workspace = true, features = ["serde"] }
+rand = { workspace = true, features = ["thread_rng"] }
+revm-inspectors = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["alloc"] }
+
+[features]
+default = ["evm"]
+std = [
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-primitives/std",
+    "alloy-rlp/std",
+    "mega-evm?/std",
+    "mega-hardforks/std",
+    "op-alloy-consensus/std",
+    "serde?/std",
+    "serde_json?/std",
+    "thiserror/std",
+]
+serde = ["dep:serde", "alloy-primitives/serde"]
+genesis = ["serde", "dep:serde_json"]
+test-utils = []
+evm = [
+    "dep:alloy-evm",
+    "dep:alloy-op-evm",
+    "dep:auto_impl",
+    "dep:delegate",
+    "dep:derive_more",
+    "dep:mega-evm",
+    "dep:op-alloy-flz",
+    "dep:op-revm",
+    "dep:revm",
+]
+
+[[bench]]
+name = "block_bench"
+harness = false
+required-features = ["evm"]
+
+[[bench]]
+name = "enriched_tx"
+harness = false
+required-features = ["evm"]
+
+[[test]]
+name = "block_executor"
+path = "tests/block_executor/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "mini_rex"
+path = "tests/mini_rex/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "mutation"
+path = "tests/mutation/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex2"
+path = "tests/rex2/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex4"
+path = "tests/rex4/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex5"
+path = "tests/rex5/main.rs"
+required-features = ["evm"]
+
+[[test]]
+name = "rex6"
+path = "tests/rex6/main.rs"
+required-features = ["evm"]
