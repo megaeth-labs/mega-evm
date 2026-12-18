@@ -181,10 +181,50 @@ pub enum ExecutorConfigError {
     },
 }
 
+/// Classification of a [`SequencerRegistryValidationError`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SequencerRegistryErrorKind {
+    /// A hardfork requiring `SequencerRegistry` bootstrap or upgrade parameters is active, but
+    /// those parameters were not configured on the hardfork schedule.
+    MissingConfig,
+    /// The pre-block `applyPendingChanges()` system call failed before producing an execution
+    /// result (for example, an EVM execution error or a storage/SALT lookup error surfaced as
+    /// `EVMError::Custom`).
+    SystemCallFailed,
+    /// The pre-block `applyPendingChanges()` system call executed but reverted or halted.
+    SystemCallReverted,
+    /// The on-chain `SequencerRegistry` state or bootstrap seed violated a pre-block validation
+    /// invariant (such as an unexpected code hash, missing contract account, or zero system
+    /// address).
+    Validation,
+}
+
 /// The `SequencerRegistry` rejected a block's setup.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct SequencerRegistryValidationError(pub String);
+#[error("{message}")]
+pub struct SequencerRegistryValidationError {
+    kind: SequencerRegistryErrorKind,
+    message: String,
+}
+
+impl SequencerRegistryValidationError {
+    /// Creates a new `SequencerRegistry` validation error with the given classification and
+    /// message.
+    pub fn new(kind: SequencerRegistryErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+
+    /// Returns the structured classification of this failure.
+    pub const fn kind(&self) -> SequencerRegistryErrorKind {
+        self.kind
+    }
+
+    /// Returns the human-readable error detail.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
 
 /// Error type for additional reasons of an invalid transaction. If one transaction is invalid, it
 /// will never be able to be included in a block and should be discarded.
@@ -536,6 +576,35 @@ mod tests {
         ];
         for error in block_errors {
             assert!(error.as_invalid_tx_err().is_none(), "no counterpart for {error}");
+        }
+    }
+
+    #[test]
+    fn test_sequencer_registry_validation_error_kinds_and_display() {
+        let cases = [
+            (
+                SequencerRegistryErrorKind::MissingConfig,
+                "Rex5 active but SequencerRegistryConfig not configured",
+            ),
+            (
+                SequencerRegistryErrorKind::SystemCallFailed,
+                "SequencerRegistry applyPendingChanges() system call failed: custom error",
+            ),
+            (
+                SequencerRegistryErrorKind::SystemCallReverted,
+                "SequencerRegistry applyPendingChanges() reverted or halted",
+            ),
+            (
+                SequencerRegistryErrorKind::Validation,
+                "SequencerRegistry deployed but _currentSystemAddress is zero",
+            ),
+        ];
+
+        for (kind, message) in cases {
+            let err = SequencerRegistryValidationError::new(kind, message);
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.message(), message);
+            assert_eq!(alloc::string::ToString::to_string(&err), message);
         }
     }
 }

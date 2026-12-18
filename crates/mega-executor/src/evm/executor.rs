@@ -22,7 +22,7 @@ use revm::{context::result::ResultAndState, database::State, handler::EvmTr, Ins
 
 use crate::{
     config::unsupported_op_fork, BlockLimiter, BlockTxOutcome, ExecutorConfigError,
-    MegaBlockExecutionCtx, MegaSystemCallOutcome, MegaTransactionExt,
+    MegaBlockExecutionCtx, MegaSystemCallOutcome, MegaTransactionExt, SequencerRegistryErrorKind,
     SequencerRegistryValidationError, StateChangePostBlockSource, StateChangePreBlockSource,
     StateChangeSource, TxCommitMeta, TxParts,
 };
@@ -342,8 +342,9 @@ where
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
             let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
-                BlockValidationError::other(SequencerRegistryValidationError(
-                    "Rex5 active but SequencerRegistryConfig not configured".into(),
+                BlockValidationError::other(SequencerRegistryValidationError::new(
+                    SequencerRegistryErrorKind::MissingConfig,
+                    "Rex5 active but SequencerRegistryConfig not configured",
                 ))
             })?;
             let seed = SequencerRegistrySeed {
@@ -392,7 +393,7 @@ where
             });
             if due {
                 let ResultAndState { state, .. } = transact_apply_pending_changes(&mut self.evm)
-                    .map_err(sequencer_registry_error)?;
+                    .map_err(apply_pending_changes_error)?;
                 outcomes.push(MegaSystemCallOutcome {
                     source: StateChangeSource::Transaction(0),
                     state,
@@ -421,6 +422,13 @@ where
         seed: &SequencerRegistrySeed,
         outcomes: &mut Vec<MegaSystemCallOutcome>,
     ) -> Result<(), BlockExecutionError> {
+        if setup_spec.reaches(MegaSpecId::REX6) && seed.min_rotation_delay.is_none() {
+            return Err(BlockValidationError::other(SequencerRegistryValidationError::new(
+                SequencerRegistryErrorKind::MissingConfig,
+                "Rex6 active but SequencerRegistryRex6Config not configured",
+            ))
+            .into());
+        }
         let result_and_state =
             transact_deploy_sequencer_registry(setup_spec, block_number, seed, self.evm.db_mut())
                 .map_err(sequencer_registry_error)?;
@@ -592,7 +600,7 @@ where
             .transpose()
             .map_err(BlockExecutionError::other)?;
 
-        let hash = recovered.tx().trie_hash();
+        let hash = tx.tx_hash;
         let inner = self
             .evm
             .execute_transaction(tx_env)
@@ -772,8 +780,28 @@ where
         SequencerRegistryError::Database(e) => {
             BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
         }
+        SequencerRegistryError::Validation(message) => BlockValidationError::other(
+            SequencerRegistryValidationError::new(SequencerRegistryErrorKind::Validation, message),
+        )
+        .into(),
+    }
+}
+
+fn apply_pending_changes_error<E>(err: SequencerRegistryError<E>) -> BlockExecutionError
+where
+    E: Into<Box<dyn core::error::Error + Send + Sync>>,
+{
+    match err {
+        SequencerRegistryError::Database(e) => {
+            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
+        }
         SequencerRegistryError::Validation(message) => {
-            BlockValidationError::other(SequencerRegistryValidationError(message)).into()
+            let kind = if message == "SequencerRegistry applyPendingChanges() reverted or halted" {
+                SequencerRegistryErrorKind::SystemCallReverted
+            } else {
+                SequencerRegistryErrorKind::SystemCallFailed
+            };
+            BlockValidationError::other(SequencerRegistryValidationError::new(kind, message)).into()
         }
     }
 }
