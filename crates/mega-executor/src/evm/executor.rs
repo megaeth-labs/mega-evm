@@ -342,7 +342,7 @@ where
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
             let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
-                BlockValidationError::other(SequencerRegistryValidationError(
+                BlockValidationError::other(SequencerRegistryValidationError::MissingConfig(
                     "Rex5 active but SequencerRegistryConfig not configured".into(),
                 ))
             })?;
@@ -592,7 +592,7 @@ where
             .transpose()
             .map_err(BlockExecutionError::other)?;
 
-        let hash = recovered.tx().trie_hash();
+        let hash = tx.tx_hash;
         let inner = self
             .evm
             .execute_transaction(tx_env)
@@ -768,14 +768,24 @@ fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecution
 where
     E: Into<Box<dyn core::error::Error + Send + Sync>>,
 {
-    match err {
+    let validation = match err {
         SequencerRegistryError::Database(e) => {
-            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
+            return BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()));
         }
-        SequencerRegistryError::Validation(message) => {
-            BlockValidationError::other(SequencerRegistryValidationError(message)).into()
+        SequencerRegistryError::MissingConfig(msg) => {
+            SequencerRegistryValidationError::MissingConfig(msg)
         }
-    }
+        SequencerRegistryError::SystemCallFailed(msg) => {
+            SequencerRegistryValidationError::SystemCallFailed(msg)
+        }
+        SequencerRegistryError::SystemCallReverted => {
+            SequencerRegistryValidationError::SystemCallReverted
+        }
+        SequencerRegistryError::Validation(msg) => {
+            SequencerRegistryValidationError::Validation(msg)
+        }
+    };
+    BlockValidationError::other(validation).into()
 }
 
 /// Block-hash accessors that require the concrete revm [`State`] database.

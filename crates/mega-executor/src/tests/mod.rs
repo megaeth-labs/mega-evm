@@ -33,6 +33,114 @@ fn test_unknown_chains_use_ethereum_fees() {
     assert_eq!(chain.base_fee_params, BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()));
 }
 
+#[test]
+fn test_chain_config_new_and_with_min_base_fee() {
+    use alloy_eips::eip1559::BaseFeeParams;
+    use mega_hardforks::{mainnet_hardforks, testnet_hardforks, MegaHardforkConfig};
+
+    use crate::{BaseFeeParamsKind, ChainConfig};
+
+    const CUSTOM: ChainConfig = ChainConfig::new(
+        42,
+        MegaHardforkConfig::empty(),
+        BaseFeeParamsKind::Constant(BaseFeeParams::new(50, 6)),
+    )
+    .with_min_base_fee(2_500_000);
+    assert_eq!(
+        (ChainConfig::DEFAULT_MIN_BASE_FEE, CUSTOM.chain_id, CUSTOM.min_base_fee),
+        (1_000_000, 42, 2_500_000)
+    );
+
+    for (cfg, hf) in [
+        (ChainConfig::mainnet(), mainnet_hardforks()),
+        (ChainConfig::testnet(), testnet_hardforks()),
+    ] {
+        assert_eq!(ChainConfig::new(cfg.chain_id, hf, cfg.base_fee_params), cfg);
+        assert_eq!(cfg.min_base_fee, ChainConfig::DEFAULT_MIN_BASE_FEE);
+    }
+    let mainnet = ChainConfig::mainnet();
+    let overridden = mainnet.clone().with_min_base_fee(500_000);
+    assert_eq!(overridden.min_base_fee, 500_000);
+    assert_eq!(
+        (overridden.chain_id, overridden.hardforks, overridden.base_fee_params),
+        (mainnet.chain_id, mainnet.hardforks, mainnet.base_fee_params)
+    );
+}
+
+#[test]
+fn test_roots_accept_chain_config_and_custom_op_hardforks() {
+    use alloc::vec::Vec;
+    use alloy_consensus::{Eip658Value, Receipt};
+    use mega_hardforks::{
+        alloy_hardforks::{EthereumHardfork, EthereumHardforks, ForkCondition},
+        alloy_op_hardforks::{OpHardfork, OpHardforks},
+        MegaHardforkConfig,
+    };
+    use op_alloy_consensus::{OpDepositReceipt, OpReceipt};
+
+    use crate::{roots, BaseFeeParamsKind, ChainConfig};
+
+    struct CustomOp {
+        regolith: u64,
+        canyon: u64,
+    }
+    impl EthereumHardforks for CustomOp {
+        fn ethereum_fork_activation(&self, _: EthereumHardfork) -> ForkCondition {
+            ForkCondition::Never
+        }
+    }
+    impl OpHardforks for CustomOp {
+        fn op_fork_activation(&self, fork: OpHardfork) -> ForkCondition {
+            match fork {
+                OpHardfork::Regolith => ForkCondition::Timestamp(self.regolith),
+                OpHardfork::Canyon => ForkCondition::Timestamp(self.canyon),
+                _ => ForkCondition::Never,
+            }
+        }
+    }
+
+    let (regolith, canyon) = (10, 20);
+    let chain = ChainConfig::new(
+        99,
+        MegaHardforkConfig::empty()
+            .with_op(OpHardfork::Regolith, ForkCondition::Timestamp(regolith))
+            .with_op(OpHardfork::Canyon, ForkCondition::Timestamp(canyon)),
+        BaseFeeParamsKind::Constant(alloy_eips::eip1559::BaseFeeParams::ethereum()),
+    );
+    let custom = CustomOp { regolith, canyon };
+    let receipts = [OpReceipt::Deposit(OpDepositReceipt {
+        inner: Receipt {
+            status: Eip658Value::Eip658(true),
+            cumulative_gas_used: 21_000,
+            logs: Vec::<alloy_primitives::Log>::new(),
+        },
+        deposit_nonce: Some(7),
+        deposit_receipt_version: Some(1),
+    })];
+
+    let roots_by_ts: Vec<_> = [regolith - 1, regolith, canyon]
+        .into_iter()
+        .map(|ts| {
+            let from_chain = roots::calculate_receipt_root(&receipts, &chain, ts);
+            assert_eq!(from_chain, roots::calculate_receipt_root(&receipts, &custom, ts));
+            assert_eq!(
+                from_chain,
+                roots::calculate_receipt_root(&receipts, &custom as &dyn OpHardforks, ts)
+            );
+            let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
+            roots::encode_receipt_for_trie(&receipts[0], &chain, ts, &mut a);
+            roots::encode_receipt_for_trie(&receipts[0], &custom, ts, &mut b);
+            roots::encode_receipt_for_trie(&receipts[0], &custom as &dyn OpHardforks, ts, &mut c);
+            assert_eq!((&a, &a), (&b, &c));
+            from_chain
+        })
+        .collect();
+    // Regolith-before-Canyon strips deposit_nonce, so its root differs from pre-Regolith and
+    // Canyon+.
+    assert_ne!(roots_by_ts[0], roots_by_ts[1]);
+    assert_eq!(roots_by_ts[0], roots_by_ts[2]);
+}
+
 /// A fixed-spec chain executes the forced spec at every timestamp, keeps the chain's identity,
 /// fee policy and per-fork parameters, and is a valid schedule.
 #[cfg(feature = "evm")]
