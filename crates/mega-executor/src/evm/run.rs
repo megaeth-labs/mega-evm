@@ -698,10 +698,10 @@ mod tests {
         }
     }
 
-    fn legacy_tx(nonce: u64) -> MegaTxEnvelope {
+    fn legacy_tx() -> MegaTxEnvelope {
         let tx = TxLegacy {
             chain_id: Some(1337),
-            nonce,
+            nonce: 0,
             gas_price: 2_000_000,
             gas_limit: 1_000_000,
             to: TxKind::Call(CONTRACT),
@@ -731,7 +731,7 @@ mod tests {
             &chain,
         )
         .unwrap();
-        let txs = [Recovered::new_unchecked(legacy_tx(0), CALLER)];
+        let txs = [Recovered::new_unchecked(legacy_tx(), CALLER)];
         let run = |inspect_from| {
             let mut db = MemoryDatabase::default();
             db.set_account_code(CONTRACT, Bytes::from_static(&[PUSH0, POP, STOP]));
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn test_tx_sizes_skips_unneeded_work_and_exempts_deposits() {
-        let regular = legacy_tx(0);
+        let regular = legacy_tx();
         let deposit = MegaTxEnvelope::Deposit(Sealed::new(TxDeposit {
             source_hash: B256::repeat_byte(0x01),
             from: CALLER,

@@ -1122,10 +1122,10 @@ fn bundle_state(db: MemoryDatabase) -> State<MemoryDatabase> {
     State::builder().with_database(db).with_bundle_update().build()
 }
 
-fn call_tx(nonce: u64, to: Address, gas_limit: u64, input: Bytes) -> Recovered<MegaTxEnvelope> {
+fn call_tx(tx_nonce: u64, to: Address, gas_limit: u64, input: Bytes) -> Recovered<MegaTxEnvelope> {
     let tx = TxLegacy {
         chain_id: Some(CHAIN_ID),
-        nonce,
+        nonce: tx_nonce,
         gas_price: 2_000_000,
         gas_limit,
         to: TxKind::Call(to),
@@ -1525,7 +1525,7 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     assert!(inspected.inspector.0 > 0);
 
     // Reusing `&mut State` keeps `state.block_hashes` across blocks until explicitly cleared.
-    let replay_next = |state: &mut State<MemoryDatabase>, offset: u64, nonce: u64| {
+    let replay_next = |state: &mut State<MemoryDatabase>, offset: u64, tx_nonce: u64| {
         let next_env = derive_block_env_from_header(
             &Header { number: env.number + offset, timestamp: env.timestamp + offset, ..header() },
             &chain,
@@ -1537,7 +1537,7 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
             state,
             Some(BundleRetention::Reverts),
             envs().external_envs(next_env.number),
-            &[call_tx(nonce, CONTRACT, 5_000_000, Bytes::new())],
+            &[call_tx(tx_nonce, CONTRACT, 5_000_000, Bytes::new())],
             &ReplayOptions::default(),
         )
         .unwrap()

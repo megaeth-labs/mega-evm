@@ -1,6 +1,6 @@
 #[cfg(not(feature = "std"))]
 use alloc as std;
-use std::vec::Vec;
+use std::{boxed::Box, vec::Vec};
 
 use core::fmt::Debug;
 use revm::primitives::hash_map::Entry;
@@ -25,8 +25,11 @@ pub struct DynamicGasCost<SaltEnvImpl> {
     /// Bucket IDs accessed by nested sandbox executions that shared `salt_env`.
     ///
     /// Kept separate from `bucket_cost_mulitipers` so sandbox lookups appear in
-    /// [`get_bucket_ids`](Self::get_bucket_ids) without populating the parent's multiplier cache.
-    sandbox_accessed_bucket_ids: Vec<BucketId>,
+    /// [`get_bucket_ids`](Self::get_bucket_ids) without populating the parent's multiplier cache,
+    /// and boxed behind an `Option` so normal transactions without nested sandboxes pay only a
+    /// single null pointer (`8` bytes) with zero heap allocation.
+    #[allow(clippy::box_collection)]
+    sandbox_accessed_bucket_ids: Option<Box<Vec<BucketId>>>,
 }
 
 impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
@@ -37,14 +40,14 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
             parent_block,
             salt_env,
             bucket_cost_mulitipers: HashMap::default(),
-            sandbox_accessed_bucket_ids: Vec::new(),
+            sandbox_accessed_bucket_ids: None,
         }
     }
 
     /// Resets the cache of the bucket cost multiplier and any recorded sandbox bucket accesses.
     pub fn reset(&mut self, parent_block: BlockNumber) {
         self.bucket_cost_mulitipers.clear();
-        self.sandbox_accessed_bucket_ids.clear();
+        self.sandbox_accessed_bucket_ids = None;
         self.parent_block = parent_block;
     }
 
@@ -52,20 +55,26 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
     ///
     /// Updates only the witness-only list returned by [`get_bucket_ids`](Self::get_bucket_ids);
     /// never populates `bucket_cost_mulitipers`, so parent gas pricing stays isolated.
+    #[cold]
     pub(crate) fn record_accessed_bucket_ids(&mut self, bucket_ids: Vec<BucketId>) {
-        self.sandbox_accessed_bucket_ids.extend(bucket_ids);
+        self.sandbox_accessed_bucket_ids.get_or_insert_with(Box::default).extend(bucket_ids);
     }
 
     /// Gets the bucket IDs used during transaction execution, including any bucket IDs accessed by
     /// nested sandbox executions that shared `salt_env`.
     pub fn get_bucket_ids(&self) -> Vec<BucketId> {
         let mut ids: Vec<BucketId> = self.bucket_cost_mulitipers.keys().copied().collect();
-        if !self.sandbox_accessed_bucket_ids.is_empty() {
-            ids.extend(self.sandbox_accessed_bucket_ids.iter().copied());
-            ids.sort_unstable();
-            ids.dedup();
+        if let Some(sandbox_ids) = self.sandbox_accessed_bucket_ids.as_deref() {
+            Self::merge_sandbox_bucket_ids(&mut ids, sandbox_ids);
         }
         ids
+    }
+
+    #[cold]
+    fn merge_sandbox_bucket_ids(ids: &mut Vec<BucketId>, sandbox_ids: &[BucketId]) {
+        ids.extend_from_slice(sandbox_ids);
+        ids.sort_unstable();
+        ids.dedup();
     }
 
     /// `SSTORE_SET` storage gas for an explicit bucket-capacity `multiplier` (always ≥ 1).
