@@ -69,7 +69,7 @@ pub struct SequencerRegistrySeed {
 }
 
 /// Error from a `SequencerRegistry` pre-block operation.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SequencerRegistryError<DbErr = String> {
     /// The database failed to serve a read.
     #[error("database error: {0}")]
@@ -1420,5 +1420,37 @@ mod tests {
             "expected SystemCallReverted, got: {err:?}"
         );
         assert_eq!(err.to_string(), "SequencerRegistry applyPendingChanges() reverted or halted");
+    }
+
+    #[test]
+    fn test_sequencer_registry_error_clone_and_eq() {
+        let variants: [SequencerRegistryError<&'static str>; 5] = [
+            SequencerRegistryError::Database("io"),
+            SequencerRegistryError::MissingConfig("missing".into()),
+            SequencerRegistryError::SystemCallFailed("failed".into()),
+            SequencerRegistryError::SystemCallReverted,
+            SequencerRegistryError::Validation("invalid".into()),
+        ];
+
+        fn assert_traits<T: Clone + PartialEq + Eq>(_: &T) {}
+        for (i, err) in variants.iter().enumerate() {
+            assert_traits(err);
+            assert_eq!(err.clone(), *err);
+            for (j, other) in variants.iter().enumerate() {
+                assert_eq!(i == j, err == other);
+            }
+        }
+
+        assert_ne!(
+            SequencerRegistryError::Validation::<&str>("a".into()),
+            SequencerRegistryError::Validation("b".into()),
+        );
+
+        // Non-Clone / non-PartialEq database error types remain usable.
+        #[derive(Debug)]
+        struct NonCloneErr;
+        let db_err: SequencerRegistryError<NonCloneErr> =
+            SequencerRegistryError::Database(NonCloneErr);
+        assert!(matches!(db_err, SequencerRegistryError::Database(NonCloneErr)));
     }
 }

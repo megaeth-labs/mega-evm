@@ -160,8 +160,11 @@ pub struct BlockReplayOutcome {
     /// The SALT buckets whose capacity the block's execution read (including nested sandbox
     /// executions), in ascending order.
     pub accessed_bucket_ids: Vec<BucketId>,
-    /// Block hashes read during execution, keyed by block number (from `state.block_hashes`;
-    /// reset `state.block_hashes` between blocks if reusing `&mut State`).
+    /// Snapshot of `State::block_hashes` after execution, keyed by block number.
+    ///
+    /// Includes block hashes read during execution as well as any pre-populated entries (such as
+    /// pre-loaded witness block hashes) or entries accumulated across reused `&mut State` calls
+    /// unless `state.block_hashes` is cleared between blocks.
     pub accessed_block_hashes: BTreeMap<u64, B256>,
 }
 
@@ -176,8 +179,11 @@ pub struct InspectedBlockReplayOutcome<I> {
     /// The SALT buckets whose capacity the block's execution read (including nested sandbox
     /// executions), in ascending order.
     pub accessed_bucket_ids: Vec<BucketId>,
-    /// Block hashes read during execution, keyed by block number (from `state.block_hashes`;
-    /// reset `state.block_hashes` between blocks if reusing `&mut State`).
+    /// Snapshot of `State::block_hashes` after execution, keyed by block number.
+    ///
+    /// Includes block hashes read during execution as well as any pre-populated entries (such as
+    /// pre-loaded witness block hashes) or entries accumulated across reused `&mut State` calls
+    /// unless `state.block_hashes` is cleared between blocks.
     pub accessed_block_hashes: BTreeMap<u64, B256>,
     /// The inspector after execution.
     pub inspector: I,

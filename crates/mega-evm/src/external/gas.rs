@@ -1,6 +1,6 @@
 #[cfg(not(feature = "std"))]
 use alloc as std;
-use std::{boxed::Box, vec::Vec};
+use std::{boxed::Box, collections::BTreeSet, vec::Vec};
 
 use core::fmt::Debug;
 use revm::primitives::hash_map::Entry;
@@ -27,9 +27,10 @@ pub struct DynamicGasCost<SaltEnvImpl> {
     /// Kept separate from `bucket_cost_mulitipers` so sandbox lookups appear in
     /// [`get_bucket_ids`](Self::get_bucket_ids) without populating the parent's multiplier cache,
     /// and boxed behind an `Option` so normal transactions without nested sandboxes pay only a
-    /// single null pointer (`8` bytes) with zero heap allocation.
+    /// single null pointer (`8` bytes) with zero heap allocation. Backed by a `BTreeSet` so
+    /// repeated sandbox calls within a block deduplicate on insert.
     #[allow(clippy::box_collection)]
-    sandbox_accessed_bucket_ids: Option<Box<Vec<BucketId>>>,
+    sandbox_accessed_bucket_ids: Option<Box<BTreeSet<BucketId>>>,
 }
 
 impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
@@ -53,15 +54,22 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
 
     /// Records bucket IDs accessed by a nested sandbox execution that shared `salt_env`.
     ///
-    /// Updates only the witness-only list returned by [`get_bucket_ids`](Self::get_bucket_ids);
-    /// never populates `bucket_cost_mulitipers`, so parent gas pricing stays isolated.
+    /// Updates only the witness-only set returned by [`get_bucket_ids`](Self::get_bucket_ids);
+    /// never populates `bucket_cost_mulitipers`, so parent gas pricing stays isolated. Empty
+    /// inputs return immediately without allocating, and recorded IDs are deduplicated on insert.
     #[cold]
     pub(crate) fn record_accessed_bucket_ids(&mut self, bucket_ids: Vec<BucketId>) {
+        if bucket_ids.is_empty() {
+            return;
+        }
         self.sandbox_accessed_bucket_ids.get_or_insert_with(Box::default).extend(bucket_ids);
     }
 
-    /// Gets the bucket IDs used during transaction execution, including any bucket IDs accessed by
-    /// nested sandbox executions that shared `salt_env`.
+    /// Gets the deduplicated bucket IDs used during transaction execution, including any bucket
+    /// IDs accessed by nested sandbox executions that shared `salt_env`.
+    ///
+    /// Element order is unspecified; callers that require a deterministic order should sort the
+    /// returned vector.
     pub fn get_bucket_ids(&self) -> Vec<BucketId> {
         let mut ids: Vec<BucketId> = self.bucket_cost_mulitipers.keys().copied().collect();
         if let Some(sandbox_ids) = self.sandbox_accessed_bucket_ids.as_deref() {
@@ -71,8 +79,8 @@ impl<SaltEnvImpl: SaltEnv> DynamicGasCost<SaltEnvImpl> {
     }
 
     #[cold]
-    fn merge_sandbox_bucket_ids(ids: &mut Vec<BucketId>, sandbox_ids: &[BucketId]) {
-        ids.extend_from_slice(sandbox_ids);
+    fn merge_sandbox_bucket_ids(ids: &mut Vec<BucketId>, sandbox_ids: &BTreeSet<BucketId>) {
+        ids.extend(sandbox_ids.iter().copied());
         ids.sort_unstable();
         ids.dedup();
     }
@@ -393,5 +401,58 @@ mod tests {
 
         cost.reset(1);
         assert!(cost.get_bucket_ids().is_empty());
+    }
+
+    /// Empty sandbox bucket lists must short-circuit without allocating the boxed set, keeping
+    /// `sandbox_accessed_bucket_ids` as `None` (so `get_bucket_ids` stays off the merge path),
+    /// and `DynamicGasCost<Rc<EmptyExternalEnv>>` stays within its 72-byte size class.
+    #[test]
+    fn test_record_accessed_bucket_ids_empty_does_not_allocate() {
+        use std::rc::Rc;
+
+        assert!(core::mem::size_of::<DynamicGasCost<Rc<crate::EmptyExternalEnv>>>() <= 72);
+        assert_eq!(
+            core::mem::size_of::<Option<Box<BTreeSet<BucketId>>>>(),
+            core::mem::size_of::<usize>(),
+        );
+
+        let mut cost = cost_with_capacity(MegaSpecId::REX5, MIN_BUCKET_SIZE as u64);
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
+
+        cost.record_accessed_bucket_ids(Vec::new());
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
+        assert!(cost.get_bucket_ids().is_empty());
+
+        let expected_slot_bucket =
+            <TestExternalEnvs as SaltEnv>::bucket_id_for_slot(Address::ZERO, U256::ZERO);
+        let _ = cost.sstore_set_gas(Address::ZERO, U256::ZERO).unwrap();
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
+        assert_eq!(cost.get_bucket_ids(), std::vec![expected_slot_bucket]);
+    }
+
+    /// Repeated sandbox bucket recordings with overlapping IDs must deduplicate on insert so
+    /// multiple sandbox calls within a block never accumulate duplicate entries.
+    #[test]
+    fn test_record_accessed_bucket_ids_deduplicates_on_insert() {
+        let mut cost = cost_with_capacity(MegaSpecId::REX5, MIN_BUCKET_SIZE as u64);
+
+        cost.record_accessed_bucket_ids(std::vec![30, 10, 30, 20]);
+        assert_eq!(
+            cost.sandbox_accessed_bucket_ids.as_deref(),
+            Some(&BTreeSet::from([10, 20, 30])),
+        );
+
+        cost.record_accessed_bucket_ids(std::vec![20, 40, 10, 40]);
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert_eq!(
+            cost.sandbox_accessed_bucket_ids.as_deref(),
+            Some(&BTreeSet::from([10, 20, 30, 40])),
+        );
+        assert_eq!(cost.get_bucket_ids(), std::vec![10, 20, 30, 40]);
+
+        cost.reset(1);
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
     }
 }

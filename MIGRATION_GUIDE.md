@@ -92,7 +92,6 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
 - New: `SequencerRegistryError::{Database, MissingConfig, SystemCallFailed, SystemCallReverted, Validation}`.
 - Newly public: `is_apply_pending_changes_due`, `transact_apply_pending_changes`, `MegaContext::set_system_address` and `MegaEvm::set_system_address`.
 - `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, `SystemCallFailed` any other EVM execution error, and `SystemCallReverted` a call that reverted or halted.
-- `MegaEvm::get_accessed_bucket_ids` (and `MegaContext::accessed_bucket_ids`) now includes SALT bucket lookups made by nested `KeylessDeploy` sandboxes (`REX4+`), while keeping the parent's dynamic-gas multiplier cache isolated.
 - The block executor does all of this itself; only code that called these system-contract helpers directly changes.
 - New: `MegaEvmFactory::create_evm_with_external_envs(db, evm_env, external_envs)` builds the EVM `create_evm` builds, over external environments you supply.
 
@@ -148,6 +147,7 @@ New; the block entry points run one block through `MegaBlockExecutor`, which sta
 - `replay_block(&env, &chain, db, ext_envs, txs, &options)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
 - `replay_block_on_state_with_inspector(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspect_from, inspector)` enables `inspector` from transaction index `inspect_from` and returns `InspectedBlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes, inspector }` or `ReplayBlockError`.
 - `replay_block_with_inspector(&env, &chain, db, ext_envs, txs, &options, inspect_from, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
+- `accessed_block_hashes` in both replay outcomes returns a snapshot of `State::block_hashes` after execution, so it includes any pre-populated witness block hashes as well as entries accumulated across reused `&mut State` calls unless `state.block_hashes` is cleared between blocks.
 - `execute_single_tx(&env, &mut db, ext_envs, limits, tx, inspector)` runs one `MegaTransaction` under `EvmTxRuntimeLimits` in a fresh EVM without committing it, returning `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
 - `retention` is a `BundleRetention` for building and an `Option<BundleRetention>` for replay, where `None` leaves the block's transitions unmerged.
 - `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at }` are `#[non_exhaustive]`, so start from `Default` (with `with_block_limits` / `with_stop_at`).
@@ -178,6 +178,7 @@ These compile, but behave differently from what a v1.7.5 caller may expect.
 - `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
   The block executor still fails such a block in its pre-block deploy, but a direct caller must check the params itself.
 - `with_all_activated_through` keeps the per-fork params; it used to drop the params of the forks it unscheduled.
+- `MegaEvm::get_accessed_bucket_ids` (and `MegaContext::accessed_bucket_ids`, `MegaBlockExecutor::get_accessed_bucket_ids`) now includes SALT bucket lookups made by nested `KeylessDeploy` sandboxes (`REX4+`), while keeping the parent's dynamic-gas multiplier cache isolated.
 - `ChainConfig::from_genesis_json` is strict: among other rules, it rejects a missing `config.chainId`, a MegaETH fork scheduled without every behavior-introducing fork below it (alias forks may be skipped), a malformed recognized OP schedule or fee key, and a zero EIP-1559 elasticity or denominator.
   It returns `mega_executor::GenesisError`, whose variants name each rejection, such as `UnknownMegaHardfork` for an unknown or miscased MegaETH fork key, `UnsupportedOpHardfork` for an OP fork beyond Isthmus and `ZeroFeeParam` for a zero fee parameter.
   `crates/mega-executor/tests/fixtures/genesis/README.md` lists the rules with fixtures.
