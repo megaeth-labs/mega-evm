@@ -50,13 +50,13 @@ use revm::{
     interpreter::{CallOutcome, Gas, Host, InstructionResult, InterpreterResult},
     primitives::KECCAK_EMPTY,
     state::{AccountInfo, EvmState},
-    Database as RevmDatabase,
+    Database as RevmDatabase, Inspector,
 };
 use tracing::{error, warn};
 
 use crate::{
     constants, inspect_account_code_hash, mark_frame_result_as_exceeding_limit, AdditionalLimit,
-    EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvTypes, JournalInspectTr, LimitCheck,
+    BucketId, EmptyExternalEnv, EvmTxRuntimeLimits, ExternalEnvTypes, JournalInspectTr, LimitCheck,
     LimitUsage, MegaContext, MegaEvm, MegaHaltReason, MegaSpecId, MegaTransaction, TxRuntimeLimit,
     VolatileDataAccess, SANDBOX_TX_SOURCE_HASH,
 };
@@ -672,11 +672,12 @@ pub(crate) fn execute_keyless_deploy_sandbox<DB: AlloyDatabase, ExtEnvs: Externa
         .is_enabled(MegaSpecId::REX4)
         .then(|| (Rc::clone(&ctx.salt_env), Rc::clone(&ctx.oracle_env)));
 
-    // Deliberately do not merge `DynamicGasCost.accessed_bucket_ids` back into the
-    // parent. Sandbox and parent share the same immutable-in-block `SaltEnv`, while
-    // the sandbox's dynamic-gas cache is intentionally local to that context.
-    // Revisit if `SaltEnv` becomes block-mutable or bucket ids become a primary
-    // parallel-EVM conflict signal.
+    // Keep the sandbox's `DynamicGasCost` multiplier cache isolated from the parent context so
+    // sandbox pricing cannot affect the parent's cache or gas behavior. On REX4+ (where the
+    // sandbox shares `ctx.salt_env`), merge ONLY the accessed `BucketId` set back into the
+    // parent's `DynamicGasCost` after the sandbox returns so `MegaEvm::get_accessed_bucket_ids`
+    // includes every SALT bucket queried during sandbox execution (whether it succeeds, reverts,
+    // halts, or errors).
     let journal = ctx.journal_mut();
 
     // Create type-erased sandbox database with split borrows:
@@ -725,15 +726,21 @@ pub(crate) fn execute_keyless_deploy_sandbox<DB: AlloyDatabase, ExtEnvs: Externa
         let sandbox_ctx = MegaContext::<_, ExtEnvs>::new_with_shared_ext_envs(
             sandbox_db, mega_spec, salt_env, oracle_env,
         );
-        run_sandbox_ctx(sandbox_ctx, sandbox_tx, sandbox_tx_limits, block, chain, parent_hook)
+        let (run, sandbox_buckets) =
+            run_sandbox_ctx(sandbox_ctx, sandbox_tx, sandbox_tx_limits, block, chain, parent_hook);
+        ctx.dynamic_storage_gas_cost.borrow_mut().record_accessed_bucket_ids(sandbox_buckets);
+        run
     } else {
         let sandbox_ctx = MegaContext::new(sandbox_db, mega_spec);
-        run_sandbox_ctx(sandbox_ctx, sandbox_tx, sandbox_tx_limits, block, chain, empty_hook)
+        let (run, _) =
+            run_sandbox_ctx(sandbox_ctx, sandbox_tx, sandbox_tx_limits, block, chain, empty_hook);
+        run
     }
 }
 
 /// Applies the shared sandbox-context configuration, runs the sandbox tx, and returns the
-/// processed outcome. Factored out of `execute_keyless_deploy_sandbox` so the REX4+ and
+/// processed outcome together with every SALT [`BucketId`] queried by the sandbox's
+/// `DynamicGasCost`. Factored out of `execute_keyless_deploy_sandbox` so the REX4+ and
 /// pre-REX4 branches only differ in the `MegaContext` constructor and hook slot.
 fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
     sandbox_ctx: MegaContext<SandboxDb<'db>, ExtEnvs>,
@@ -742,7 +749,7 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
     block: BlockEnv,
     chain: L1BlockInfo,
     hook: Option<SandboxHookHandle<ExtEnvs>>,
-) -> SandboxRun {
+) -> (SandboxRun, Vec<BucketId>) {
     let sandbox_ctx = match sandbox_tx_limits {
         Some(limits) => sandbox_ctx.with_tx_runtime_limits(limits),
         None => sandbox_ctx,
@@ -753,17 +760,11 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
     let deploy_address = calculate_keyless_deploy_address(sandbox_tx.caller());
     match hook {
         Some(hook) => {
-            let mut sandbox_evm =
-                MegaEvm::new(sandbox_ctx).with_inspector(InspectorBridge::new(hook));
-            let result = sandbox_evm.transact_raw(sandbox_tx);
-            let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
-            let volatile_accesses =
-                sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
-            process_sandbox_transact_result(
-                result,
+            let sandbox_evm = MegaEvm::new(sandbox_ctx).with_inspector(InspectorBridge::new(hook));
+            finish_sandbox(
+                sandbox_evm,
+                sandbox_tx,
                 deploy_address,
-                limit_usage,
-                volatile_accesses,
                 is_rex5_enabled,
                 is_rex6_enabled,
             )
@@ -771,21 +772,45 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
         None => {
             // No hook attached: the sandbox EVM runs without an inspector, as it did
             // before the hook existed.
-            let mut sandbox_evm = MegaEvm::new(sandbox_ctx);
-            let result = sandbox_evm.transact_raw(sandbox_tx);
-            let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
-            let volatile_accesses =
-                sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
-            process_sandbox_transact_result(
-                result,
+            let sandbox_evm = MegaEvm::new(sandbox_ctx);
+            finish_sandbox(
+                sandbox_evm,
+                sandbox_tx,
                 deploy_address,
-                limit_usage,
-                volatile_accesses,
                 is_rex5_enabled,
                 is_rex6_enabled,
             )
         }
     }
+}
+
+/// Runs `sandbox_tx` on an already-constructed `sandbox_evm`, extracts its resource usage,
+/// volatile accesses, and accessed SALT buckets, and builds the final [`SandboxRun`].
+fn finish_sandbox<'db, INSP, ExtEnvs>(
+    mut sandbox_evm: MegaEvm<SandboxDb<'db>, INSP, ExtEnvs>,
+    sandbox_tx: MegaTransaction,
+    deploy_address: Address,
+    is_rex5_enabled: bool,
+    is_rex6_enabled: bool,
+) -> (SandboxRun, Vec<BucketId>)
+where
+    INSP: Inspector<MegaContext<SandboxDb<'db>, ExtEnvs>>,
+    ExtEnvs: ExternalEnvTypes,
+{
+    let result = sandbox_evm.transact_raw(sandbox_tx);
+    let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
+    let volatile_accesses =
+        sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
+    let accessed_buckets = sandbox_evm.get_accessed_bucket_ids();
+    let run = process_sandbox_transact_result(
+        result,
+        deploy_address,
+        limit_usage,
+        volatile_accesses,
+        is_rex5_enabled,
+        is_rex6_enabled,
+    );
+    (run, accessed_buckets)
 }
 
 /// The hook slot that receives one sandbox's lifecycle events.
@@ -2114,7 +2139,7 @@ mod tests {
 
         let limits =
             EvmTxRuntimeLimits::no_limits().with_tx_compute_gas_limit(SPLIT_CREATE_COMPUTE_BUDGET);
-        match run_sandbox_ctx(context, tx, Some(limits), block, chain, hook) {
+        match run_sandbox_ctx(context, tx, Some(limits), block, chain, hook).0 {
             SandboxRun::Outcome(outcome) => outcome,
             other => panic!("split-create fixture produced no outcome: {other:?}"),
         }

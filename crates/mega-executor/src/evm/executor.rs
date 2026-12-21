@@ -592,7 +592,7 @@ where
             .transpose()
             .map_err(BlockExecutionError::other)?;
 
-        let hash = recovered.tx().trie_hash();
+        let hash = tx.tx_hash;
         let inner = self
             .evm
             .execute_transaction(tx_env)
@@ -701,13 +701,14 @@ where
         Ok(gas_used)
     }
 
-    /// Get the bucket IDs used during transaction execution.
+    /// Get the bucket IDs used during transaction execution, including any buckets queried by
+    /// nested `KeylessDeploy` sandboxes that shared the EVM's `SaltEnv` (`REX4+`).
     ///
     /// # Returns
     ///
-    /// Returns the bucket IDs used during transaction execution.
+    /// Returns the deduplicated bucket IDs used during transaction execution.
     pub fn get_accessed_bucket_ids(&self) -> Vec<BucketId> {
-        self.evm.ctx_ref().dynamic_storage_gas_cost.borrow().get_bucket_ids()
+        self.evm.get_accessed_bucket_ids()
     }
 
     /// The commit-time block-limit failure latched by the infallible
