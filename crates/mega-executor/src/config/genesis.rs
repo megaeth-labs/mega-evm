@@ -12,7 +12,7 @@ use mega_hardforks::{
 use serde::{de::value::MapDeserializer, Deserialize};
 use serde_json::Value;
 
-use super::{BaseFeeParamsKind, ChainConfig};
+use super::{BaseFeeParamsKind, ChainConfig, MIN_BASE_FEE};
 use mega_hardforks::{
     MegaHardfork, MegaHardforkConfig, MegaHardforks, ParamsError, ScheduleError,
     SequencerRegistryConfig, SequencerRegistryRex6Config,
@@ -173,7 +173,7 @@ pub(super) fn parse(json: &[u8]) -> Result<ChainConfig, GenesisError> {
         _ => BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
     };
 
-    Ok(ChainConfig::new(chain_id, hardforks, base_fee_params))
+    Ok(ChainConfig { chain_id, hardforks, base_fee_params, min_base_fee: MIN_BASE_FEE })
 }
 
 fn load_mega_schedule(

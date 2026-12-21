@@ -88,10 +88,10 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
 - `transact_deploy_sequencer_registry(hardforks, ts, block_number, db, &config)` → `transact_deploy_sequencer_registry(spec, block_number, &seed, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - `resolve_system_address(hardforks, spec, db)` → `resolve_system_address(spec, db)`, returning `SequencerRegistryError<DB::Error>` instead of `BlockExecutionError`.
 - New: `SequencerRegistrySeed { initial_sequencer, initial_admin, min_rotation_delay }`, filled from `sequencer_registry_config()` and, from Rex6, `sequencer_registry_rex6_config()`.
-- `transact_deploy_sequencer_registry` rejects a seed field the spec uses and that is zero with `SequencerRegistryError::Validation`, and a missing Rex6 rotation delay with `SequencerRegistryError::MissingConfig`, in every build.
-- New: `SequencerRegistryError::{Database, MissingConfig, SystemCallFailed, SystemCallReverted, Validation}`.
+- `transact_deploy_sequencer_registry` rejects a seed field the spec uses and that is zero with `SequencerRegistryError::Validation`, in every build.
+- New: `SequencerRegistryError::{Database, Validation}`.
 - Newly public: `is_apply_pending_changes_due`, `transact_apply_pending_changes`, `MegaContext::set_system_address` and `MegaEvm::set_system_address`.
-- `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, `SystemCallFailed` any other EVM execution error, and `SystemCallReverted` a call that reverted or halted.
+- `transact_apply_pending_changes(&mut evm)` returns `SequencerRegistryError<DB::Error>`: `Database` carries the database's own error, and `Validation` any other failure of the system call.
 - The block executor does all of this itself; only code that called these system-contract helpers directly changes.
 - New: `MegaEvmFactory::create_evm_with_external_envs(db, evm_env, external_envs)` builds the EVM `create_evm` builds, over external environments you supply.
 
@@ -124,12 +124,12 @@ The system-contract helpers no longer read a hardfork schedule: resolve the spec
 New; everything here except the `evm` feature bullets builds without that feature and pulls in no `revm`.
 
 - `ChainConfig { chain_id, hardforks, base_fee_params, min_base_fee }` implements `EthereumHardforks`, `OpHardforks` and `MegaHardforks`.
-- `ChainConfig` constructors and constants: `DEFAULT_MIN_BASE_FEE` (`1_000_000`), `new(chain_id, hardforks, base_fee_params)`, `with_min_base_fee(min_base_fee)`, `mainnet()`, `testnet()`, `from_chain_id(chain_id)` and, with the `genesis` feature, `from_genesis_json(json)`; `base_fee_params_at_timestamp(ts)` selects the fee parameters.
+- `ChainConfig` constructors: `mainnet()`, `testnet()`, `from_chain_id(chain_id)` and, with the `genesis` feature, `from_genesis_json(json)`; `base_fee_params_at_timestamp(ts)` selects the fee parameters.
 - `derive_block_env(&parent, &attrs, &chain)` derives the environment of a block built from `BlockAttributes`, returning `Result<DerivedBlockEnv, EnvDerivationError>`.
 - `derive_block_env_from_header(&header, &chain)` derives the environment of an existing block, returning `Result<DerivedBlockEnv, EnvDerivationError>`.
 - `derive_extra_data(&attrs, &chain)` derives the header extra data alone, returning `Result<Bytes, EnvDerivationError>`.
 - `roots::{calculate_transactions_root, calculate_raw_transactions_root, calculate_receipt_root, encode_receipt_for_trie, calculate_logs_bloom}`.
-- `calculate_receipt_root` and `encode_receipt_for_trie` take any `roots::TrieReceipt` (implemented for `OpReceipt` and `OpReceiptEnvelope` with the same encoding) and any `&(impl OpHardforks + ?Sized)`; `calculate_logs_bloom` takes any `TxReceipt`.
+- `calculate_receipt_root` and `encode_receipt_for_trie` take any `roots::TrieReceipt`, which `OpReceipt` and `OpReceiptEnvelope` implement with the same encoding; `calculate_logs_bloom` takes any `TxReceipt`.
 - `assemble_header(&env, &commitments, &chain)` returns `Result<Header, HeaderAssemblyError>` from `BlockCommitments { state_root, transactions_root, receipts_root, logs_bloom, gas_used, withdrawals_root }`.
 - The `CommitmentEngine` trait computes a block's `CommitmentOutput { state_root, withdrawals_root }` from its state diff.
 - With the `evm` feature: `ChainConfig::spec_id(ts)`, `DerivedBlockEnv::spec_id()` and `build_evm_env(&env)`, the `revm` environment at the spec of `env.active_hardfork`.
@@ -143,11 +143,10 @@ New; the block entry points run one block through `MegaBlockExecutor`, which sta
 - `new_block_executor(&env, &chain, &mut state, ext_envs, limits)` and `new_block_executor_with_inspector(&env, &chain, &mut state, ext_envs, limits, inspector)` construct a stepwise `BlockExecutorFor<'a, 'c, DB, Ext, I>` directly over `&chain` and caller-owned `ExternalEnvs` (with `inspect == false` and `inspect == true` respectively), returning `Result<_, ExecutorConfigError>`.
 - `build_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options, &mut commitment)` returns `BlockBuildOutcome { header, receipts }` or `BuildBlockError`.
 - `build_block(&env, &chain, db, ext_envs, txs, &options, &mut commitment)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-- `replay_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options)` runs without an inspector (`inspect == false`) and returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes }` or `ReplayBlockError`.
+- `replay_block_on_state(&env, &chain, &mut state, retention, ext_envs, txs, &options)` runs without an inspector (`inspect == false`) and returns `BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids }` or `ReplayBlockError`.
 - `replay_block(&env, &chain, db, ext_envs, txs, &options)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-- `replay_block_on_state_with_inspector(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspect_from, inspector)` enables `inspector` from transaction index `inspect_from` and returns `InspectedBlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes, inspector }` or `ReplayBlockError`.
+- `replay_block_on_state_with_inspector(&env, &chain, &mut state, retention, ext_envs, txs, &options, inspect_from, inspector)` enables `inspector` from transaction index `inspect_from` and returns `InspectedBlockReplayOutcome { outcome, inspector }` or `ReplayBlockError`.
 - `replay_block_with_inspector(&env, &chain, db, ext_envs, txs, &options, inspect_from, inspector)` does the same on a fresh bundle-updating `State` over `db`, which it returns with the outcome.
-- `accessed_block_hashes` in both replay outcomes returns a snapshot of `State::block_hashes` after execution, so it includes any pre-populated witness block hashes as well as entries accumulated across reused `&mut State` calls unless `state.block_hashes` is cleared between blocks.
 - `execute_single_tx(&env, &mut db, ext_envs, limits, tx, inspector)` runs one `MegaTransaction` under `EvmTxRuntimeLimits` in a fresh EVM without committing it, returning `SingleTxOutcome { outcome, inspector }` or `SingleTxError`.
 - `retention` is a `BundleRetention` for building and an `Option<BundleRetention>` for replay, where `None` leaves the block's transitions unmerged.
 - `BuildOptions { block_limits }` and `ReplayOptions { block_limits, stop_at }` are `#[non_exhaustive]`, so start from `Default` (with `with_block_limits` / `with_stop_at`).
@@ -173,7 +172,7 @@ These compile, but behave differently from what a v1.7.5 caller may expect.
   A failed SALT bucket-capacity lookup in these calls is also still a validation error before `REX6`, which exempts them from SALT.
 - A block number above `u64::MAX` is `ExecutorConfigError::BlockNumberOverflow` from the `try_*` constructors, and a validation error wrapping it from `pre_execution_changes`, instead of a panic.
   A block timestamp above `u64::MAX` is `ExecutorConfigError::TimestampOverflow` from the same constructors; it used to saturate.
-- `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping the `#[non_exhaustive]` enum `mega_executor::SequencerRegistryValidationError::{MissingConfig, SystemCallFailed, SystemCallReverted, Validation}` with the same `Display` message.
+- `SequencerRegistry` validation failures, and a Rex5 block without `SequencerRegistryConfig`, were `BlockValidationError::BlockHashContractCall { message }` and are now `BlockValidationError::Other(err)` wrapping `mega_executor::SequencerRegistryValidationError` with the same message.
   Code that matched the old variant must match `BlockValidationError::Other(err)` and call `err.downcast_ref::<mega_executor::SequencerRegistryValidationError>()` instead.
 - `resolve_system_address` no longer checks that the Rex5 `SequencerRegistryConfig` params are configured.
   The block executor still fails such a block in its pre-block deploy, but a direct caller must check the params itself.

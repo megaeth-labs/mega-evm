@@ -342,13 +342,19 @@ mod tests {
         );
     }
 
-    /// Recording sandbox bucket accesses exposes them through `get_bucket_ids` without
-    /// populating the multiplier cache, deduplicates overlap with parent accesses, and clears
-    /// on `reset`.
+    /// Recording sandbox bucket accesses keeps `DynamicGasCost` within its 72-byte size class,
+    /// short-circuits empty inputs without allocating, deduplicates on insert and on merge with
+    /// parent accesses, keeps the multiplier cache isolated, and clears on `reset`.
     #[test]
-    fn test_record_accessed_bucket_ids_preserves_multiplier_cache_isolation() {
+    fn test_record_accessed_bucket_ids_isolation_dedup_and_zero_alloc() {
         use core::{cell::RefCell, convert::Infallible};
         use std::rc::Rc;
+
+        assert!(core::mem::size_of::<DynamicGasCost<Rc<crate::EmptyExternalEnv>>>() <= 72);
+        assert_eq!(
+            core::mem::size_of::<Option<Box<BTreeSet<BucketId>>>>(),
+            core::mem::size_of::<usize>(),
+        );
 
         #[derive(Debug, Clone)]
         struct CountingSaltEnv(Rc<RefCell<HashMap<BucketId, usize>>>);
@@ -377,15 +383,29 @@ mod tests {
         let acct_b = <CountingSaltEnv as SaltEnv>::bucket_id_for_account(acct);
         let sandbox_only: BucketId = 77;
 
+        // Empty recordings short-circuit without allocating the boxed set.
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
         cost.record_accessed_bucket_ids(Vec::new());
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
         assert!(cost.get_bucket_ids().is_empty());
+
+        // Non-empty recordings deduplicate on insert without touching `salt_env`.
         cost.record_accessed_bucket_ids(std::vec![slot_b, sandbox_only, slot_b]);
-        cost.record_accessed_bucket_ids(std::vec![acct_b, sandbox_only]);
+        assert_eq!(
+            cost.sandbox_accessed_bucket_ids.as_deref(),
+            Some(&BTreeSet::from([slot_b, sandbox_only])),
+        );
+        cost.record_accessed_bucket_ids(std::vec![acct_b, sandbox_only, acct_b]);
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert_eq!(
+            cost.sandbox_accessed_bucket_ids.as_deref(),
+            Some(&BTreeSet::from([acct_b, slot_b, sandbox_only])),
+        );
         assert!(lookups.borrow().is_empty());
         assert_eq!(cost.get_bucket_ids(), std::vec![acct_b, slot_b, sandbox_only]);
 
         // Parent pricing misses its own multiplier cache on first access, hits on reuse, and
-        // deduplicates overlap with the sandbox list.
+        // deduplicates overlap with the sandbox set.
         let sstore_gas = cost.sstore_set_gas(Address::ZERO, slot).unwrap();
         assert_eq!(sstore_gas, constants::rex::SSTORE_SET_STORAGE_GAS_BASE * 2);
         assert_eq!(cost.sstore_set_gas(Address::ZERO, slot).unwrap(), sstore_gas);
@@ -399,60 +419,15 @@ mod tests {
         );
         assert_eq!(cost.get_bucket_ids(), std::vec![acct_b, slot_b, sandbox_only]);
 
-        cost.reset(1);
-        assert!(cost.get_bucket_ids().is_empty());
-    }
-
-    /// Empty sandbox bucket lists must short-circuit without allocating the boxed set, keeping
-    /// `sandbox_accessed_bucket_ids` as `None` (so `get_bucket_ids` stays off the merge path),
-    /// and `DynamicGasCost<Rc<EmptyExternalEnv>>` stays within its 72-byte size class.
-    #[test]
-    fn test_record_accessed_bucket_ids_empty_does_not_allocate() {
-        use std::rc::Rc;
-
-        assert!(core::mem::size_of::<DynamicGasCost<Rc<crate::EmptyExternalEnv>>>() <= 72);
-        assert_eq!(
-            core::mem::size_of::<Option<Box<BTreeSet<BucketId>>>>(),
-            core::mem::size_of::<usize>(),
-        );
-
-        let mut cost = cost_with_capacity(MegaSpecId::REX5, MIN_BUCKET_SIZE as u64);
-        assert!(cost.sandbox_accessed_bucket_ids.is_none());
-
-        cost.record_accessed_bucket_ids(Vec::new());
-        cost.record_accessed_bucket_ids(Vec::new());
-        assert!(cost.sandbox_accessed_bucket_ids.is_none());
-        assert!(cost.get_bucket_ids().is_empty());
-
-        let expected_slot_bucket =
-            <TestExternalEnvs as SaltEnv>::bucket_id_for_slot(Address::ZERO, U256::ZERO);
-        let _ = cost.sstore_set_gas(Address::ZERO, U256::ZERO).unwrap();
-        cost.record_accessed_bucket_ids(Vec::new());
-        assert!(cost.sandbox_accessed_bucket_ids.is_none());
-        assert_eq!(cost.get_bucket_ids(), std::vec![expected_slot_bucket]);
-    }
-
-    /// Repeated sandbox bucket recordings with overlapping IDs must deduplicate on insert so
-    /// multiple sandbox calls within a block never accumulate duplicate entries.
-    #[test]
-    fn test_record_accessed_bucket_ids_deduplicates_on_insert() {
-        let mut cost = cost_with_capacity(MegaSpecId::REX5, MIN_BUCKET_SIZE as u64);
-
-        cost.record_accessed_bucket_ids(std::vec![30, 10, 30, 20]);
-        assert_eq!(
-            cost.sandbox_accessed_bucket_ids.as_deref(),
-            Some(&BTreeSet::from([10, 20, 30])),
-        );
-
-        cost.record_accessed_bucket_ids(std::vec![20, 40, 10, 40]);
-        cost.record_accessed_bucket_ids(Vec::new());
-        assert_eq!(
-            cost.sandbox_accessed_bucket_ids.as_deref(),
-            Some(&BTreeSet::from([10, 20, 30, 40])),
-        );
-        assert_eq!(cost.get_bucket_ids(), std::vec![10, 20, 30, 40]);
-
+        // Reset clears both the multiplier cache and the boxed sandbox set; a subsequent empty
+        // recording after a parent lookup keeps the boxed set unallocated.
         cost.reset(1);
         assert!(cost.sandbox_accessed_bucket_ids.is_none());
+        assert!(cost.get_bucket_ids().is_empty());
+        assert_eq!(cost.sstore_set_gas(Address::ZERO, slot).unwrap(), sstore_gas);
+        assert_eq!(lookups.borrow().get(&slot_b).copied(), Some(2));
+        cost.record_accessed_bucket_ids(Vec::new());
+        assert!(cost.sandbox_accessed_bucket_ids.is_none());
+        assert_eq!(cost.get_bucket_ids(), std::vec![slot_b]);
     }
 }

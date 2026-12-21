@@ -1,6 +1,6 @@
 //! Block-level entry points over the stepwise [`MegaBlockExecutor`].
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::vec::Vec;
 
 use alloy_consensus::{Header, TxReceipt};
 use alloy_eips::eip2718::Encodable2718;
@@ -9,7 +9,7 @@ use alloy_evm::{
     Database, Evm, EvmEnv, RecoveredTx,
 };
 use alloy_op_evm::block::receipt_builder::OpAlloyReceiptBuilder;
-use alloy_primitives::{B256, U256};
+use alloy_primitives::U256;
 use mega_evm::{
     resolve_system_address, BucketId, EvmTxRuntimeLimits, ExternalEnvTypes, ExternalEnvs,
     MegaContext, MegaEvm, MegaEvmFactory, MegaSpecId, MegaTransaction, MegaTransactionError,
@@ -160,31 +160,14 @@ pub struct BlockReplayOutcome {
     /// The SALT buckets whose capacity the block's execution read (including nested sandbox
     /// executions), in ascending order.
     pub accessed_bucket_ids: Vec<BucketId>,
-    /// Snapshot of `State::block_hashes` after execution, keyed by block number.
-    ///
-    /// Includes block hashes read during execution as well as any pre-populated entries (such as
-    /// pre-loaded witness block hashes) or entries accumulated across reused `&mut State` calls
-    /// unless `state.block_hashes` is cleared between blocks.
-    pub accessed_block_hashes: BTreeMap<u64, B256>,
 }
 
 /// A block replayed with an inspector by [`replay_block_on_state_with_inspector`] or
 /// [`replay_block_with_inspector`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectedBlockReplayOutcome<I> {
-    /// Receipts of the executed transactions, with their blooms.
-    pub receipts: Vec<OpReceiptEnvelope>,
-    /// Gas used by the executed transactions.
-    pub gas_used: u64,
-    /// The SALT buckets whose capacity the block's execution read (including nested sandbox
-    /// executions), in ascending order.
-    pub accessed_bucket_ids: Vec<BucketId>,
-    /// Snapshot of `State::block_hashes` after execution, keyed by block number.
-    ///
-    /// Includes block hashes read during execution as well as any pre-populated entries (such as
-    /// pre-loaded witness block hashes) or entries accumulated across reused `&mut State` calls
-    /// unless `state.block_hashes` is cleared between blocks.
-    pub accessed_block_hashes: BTreeMap<u64, B256>,
+    /// Receipts, gas used, and accessed SALT bucket IDs.
+    pub outcome: BlockReplayOutcome,
     /// The inspector after execution.
     pub inspector: I,
 }
@@ -439,13 +422,7 @@ where
         Some(inspect_from),
         inspector,
     )?;
-    Ok(InspectedBlockReplayOutcome {
-        receipts: outcome.receipts,
-        gas_used: outcome.gas_used,
-        accessed_bucket_ids: outcome.accessed_bucket_ids,
-        accessed_block_hashes: outcome.accessed_block_hashes,
-        inspector,
-    })
+    Ok(InspectedBlockReplayOutcome { outcome, inspector })
 }
 
 /// [`replay_block_on_state_with_inspector`] over a fresh bundle-updating state on `db`, merged
@@ -553,15 +530,11 @@ where
     )?;
     let mut accessed_bucket_ids = evm.get_accessed_bucket_ids();
     accessed_bucket_ids.sort_unstable();
-    let accessed_block_hashes = evm.get_accessed_block_hashes();
     let inspector = evm.into_inner().inspector;
     if let Some(retention) = retention {
         state.merge_transitions(retention);
     }
-    Ok((
-        BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids, accessed_block_hashes },
-        inspector,
-    ))
+    Ok((BlockReplayOutcome { receipts, gas_used, accessed_bucket_ids }, inspector))
 }
 
 fn tx_sizes(

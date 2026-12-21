@@ -69,23 +69,12 @@ pub struct SequencerRegistrySeed {
 }
 
 /// Error from a `SequencerRegistry` pre-block operation.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SequencerRegistryError<DbErr = String> {
     /// The database failed to serve a read.
     #[error("database error: {0}")]
     Database(DbErr),
-    /// A spec-required `SequencerRegistry` configuration parameter was not provided.
-    #[error("{0}")]
-    MissingConfig(String),
-    /// The pre-block `applyPendingChanges()` system call failed before producing an execution
-    /// result (for example, an EVM execution error or a storage/SALT lookup error surfaced as
-    /// `EVMError::Custom`).
-    #[error("SequencerRegistry applyPendingChanges() system call failed: {0}")]
-    SystemCallFailed(String),
-    /// The pre-block `applyPendingChanges()` system call executed but reverted or halted.
-    #[error("SequencerRegistry applyPendingChanges() reverted or halted")]
-    SystemCallReverted,
-    /// The registry state or bootstrap seed violates a pre-block validation invariant.
+    /// The registry state, the seed, or the system call violates a pre-block invariant.
     #[error("{0}")]
     Validation(String),
 }
@@ -148,9 +137,8 @@ fn is_role_due<DB: Database>(
 /// `applyPendingChanges()` commits a due change.
 /// If already deployed with the correct code hash, returns the account as-is.
 ///
-/// From Rex5 on, a seed field the spec uses that is zero is a
-/// [`SequencerRegistryError::Validation`], and a missing rotation delay from Rex6 on is a
-/// [`SequencerRegistryError::MissingConfig`], also when the registry is already deployed.
+/// From Rex5 on, a seed field the spec uses that is zero, or a missing rotation delay from Rex6 on,
+/// is a [`SequencerRegistryError::Validation`], also when the registry is already deployed.
 pub fn transact_deploy_sequencer_registry<DB: Database>(
     spec: MegaSpecId,
     current_block_number: u64,
@@ -186,7 +174,7 @@ pub fn transact_deploy_sequencer_registry<DB: Database>(
     };
     let min_rotation_delay = if rex6 {
         let delay = seed.min_rotation_delay.ok_or_else(|| {
-            SequencerRegistryError::MissingConfig(
+            SequencerRegistryError::Validation(
                 "Rex6 active but SequencerRegistryRex6Config not configured".into(),
             )
         })?;
@@ -319,11 +307,10 @@ pub fn is_apply_pending_changes_due<DB: Database>(
 /// slots whose actual cost depends on REX dynamic storage gas, so the upstream default
 /// is no longer guaranteed to be enough on activation blocks.
 ///
-/// A database failure during the call is [`SequencerRegistryError::Database`]; any other EVM
-/// failure is [`SequencerRegistryError::SystemCallFailed`] (including a slot read that fails
-/// inside `SSTORE` and, before `REX6`, a failed SALT bucket-capacity lookup, which the EVM
-/// reports as [`EVMError::Custom`] with only a message); and a call that reverts or halts is
-/// [`SequencerRegistryError::SystemCallReverted`].
+/// A database failure during the call is [`SequencerRegistryError::Database`]; any other failure,
+/// and a call that reverts or halts, is [`SequencerRegistryError::Validation`]. So are a slot read
+/// that fails inside `SSTORE` and, before `REX6`, a failed SALT bucket-capacity lookup, which the
+/// EVM reports as [`EVMError::Custom`] with only a message.
 pub fn transact_apply_pending_changes<DB, INSP, ExtEnvs>(
     evm: &mut crate::MegaEvm<DB, INSP, ExtEnvs>,
 ) -> Result<ResultAndState<crate::MegaHaltReason>, SequencerRegistryError<DB::Error>>
@@ -342,11 +329,17 @@ where
     ) {
         Ok(res) => res,
         Err(EVMError::Database(e)) => return Err(SequencerRegistryError::Database(e)),
-        Err(e) => return Err(SequencerRegistryError::SystemCallFailed(format!("{e}"))),
+        Err(e) => {
+            return Err(SequencerRegistryError::Validation(format!(
+                "SequencerRegistry applyPendingChanges() system call failed: {e}"
+            )));
+        }
     };
 
     if !result_and_state.result.is_success() {
-        return Err(SequencerRegistryError::SystemCallReverted);
+        return Err(SequencerRegistryError::Validation(
+            "SequencerRegistry applyPendingChanges() reverted or halted".into(),
+        ));
     }
 
     Ok(result_and_state)
@@ -773,10 +766,9 @@ mod tests {
             transact_deploy_sequencer_registry(MegaSpecId::REX6, 1000, &test_seed(), &mut state)
                 .expect_err("missing Rex6 params must fail closed");
         assert!(
-            matches!(err, SequencerRegistryError::MissingConfig(_)),
-            "expected MissingConfig, got: {err:?}"
+            err.to_string().contains("SequencerRegistryRex6Config not configured"),
+            "unexpected message: {err}"
         );
-        assert_eq!(err.to_string(), "Rex6 active but SequencerRegistryRex6Config not configured");
     }
 
     /// Every field of the seed is checked in every build, before anything is read or deployed.
@@ -1415,42 +1407,6 @@ mod tests {
         let err = transact_apply_pending_changes(&mut evm)
             .expect_err("reverting registry bytecode must fail closed");
 
-        assert!(
-            matches!(err, SequencerRegistryError::SystemCallReverted),
-            "expected SystemCallReverted, got: {err:?}"
-        );
-        assert_eq!(err.to_string(), "SequencerRegistry applyPendingChanges() reverted or halted");
-    }
-
-    #[test]
-    fn test_sequencer_registry_error_clone_and_eq() {
-        let variants: [SequencerRegistryError<&'static str>; 5] = [
-            SequencerRegistryError::Database("io"),
-            SequencerRegistryError::MissingConfig("missing".into()),
-            SequencerRegistryError::SystemCallFailed("failed".into()),
-            SequencerRegistryError::SystemCallReverted,
-            SequencerRegistryError::Validation("invalid".into()),
-        ];
-
-        fn assert_traits<T: Clone + PartialEq + Eq>(_: &T) {}
-        for (i, err) in variants.iter().enumerate() {
-            assert_traits(err);
-            assert_eq!(err.clone(), *err);
-            for (j, other) in variants.iter().enumerate() {
-                assert_eq!(i == j, err == other);
-            }
-        }
-
-        assert_ne!(
-            SequencerRegistryError::Validation::<&str>("a".into()),
-            SequencerRegistryError::Validation("b".into()),
-        );
-
-        // Non-Clone / non-PartialEq database error types remain usable.
-        #[derive(Debug)]
-        struct NonCloneErr;
-        let db_err: SequencerRegistryError<NonCloneErr> =
-            SequencerRegistryError::Database(NonCloneErr);
-        assert!(matches!(db_err, SequencerRegistryError::Database(NonCloneErr)));
+        assert!(err.to_string().contains("reverted or halted"));
     }
 }

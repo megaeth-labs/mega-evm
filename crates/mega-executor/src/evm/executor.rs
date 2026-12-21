@@ -342,7 +342,7 @@ where
             // Deploy: seeds system address, sequencer, admin, and initialFromBlock
             // into storage on first deploy.
             let params = self.hardforks.sequencer_registry_config().ok_or_else(|| {
-                BlockValidationError::other(SequencerRegistryValidationError::MissingConfig(
+                BlockValidationError::other(SequencerRegistryValidationError(
                     "Rex5 active but SequencerRegistryConfig not configured".into(),
                 ))
             })?;
@@ -769,24 +769,14 @@ fn sequencer_registry_error<E>(err: SequencerRegistryError<E>) -> BlockExecution
 where
     E: Into<Box<dyn core::error::Error + Send + Sync>>,
 {
-    let validation = match err {
+    match err {
         SequencerRegistryError::Database(e) => {
-            return BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()));
+            BlockExecutionError::Internal(InternalBlockExecutionError::Other(e.into()))
         }
-        SequencerRegistryError::MissingConfig(msg) => {
-            SequencerRegistryValidationError::MissingConfig(msg)
+        SequencerRegistryError::Validation(message) => {
+            BlockValidationError::other(SequencerRegistryValidationError(message)).into()
         }
-        SequencerRegistryError::SystemCallFailed(msg) => {
-            SequencerRegistryValidationError::SystemCallFailed(msg)
-        }
-        SequencerRegistryError::SystemCallReverted => {
-            SequencerRegistryValidationError::SystemCallReverted
-        }
-        SequencerRegistryError::Validation(msg) => {
-            SequencerRegistryValidationError::Validation(msg)
-        }
-    };
-    BlockValidationError::other(validation).into()
+    }
 }
 
 /// Block-hash accessors that require the concrete revm [`State`] database.

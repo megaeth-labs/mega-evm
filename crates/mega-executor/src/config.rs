@@ -54,32 +54,14 @@ const TESTNET_FEE_PARAMS: BaseFeeParamsKind = BaseFeeParamsKind::Canyon {
 };
 
 impl ChainConfig {
-    /// Default lower bound on the base fee in wei (`1_000_000`, i.e. 0.001 gwei).
-    pub const DEFAULT_MIN_BASE_FEE: u64 = MIN_BASE_FEE;
-
-    /// Creates a chain configuration with [`Self::DEFAULT_MIN_BASE_FEE`].
-    pub const fn new(
-        chain_id: u64,
-        hardforks: MegaHardforkConfig,
-        base_fee_params: BaseFeeParamsKind,
-    ) -> Self {
-        Self { chain_id, hardforks, base_fee_params, min_base_fee: Self::DEFAULT_MIN_BASE_FEE }
-    }
-
-    /// Overrides the lower bound on the base fee in wei.
-    pub const fn with_min_base_fee(mut self, min_base_fee: u64) -> Self {
-        self.min_base_fee = min_base_fee;
-        self
-    }
-
     /// Returns the mainnet configuration.
     pub fn mainnet() -> Self {
-        Self::new(MAINNET_CHAIN_ID, mainnet_hardforks(), MAINNET_FEE_PARAMS)
+        Self::with_schedule(MAINNET_CHAIN_ID, mainnet_hardforks(), MAINNET_FEE_PARAMS)
     }
 
     /// Returns the testnet v2 configuration.
     pub fn testnet() -> Self {
-        Self::new(TESTNET_CHAIN_ID, testnet_hardforks(), TESTNET_FEE_PARAMS)
+        Self::with_schedule(TESTNET_CHAIN_ID, testnet_hardforks(), TESTNET_FEE_PARAMS)
     }
 
     /// Returns the chain configuration, using the pinned local schedule for unknown chains.
@@ -87,7 +69,7 @@ impl ChainConfig {
         match chain_id {
             MAINNET_CHAIN_ID => Self::mainnet(),
             TESTNET_CHAIN_ID => Self::testnet(),
-            _ => Self::new(
+            _ => Self::with_schedule(
                 chain_id,
                 mega_hardforks::hardfork_schedule(chain_id),
                 BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
@@ -147,6 +129,14 @@ impl ChainConfig {
                 }
             }
         }
+    }
+
+    fn with_schedule(
+        chain_id: u64,
+        hardforks: MegaHardforkConfig,
+        base_fee_params: BaseFeeParamsKind,
+    ) -> Self {
+        Self { chain_id, hardforks, base_fee_params, min_base_fee: MIN_BASE_FEE }
     }
 }
 

@@ -183,24 +183,8 @@ pub enum ExecutorConfigError {
 
 /// The `SequencerRegistry` rejected a block's setup.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum SequencerRegistryValidationError {
-    /// A hardfork requiring `SequencerRegistry` bootstrap or upgrade parameters is active, but
-    /// those parameters were not configured on the hardfork schedule.
-    #[error("{0}")]
-    MissingConfig(String),
-    /// The pre-block `applyPendingChanges()` system call failed before producing an execution
-    /// result (for example, an EVM execution error or a storage/SALT lookup error surfaced as
-    /// `EVMError::Custom`).
-    #[error("SequencerRegistry applyPendingChanges() system call failed: {0}")]
-    SystemCallFailed(String),
-    /// The pre-block `applyPendingChanges()` system call executed but reverted or halted.
-    #[error("SequencerRegistry applyPendingChanges() reverted or halted")]
-    SystemCallReverted,
-    /// The registry state or bootstrap seed violated a pre-block validation invariant.
-    #[error("{0}")]
-    Validation(String),
-}
+#[error("{0}")]
+pub struct SequencerRegistryValidationError(pub String);
 
 /// Error type for additional reasons of an invalid transaction. If one transaction is invalid, it
 /// will never be able to be included in a block and should be discarded.

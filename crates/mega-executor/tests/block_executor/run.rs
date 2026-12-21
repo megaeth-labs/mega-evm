@@ -343,13 +343,13 @@ fn test_replay_block_with_inspector_matches_stepwise_execution() {
     )
     .unwrap();
 
-    assert_eq!(replayed.receipts.len(), 3);
-    assert_eq!(replayed.receipts, expected.receipts);
-    assert_eq!(replayed.gas_used, expected.gas_used);
-    assert!(!replayed.accessed_bucket_ids.is_empty());
+    assert_eq!(replayed.outcome.receipts.len(), 3);
+    assert_eq!(replayed.outcome.receipts, expected.receipts);
+    assert_eq!(replayed.outcome.gas_used, expected.gas_used);
+    assert!(!replayed.outcome.accessed_bucket_ids.is_empty());
     let mut expected_bucket_ids = expected.accessed_bucket_ids;
     expected_bucket_ids.sort_unstable();
-    assert_eq!(replayed.accessed_bucket_ids, expected_bucket_ids);
+    assert_eq!(replayed.outcome.accessed_bucket_ids, expected_bucket_ids);
     assert_eq!(state.take_bundle(), expected.bundle);
     assert_ne!(replayed.inspector, StepCounter(0));
     assert_eq!(replayed.inspector, expected.inspector);
@@ -477,9 +477,10 @@ fn test_replay_block_inspects_from_the_given_transaction_as_it_ran_in_the_block(
 
     assert_eq!(replayed.inspector, expected);
     assert_eq!(replayed.inspector.0.iter().map(|(to, _)| *to).collect::<Vec<_>>(), [burns_compute]);
-    assert!(!replayed.receipts[1].status());
+    assert!(!replayed.outcome.receipts[1].status());
     assert_eq!(
-        replayed.receipts[1].cumulative_gas_used() - replayed.receipts[0].cumulative_gas_used(),
+        replayed.outcome.receipts[1].cumulative_gas_used() -
+            replayed.outcome.receipts[0].cumulative_gas_used(),
         in_block.tx_gas_used()
     );
 }
@@ -553,7 +554,7 @@ fn test_replay_block_leaves_the_inspector_untouched_from_the_executed_count() {
     )
     .unwrap();
 
-    assert_eq!(replayed.receipts, expected.receipts);
+    assert_eq!(replayed.outcome.receipts, expected.receipts);
     assert_eq!(replayed.inspector, StepCounter(0));
 }
 
@@ -1141,7 +1142,7 @@ fn call_tx(tx_nonce: u64, to: Address, gas_limit: u64, input: Bytes) -> Recovere
 fn finish_executor<'a, 'c, I>(
     mut executor: BlockExecutorFor<'a, 'c, MemoryDatabase, TestExternalEnvs<Infallible>, I>,
     txs: &[Recovered<MegaTxEnvelope>],
-) -> (Vec<OpReceiptEnvelope>, u64, Vec<BucketId>, std::collections::BTreeMap<u64, B256>, I)
+) -> (Vec<OpReceiptEnvelope>, u64, Vec<BucketId>, I)
 where
     I: Inspector<
         mega_evm::MegaContext<&'a mut State<MemoryDatabase>, TestExternalEnvs<Infallible>>,
@@ -1154,8 +1155,7 @@ where
     let (evm, result) = executor.finish().unwrap();
     let mut buckets = evm.get_accessed_bucket_ids();
     buckets.sort_unstable();
-    let hashes = evm.get_accessed_block_hashes();
-    (result.receipts, result.gas_used, buckets, hashes, evm.into_inner().inspector)
+    (result.receipts, result.gas_used, buckets, evm.into_inner().inspector)
 }
 
 #[test]
@@ -1185,19 +1185,8 @@ fn test_replay_block_on_state_with_inspector_skips_prior_txs_and_matches_uninspe
     let (all, mut all_state) = run(Some(BundleRetention::Reverts), 0);
     let (tail, mut tail_state) = run(None, 2);
 
-    assert_eq!(
-        (&all.receipts, all.gas_used, &all.accessed_bucket_ids, all_state.take_bundle()),
-        (
-            &expected.receipts,
-            expected.gas_used,
-            &expected.accessed_bucket_ids,
-            expected_bundle.clone()
-        )
-    );
-    assert_eq!(
-        (&tail.receipts, tail.gas_used, &tail.accessed_bucket_ids),
-        (&expected.receipts, expected.gas_used, &expected.accessed_bucket_ids)
-    );
+    assert_eq!((&all.outcome, all_state.take_bundle()), (&expected, expected_bundle.clone()));
+    assert_eq!(tail.outcome, expected);
     assert!(tail_state.bundle_state.is_empty());
     tail_state.merge_transitions(BundleRetention::Reverts);
     assert_eq!(tail_state.take_bundle(), expected_bundle);
@@ -1206,22 +1195,16 @@ fn test_replay_block_on_state_with_inspector_skips_prior_txs_and_matches_uninspe
 
 #[test]
 fn test_new_block_executor_constructors_and_validation() {
-    struct BorrowedStepCounter<'i>(&'i mut u64);
-    impl<CTX: ContextTr> Inspector<CTX> for BorrowedStepCounter<'_> {
-        fn step(&mut self, _: &mut Interpreter, _: &mut CTX) {
-            *self.0 += 1;
-        }
-    }
-
-    // Non-HRTB inspector tied to a single concrete `&'a mut State` lifetime.
-    struct ConcreteLifetimeCounter<'a>(
-        u64,
+    // Borrowed (non-`'static`) and non-HRTB inspector tied to a single concrete `&'a mut State`
+    // lifetime, verifying `new_block_executor_with_inspector` imposes neither bound.
+    struct BorrowedConcreteCounter<'i, 'a>(
+        &'i mut u64,
         std::marker::PhantomData<&'a mut State<MemoryDatabase>>,
     );
     impl<'a>
         Inspector<
             mega_evm::MegaContext<&'a mut State<MemoryDatabase>, TestExternalEnvs<Infallible>>,
-        > for ConcreteLifetimeCounter<'a>
+        > for BorrowedConcreteCounter<'_, 'a>
     {
         fn step(
             &mut self,
@@ -1231,7 +1214,7 @@ fn test_new_block_executor_constructors_and_validation() {
                 TestExternalEnvs<Infallible>,
             >,
         ) {
-            self.0 += 1;
+            *self.0 += 1;
         }
     }
 
@@ -1254,14 +1237,14 @@ fn test_new_block_executor_constructors_and_validation() {
     let mut state = bundle_state(database());
     let exec = new_block_executor(&env, &chain, &mut state, ext_envs(), None).unwrap();
     assert!(format!("{:?}", exec.evm()).contains("inspect: false"));
-    let (receipts, gas_used, buckets, _, _) = finish_executor(exec, &txs);
+    let (receipts, gas_used, buckets, _) = finish_executor(exec, &txs);
     state.merge_transitions(BundleRetention::Reverts);
     assert_eq!(
         (&receipts, gas_used, &buckets, state.take_bundle()),
         (
-            &expected.receipts,
-            expected.gas_used,
-            &expected.accessed_bucket_ids,
+            &expected.outcome.receipts,
+            expected.outcome.gas_used,
+            &expected.outcome.accessed_bucket_ids,
             expected_bundle.clone()
         )
     );
@@ -1272,7 +1255,7 @@ fn test_new_block_executor_constructors_and_validation() {
     lim_exec.apply_pre_execution_changes().unwrap();
     assert!(lim_exec.execute_transaction(&txs[0]).unwrap_err().to_string().contains("500000"));
 
-    // 2. Inspected constructor enables inspector (`inspect: true`) for owned, borrowed, and
+    // 2. Inspected constructor enables inspector (`inspect: true`) for owned and borrowed
     //    concrete-lifetime inspectors.
     let mut state = bundle_state(database());
     let exec = new_block_executor_with_inspector(
@@ -1285,11 +1268,16 @@ fn test_new_block_executor_constructors_and_validation() {
     )
     .unwrap();
     assert!(format!("{:?}", exec.evm()).contains("inspect: true"));
-    let (receipts, gas_used, _, _, inspector) = finish_executor(exec, &txs);
+    let (receipts, gas_used, _, inspector) = finish_executor(exec, &txs);
     state.merge_transitions(BundleRetention::Reverts);
     assert_eq!(
         (&receipts, gas_used, &inspector, state.take_bundle()),
-        (&expected.receipts, expected.gas_used, &expected.inspector, expected_bundle)
+        (
+            &expected.outcome.receipts,
+            expected.outcome.gas_used,
+            &expected.inspector,
+            expected_bundle
+        )
     );
 
     let (mut state, mut borrowed_steps) = (bundle_state(database()), 0u64);
@@ -1299,23 +1287,11 @@ fn test_new_block_executor_constructors_and_validation() {
         &mut state,
         ext_envs(),
         None,
-        BorrowedStepCounter(&mut borrowed_steps),
+        BorrowedConcreteCounter(&mut borrowed_steps, std::marker::PhantomData),
     )
     .unwrap();
     finish_executor(exec, &txs);
     assert_eq!(borrowed_steps, expected.inspector.0);
-
-    let mut state = bundle_state(database());
-    let exec = new_block_executor_with_inspector(
-        &env,
-        &chain,
-        &mut state,
-        ext_envs(),
-        None,
-        ConcreteLifetimeCounter(0, std::marker::PhantomData),
-    )
-    .unwrap();
-    assert_eq!(finish_executor(exec, &txs).4 .0, expected.inspector.0);
 
     // 3. Both constructors validate chain ID, spec, gas limit, and required OP forks.
     let mut wrong_chain = env.clone();
@@ -1397,84 +1373,39 @@ fn test_derived_block_env_spec_id_matches_chain_config() {
 }
 
 #[test]
-fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
-    use alloy_primitives::hex;
+fn test_replay_block_captures_sandbox_bucket_ids() {
     use alloy_sol_types::SolCall;
     use mega_evm::{
-        sandbox::calculate_keyless_deploy_address, IKeylessDeploy, SaltEnv, KEYLESS_DEPLOY_ADDRESS,
+        sandbox::tests::{CREATE2_FACTORY_CODE_HASH, CREATE2_FACTORY_CONTRACT, CREATE2_FACTORY_TX},
+        IKeylessDeploy, SaltEnv, KEYLESS_DEPLOY_ADDRESS,
     };
-    use revm::bytecode::opcode::{BLOCKHASH, INVALID};
 
-    const SANDBOX_SLOT: u64 = 0xdead_beef;
-    const BLOCKHASH_READER: Address = address!("1000000000000000000000000000000000000099");
-    const QUERIED_BLOCK: u64 = 999;
-    let expected_hash = B256::repeat_byte(0xab);
-
-    let init_code = BytecodeBuilder::default()
-        .push_number(1u8)
-        .push_number(SANDBOX_SLOT)
-        .append(SSTORE)
-        .append(INVALID)
-        .build();
-    let word = U256::from_be_bytes(hex!(
-        "2222222222222222222222222222222222222222222222222222222222222222"
-    ));
-    let signed_keyless = Signed::new_unchecked(
-        TxLegacy {
-            nonce: 0,
-            gas_price: 100_000_000_000,
-            gas_limit: 1_000_000,
-            to: TxKind::Create,
-            value: U256::ZERO,
-            input: init_code,
-            chain_id: None,
-        },
-        Signature::new(word, word, false),
-        B256::ZERO,
-    );
-    let mut keyless_rlp = Vec::new();
-    signed_keyless.rlp_encode(&mut keyless_rlp);
-    let deployed = calculate_keyless_deploy_address(signed_keyless.recover_signer().unwrap());
     let contract_bucket =
-        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(deployed);
-    let slot_bucket = <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(
-        deployed,
-        U256::from(SANDBOX_SLOT),
-    );
+        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_account(CREATE2_FACTORY_CONTRACT);
+    let slot_bucket =
+        <TestExternalEnvs<Infallible> as SaltEnv>::bucket_id_for_slot(CONTRACT, U256::ZERO);
     let keyless_calldata = IKeylessDeploy::keylessDeployCall {
-        keylessDeploymentTransaction: Bytes::from(keyless_rlp),
+        keylessDeploymentTransaction: Bytes::from_static(CREATE2_FACTORY_TX),
         gasLimitOverride: U256::from(10_000_000u64),
     }
     .abi_encode();
 
-    let make_db = || {
-        let mut db = database();
-        let code = BytecodeBuilder::default()
-            .push_number(QUERIED_BLOCK as u16)
-            .append(BLOCKHASH)
-            .append(POP)
-            .stop()
-            .build();
-        db.set_account_code(BLOCKHASH_READER, code);
-        db.cache.block_hashes.insert(U256::from(QUERIED_BLOCK), expected_hash);
-        db
-    };
     let txs = vec![
         call_tx(0, KEYLESS_DEPLOY_ADDRESS, 5_000_000, Bytes::from(keyless_calldata)),
-        call_tx(1, BLOCKHASH_READER, 5_000_000, Bytes::new()),
+        call_tx(1, CONTRACT, 5_000_000, Bytes::new()),
     ];
     let (env, chain) = (env(), chain());
 
     // Stepwise executor, uninspected replay, and concrete-`Ext` inspected replay all capture the
-    // exact same sorted, deduplicated sandbox buckets and block hashes.
-    let mut plain_state = bundle_state(make_db());
+    // exact same sorted, deduplicated sandbox and parent buckets.
+    let mut plain_state = bundle_state(database());
     let plain_buckets = finish_executor(
         new_block_executor(&env, &chain, &mut plain_state, ext_envs(), None).unwrap(),
         &txs,
     )
     .2;
 
-    let mut replay_state = bundle_state(make_db());
+    let mut replay_state = bundle_state(database());
     let outcome = replay_block_on_state(
         &env,
         &chain,
@@ -1485,13 +1416,19 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
         &ReplayOptions::default(),
     )
     .unwrap();
-    assert!(outcome.receipts[1].status());
+    assert!(outcome.receipts.iter().all(|r| r.status()));
+    assert_eq!(
+        replay_state
+            .bundle_state
+            .account(&CREATE2_FACTORY_CONTRACT)
+            .and_then(|a| a.info.as_ref())
+            .map(|i| i.code_hash),
+        Some(CREATE2_FACTORY_CODE_HASH),
+    );
     assert!(outcome.accessed_bucket_ids.contains(&contract_bucket));
     assert!(outcome.accessed_bucket_ids.contains(&slot_bucket));
     assert_eq!(outcome.accessed_bucket_ids, plain_buckets);
     assert!(outcome.accessed_bucket_ids.windows(2).all(|w| w[0] < w[1]));
-    assert_eq!(outcome.accessed_block_hashes.len(), 1);
-    assert_eq!(outcome.accessed_block_hashes.get(&QUERIED_BLOCK), Some(&expected_hash));
 
     #[derive(Default)]
     struct ConcreteExtInspector(usize);
@@ -1510,7 +1447,7 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
     let (inspected, _) = replay_block_with_inspector(
         &env,
         &chain,
-        make_db(),
+        database(),
         ext_envs(),
         &txs,
         &ReplayOptions::default(),
@@ -1518,36 +1455,8 @@ fn test_replay_block_captures_sandbox_bucket_ids_and_accessed_block_hashes() {
         ConcreteExtInspector::default(),
     )
     .unwrap();
-    assert_eq!(
-        (&inspected.accessed_bucket_ids, &inspected.accessed_block_hashes),
-        (&outcome.accessed_bucket_ids, &outcome.accessed_block_hashes)
-    );
+    assert_eq!(inspected.outcome, outcome);
     assert!(inspected.inspector.0 > 0);
-
-    // Reusing `&mut State` keeps `state.block_hashes` across blocks until explicitly cleared.
-    let replay_next = |state: &mut State<MemoryDatabase>, offset: u64, tx_nonce: u64| {
-        let next_env = derive_block_env_from_header(
-            &Header { number: env.number + offset, timestamp: env.timestamp + offset, ..header() },
-            &chain,
-        )
-        .unwrap();
-        replay_block_on_state(
-            &next_env,
-            &chain,
-            state,
-            Some(BundleRetention::Reverts),
-            envs().external_envs(next_env.number),
-            &[call_tx(tx_nonce, CONTRACT, 5_000_000, Bytes::new())],
-            &ReplayOptions::default(),
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        replay_next(&mut replay_state, 1, 2).accessed_block_hashes.get(&QUERIED_BLOCK),
-        Some(&expected_hash)
-    );
-    replay_state.block_hashes = Default::default();
-    assert!(replay_next(&mut replay_state, 2, 3).accessed_block_hashes.is_empty());
 }
 
 #[test]
@@ -1611,20 +1520,14 @@ fn test_execute_block_unbounded_vs_finite_encode_and_da_limits_equivalence() {
     }
 
     let mut sw_state = bundle_state(database());
-    let (receipts, gas_used, buckets, hashes, _) = finish_executor(
+    let (receipts, gas_used, buckets, _) = finish_executor(
         new_block_executor(&env, &chain, &mut sw_state, ext_envs(), None).unwrap(),
         &txs,
     );
     sw_state.merge_transitions(BundleRetention::Reverts);
     assert_eq!(
-        (receipts, gas_used, buckets, hashes, sw_state.take_bundle()),
-        (
-            unbounded.receipts,
-            unbounded.gas_used,
-            unbounded.accessed_bucket_ids,
-            unbounded.accessed_block_hashes,
-            unbounded_bundle,
-        )
+        (receipts, gas_used, buckets, sw_state.take_bundle()),
+        (unbounded.receipts, unbounded.gas_used, unbounded.accessed_bucket_ids, unbounded_bundle)
     );
 
     let (built_u, mut bu_state) = run_build(None).unwrap();

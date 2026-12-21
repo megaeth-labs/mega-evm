@@ -50,7 +50,7 @@ use revm::{
     interpreter::{CallOutcome, Gas, Host, InstructionResult, InterpreterResult},
     primitives::KECCAK_EMPTY,
     state::{AccountInfo, EvmState},
-    Database as RevmDatabase,
+    Database as RevmDatabase, Inspector,
 };
 use tracing::{error, warn};
 
@@ -760,43 +760,57 @@ fn run_sandbox_ctx<'db, ExtEnvs: ExternalEnvTypes>(
     let deploy_address = calculate_keyless_deploy_address(sandbox_tx.caller());
     match hook {
         Some(hook) => {
-            let mut sandbox_evm =
-                MegaEvm::new(sandbox_ctx).with_inspector(InspectorBridge::new(hook));
-            let result = sandbox_evm.transact_raw(sandbox_tx);
-            let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
-            let volatile_accesses =
-                sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
-            let accessed_buckets = sandbox_evm.get_accessed_bucket_ids();
-            let run = process_sandbox_transact_result(
-                result,
+            let sandbox_evm = MegaEvm::new(sandbox_ctx).with_inspector(InspectorBridge::new(hook));
+            finish_sandbox(
+                sandbox_evm,
+                sandbox_tx,
                 deploy_address,
-                limit_usage,
-                volatile_accesses,
                 is_rex5_enabled,
                 is_rex6_enabled,
-            );
-            (run, accessed_buckets)
+            )
         }
         None => {
             // No hook attached: the sandbox EVM runs without an inspector, as it did
             // before the hook existed.
-            let mut sandbox_evm = MegaEvm::new(sandbox_ctx);
-            let result = sandbox_evm.transact_raw(sandbox_tx);
-            let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
-            let volatile_accesses =
-                sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
-            let accessed_buckets = sandbox_evm.get_accessed_bucket_ids();
-            let run = process_sandbox_transact_result(
-                result,
+            let sandbox_evm = MegaEvm::new(sandbox_ctx);
+            finish_sandbox(
+                sandbox_evm,
+                sandbox_tx,
                 deploy_address,
-                limit_usage,
-                volatile_accesses,
                 is_rex5_enabled,
                 is_rex6_enabled,
-            );
-            (run, accessed_buckets)
+            )
         }
     }
+}
+
+/// Runs `sandbox_tx` on an already-constructed `sandbox_evm`, extracts its resource usage,
+/// volatile accesses, and accessed SALT buckets, and builds the final [`SandboxRun`].
+fn finish_sandbox<'db, INSP, ExtEnvs>(
+    mut sandbox_evm: MegaEvm<SandboxDb<'db>, INSP, ExtEnvs>,
+    sandbox_tx: MegaTransaction,
+    deploy_address: Address,
+    is_rex5_enabled: bool,
+    is_rex6_enabled: bool,
+) -> (SandboxRun, Vec<BucketId>)
+where
+    INSP: Inspector<MegaContext<SandboxDb<'db>, ExtEnvs>>,
+    ExtEnvs: ExternalEnvTypes,
+{
+    let result = sandbox_evm.transact_raw(sandbox_tx);
+    let limit_usage = sandbox_evm.ctx.additional_limit.borrow().get_usage();
+    let volatile_accesses =
+        sandbox_evm.ctx.volatile_data_tracker.borrow().get_volatile_data_accessed();
+    let accessed_buckets = sandbox_evm.get_accessed_bucket_ids();
+    let run = process_sandbox_transact_result(
+        result,
+        deploy_address,
+        limit_usage,
+        volatile_accesses,
+        is_rex5_enabled,
+        is_rex6_enabled,
+    );
+    (run, accessed_buckets)
 }
 
 /// The hook slot that receives one sandbox's lifecycle events.
