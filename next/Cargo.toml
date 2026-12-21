@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = ["mega-evm2", "op-evm2", "diff", "diff/shared"]
+exclude = ["reference"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# megaeth
+op-evm2 = { path = "op-evm2", default-features = false }
+
+# evm2: our thin fork of alloy-rs/evm2, checked out next to this repository.
+# Switch both to a git rev of the fork once it is pushed.
+# Features are chosen by each member, so that `op-evm2` still builds without `std`.
+evm2 = { path = "../../evm2/crates/evm2", default-features = false }
+evm2-macros = { path = "../../evm2/crates/macros" }
+# The fork's inspector crate: a dev-dependency only, for the tests that run Satin under every
+# tracer and inspector it provides.
+evm2-inspectors = { path = "../../evm2/crates/inspectors", default-features = false }
+
+# alloy
+alloy-consensus = { version = "2.5.0", default-features = false }
+alloy-eips = { version = "2.5.0", default-features = false }
+alloy-primitives = { version = "1.7.0", default-features = false }
+alloy-rlp = { version = "0.3", default-features = false }
+alloy-rpc-types-trace = { version = "2.5.0", default-features = false }
+
+# misc
+secp256k1 = { version = "0.33.1", default-features = false }
+thiserror = { version = "2", default-features = false }
+
+# op-evm2's differential parity tests: the op-revm revision pinned by Foundry.
+op-revm = { git = "https://github.com/foundry-rs/optimism", rev = "206d26cedb9d861b983d89fc71e1122187dfa877", default-features = false }
+revm = { version = "43.0.2", default-features = false }
+
+# Mutation testing (scripts/mutants.sh): every mutant rebuilds the mutated crate and its
+# dependents and relinks every test binary, so this profile keeps release's semantics (the
+# gates' oracle) and rebuilds incrementally. The optimization level trades build time against
+# the oracle's run time and was chosen by measuring both on CI.
+[profile.mutants]
+inherits = "release"
+incremental = true
+debug = false
+opt-level = 3
