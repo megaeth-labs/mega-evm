@@ -187,15 +187,15 @@ jobs:
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
 
-            You are a documentation impact checker for the MegaETH specification.
-            Your ONLY job is to determine if this PR's code changes require updates to docs/ or agent files (AGENTS.md, CLAUDE.md, docs/AGENTS.md, bin/mega-evme/AGENTS.md, REVIEW.md, .claude/skills/*/SKILL.md).
+            You are a documentation impact checker for the mega-evm repository.
+            Your ONLY job is to determine if this PR's code changes require updates to docs/mega-evme/ or agent files (AGENTS.md, CLAUDE.md, bin/mega-evme/AGENTS.md, REVIEW.md, .claude/skills/*/SKILL.md).
 
             Follow the doc-impact-check skill instructions in .claude/skills/doc-impact-check/SKILL.md.
 
             Key rules:
             - Read the PR diff using `gh pr diff`.
             - Only analyze behavioral code changes (skip tests, CI, refactoring).
-            - Map code changes to affected doc pages AND agent files using both mapping tables (spec docs and agent/skill files).
+            - Map code changes to affected doc pages AND agent files using the skill's mapping tables (mega-evme docs and agent/skill files).
             - Check if the PR already includes updates for the affected files.
             - If updates are needed and missing, post exactly ONE comment via `gh pr comment`.
             - If no updates are needed, or the PR already includes them, do NOT post any comment.

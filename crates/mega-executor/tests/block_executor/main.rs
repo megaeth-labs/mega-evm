@@ -2,7 +2,6 @@
 
 mod accessed_block_hashes;
 mod block_limits;
-mod canonical_schedule;
 mod deposit_da_exemption;
 mod deposit_receipt;
 mod discard_transaction;

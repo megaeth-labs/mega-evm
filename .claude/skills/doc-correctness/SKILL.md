@@ -1,6 +1,6 @@
 ---
 name: doc-correctness
-description: Verifies documentation claims in docs/ against implementation source code in this repository. Use when cross-checking doc accuracy, auditing constants and addresses, verifying spec correctness, or validating behavioral rules against source.
+description: Verifies documentation claims in docs/mega-evme/ and agent files against implementation source code in this repository. Use when cross-checking doc accuracy, auditing constants and addresses, verifying CLI docs, or validating behavioral rules against source.
 ---
 
 # Documentation Correctness Verification
@@ -10,31 +10,34 @@ Verify factual claims in the documentation against implementation source: $ARGUM
 Parse the arguments to determine scope.
 Accepted inputs:
 
-- A single page path (e.g., `docs/spec/evm/dual-gas-model.md`) — verify claims on that page.
-- A directory (e.g., `docs/spec/evm/`) — verify all pages in that directory.
-- A claim family (e.g., `gas`, `system-contracts`, `upgrades`, `agent-files`) — verify all claims of that type across all pages.
-- `all` — verify every page listed in `docs/spec/SUMMARY.md` and `docs/mega-evme/SUMMARY.md`, plus all agent files (`AGENTS.md`, `CLAUDE.md`, `docs/spec/AGENTS.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, `.claude/skills/*/SKILL.md`).
+- A single page path (e.g., `docs/mega-evme/commands/run.md` or `AGENTS.md`): verify claims on that page.
+- A directory (e.g., `docs/mega-evme/commands/`): verify all pages in that directory.
+- A claim family (e.g., `cli-commands`, `gas`, `system-contracts`, `upgrades`, `agent-files`): verify all claims of that type across all pages.
+- `all`: verify every page listed in `docs/mega-evme/SUMMARY.md`, plus all agent files (`AGENTS.md`, `CLAUDE.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, `.claude/skills/*/SKILL.md`).
 
 Default (no arguments): verify all pages.
+
+Note: The canonical protocol specification lives in the separate repository `megaeth-labs/specification` (published at [docs.megaeth.com/spec](https://docs.megaeth.com/spec/)).
+This skill verifies local documentation under `docs/mega-evme/` and agent files in this repository.
 
 ## Claim Families
 
 Every verifiable claim in the docs falls into one of these families.
 
-| Family | What to verify | Key source locations |
-|--------|---------------|---------------------|
-| Gas | Gas costs, limits, compute gas caps, storage gas bases, detention caps, refund rules, multipliers | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/evm/instructions.rs`, `crates/mega-evm/src/external/gas.rs` |
-| System Contracts | Addresses, Solidity interfaces, execution semantics, deployment specs, interception behavior | `crates/system-contracts/contracts/`, `crates/mega-evm/src/system/`, address constants in `constants.rs` |
-| Resource Limits | Per-transaction limits (compute gas, data size, KV updates, state growth), per-frame limits, forwarding rules | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/limit/` |
-| Detention | Gas detention caps, volatile data categories, detention trigger conditions | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/access/`, `crates/mega-evm/src/evm/host.rs` |
-| Upgrades | Spec progression, per-upgrade behavioral deltas, activation order, backward compatibility | `crates/mega-evm/src/evm/spec.rs`, `crates/mega-hardforks/src/hardfork.rs`, `crates/mega-executor/src/evm/spec.rs` |
-| Precompiles | Precompile addresses, behavior, gas costs | `crates/mega-evm/src/evm/precompiles.rs` |
-| CLI Commands | Command names, flags, subcommands, default values in mega-evme docs | `bin/mega-evme/src/cmd.rs`, `bin/mega-evme/src/run/`, `bin/mega-evme/src/tx/`, `bin/mega-evme/src/replay/`, `bin/mega-evme/src/common/` |
-| Agent Files | Spec progression lists, system contract tables, source layout descriptions, code path references, unstable spec markers in `AGENTS.md`, `CLAUDE.md`, `docs/spec/AGENTS.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, and `.claude/skills/*/SKILL.md` | Same sources as the claim's primary family (spec progression → `spec.rs`, system contracts → `constants.rs` + `crates/system-contracts/`, source layout → actual directory structure, mega-evme structure → `bin/mega-evme/src/`) |
+| Family           | What to verify                                                                                                                                                                                                               | Key source locations                                                                                                                                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gas              | Gas costs, limits, compute gas caps, storage gas bases, detention caps, refund rules, multipliers                                                                                                                            | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/evm/instructions.rs`, `crates/mega-evm/src/external/gas.rs`                                                                                                              |
+| System Contracts | Addresses, Solidity interfaces, execution semantics, deployment specs, interception behavior                                                                                                                                 | `crates/system-contracts/contracts/`, `crates/mega-evm/src/system/`, address constants in `constants.rs`                                                                                                                          |
+| Resource Limits  | Per-transaction limits (compute gas, data size, KV updates, state growth), per-frame limits, forwarding rules                                                                                                                | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/limit/`                                                                                                                                                                  |
+| Detention        | Gas detention caps, volatile data categories, detention trigger conditions                                                                                                                                                   | `crates/mega-evm/src/constants.rs`, `crates/mega-evm/src/access/`, `crates/mega-evm/src/evm/host.rs`                                                                                                                              |
+| Upgrades         | Spec progression, per-upgrade behavioral deltas, activation order, backward compatibility                                                                                                                                    | `crates/mega-evm/src/evm/spec.rs`, `crates/mega-hardforks/src/hardfork.rs`, `crates/mega-executor/src/evm/spec.rs`                                                                                                                |
+| Precompiles      | Precompile addresses, behavior, gas costs                                                                                                                                                                                    | `crates/mega-evm/src/evm/precompiles.rs`                                                                                                                                                                                          |
+| CLI Commands     | Command names, flags, subcommands, default values in mega-evme docs                                                                                                                                                          | `bin/mega-evme/src/cmd.rs`, `bin/mega-evme/src/run/`, `bin/mega-evme/src/tx/`, `bin/mega-evme/src/replay/`, `bin/mega-evme/src/cache/`, `bin/mega-evme/src/common/`                                                               |
+| Agent Files      | Spec progression lists, system contract tables, source layout descriptions, code path references, unstable spec markers in `AGENTS.md`, `CLAUDE.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, and `.claude/skills/*/SKILL.md` | Same sources as the claim's primary family (spec progression → `spec.rs`, system contracts → `constants.rs` + `crates/system-contracts/`, source layout → actual directory structure, mega-evme structure → `bin/mega-evme/src/`) |
 
 ### Agent File Verification
 
-Agent instruction files (`AGENTS.md`, `CLAUDE.md`, `docs/spec/AGENTS.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, `.claude/skills/*/SKILL.md`) contain code-related claims that can go stale.
+Agent instruction files (`AGENTS.md`, `CLAUDE.md`, `bin/mega-evme/AGENTS.md`, `REVIEW.md`, `.claude/skills/*/SKILL.md`) contain code-related claims that can go stale.
 Treat them as additional pages to audit.
 Key claims to verify:
 
@@ -84,13 +87,13 @@ If the source cannot be found after 5 reads, mark the claim as Ambiguous.
 
 For each claim, compare the doc text against the source and assign a disposition:
 
-| Disposition | Meaning |
-|-------------|---------|
-| **Verified** | Doc matches source exactly. Record: file path and line number. |
-| **Incorrect** | Doc contradicts source. Record: what the doc says, what the source says, and the source location. |
-| **Stale** | Doc was correct for a previous spec but is outdated. Record: which spec introduced the change. |
-| **Ambiguous** | Source is unclear or claim cannot be verified. Record: what was searched and why. |
-| **Version-dependent** | Claim is correct for some specs but not others, and the doc doesn't specify which. |
+| Disposition           | Meaning                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------- |
+| **Verified**          | Doc matches source exactly. Record: file path and line number.                                    |
+| **Incorrect**         | Doc contradicts source. Record: what the doc says, what the source says, and the source location. |
+| **Stale**             | Doc was correct for a previous spec but is outdated. Record: which spec introduced the change.    |
+| **Ambiguous**         | Source is unclear or claim cannot be verified. Record: what was searched and why.                 |
+| **Version-dependent** | Claim is correct for some specs but not others, and the doc doesn't specify which.                |
 
 ### Phase 4: Report
 
@@ -102,13 +105,13 @@ For each claim, compare the doc text against the source and assign a disposition
 
 ### Summary
 
-| Disposition | Count |
-|-------------|-------|
-| Verified | N |
-| Incorrect | N |
-| Stale | N |
-| Ambiguous | N |
-| Version-dependent | N |
+| Disposition       | Count |
+| ----------------- | ----- |
+| Verified          | N     |
+| Incorrect         | N     |
+| Stale             | N     |
+| Ambiguous         | N     |
+| Version-dependent | N     |
 
 ### Findings (Incorrect / Stale / Ambiguous / Version-dependent only)
 
@@ -131,9 +134,9 @@ For each claim, compare the doc text against the source and assign a disposition
 <details>
 <summary>N claims verified</summary>
 
-| # | Page | Claim | Source | Line |
-|---|------|-------|--------|------|
-| 1 | {path} | {claim summary} | `{file}` | {line} |
+| #   | Page   | Claim           | Source   | Line   |
+| --- | ------ | --------------- | -------- | ------ |
+| 1   | {path} | {claim summary} | `{file}` | {line} |
 
 </details>
 ```

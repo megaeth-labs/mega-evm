@@ -1,10 +1,11 @@
 //! Cross-spec compute-gas snapshot.
 //!
-//! [`docs/spec/evm/compute-gas.md`] defines compute gas as a *derived measurement* of inherited EVM
-//! gas: a measurement window opens, the operation runs, and the recorded amount is the EVM gas
-//! consumed inside the window minus storage gas and minus gas forwarded to a child frame. Where
-//! that window opens and closes is consensus-visible, because the amount recorded when an opcode
-//! halts determines which limit is reached first.
+//! The compute-gas specification (`specs/evm/compute-gas.md` in `megaeth-labs/specification`)
+//! defines compute gas as a *derived measurement* of inherited EVM gas: a measurement window opens,
+//! the operation runs, and the recorded amount is the EVM gas consumed inside the window minus
+//! storage gas and minus gas forwarded to a child frame. Where that window opens and closes is
+//! consensus-visible, because the amount recorded when an opcode halts determines which limit is
+//! reached first.
 //!
 //! That makes the recorded amount — not the instruction-table wiring — the thing a refactor of the
 //! per-opcode metering layer must preserve. This suite pins it: a corpus covering every metering
@@ -846,7 +847,8 @@ fn test_compute_gas_snapshot_matches() {
             .unwrap_or_else(|| "snapshots differ in length".to_string());
         panic!(
             "compute-gas snapshot mismatch.\n{diff}\n\n\
-             If this change is intentional, review it against docs/spec/evm/compute-gas.md and \
+             If this change is intentional, review it against specs/evm/compute-gas.md in \
+             megaeth-labs/specification and \
              regenerate with:\n  UPDATE_COMPUTE_GAS_SNAPSHOT=1 cargo test -p mega-evm --test compute_gas"
         );
     }

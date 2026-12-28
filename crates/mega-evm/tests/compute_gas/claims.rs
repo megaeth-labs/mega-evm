@@ -1,5 +1,5 @@
-//! Direct assertions for the normative claims in `docs/spec/evm/compute-gas.md` that the
-//! cross-spec snapshot cannot pin on its own.
+//! Direct assertions for the normative claims in `specs/evm/compute-gas.md` (in the
+//! `megaeth-labs/specification` repository) that the cross-spec snapshot cannot pin on its own.
 //!
 //! The snapshot in [`super`] records *numbers*; it detects that a value moved but does not state
 //! why the value is what it is. These tests assert the rules behind the numbers, so a refactor

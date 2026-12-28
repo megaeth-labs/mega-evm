@@ -79,7 +79,7 @@ Progression: `EQUIVALENCE` → `MINI_REX` → `MINI_REX_1` → `MINI_REX_2` → 
   - Frozen and activated are separate properties.
     `REX6` is frozen and activated on both networks (see `crates/mega-hardforks/src/chain.rs`).
     Freezing forbids further semantic change; scheduling is a later, separate decision made in the node chainspecs and mirrored here in `crates/mega-hardforks/src/chain.rs` for replay tooling.
-  - Specifications of each behavior-introducing spec can be found in the upgrade pages under `docs/spec/upgrades/`; alias rungs have no page of their own and are recorded in the upgrade overview and `docs/spec/hardfork-spec.md`.
+  - Specifications of each behavior-introducing spec live in the canonical separate repository `megaeth-labs/specification` (published at [docs.megaeth.com/spec](https://docs.megaeth.com/spec/)), under `specs/upgrades/`; alias rungs have no page of their own and are recorded in the upgrade overview and `specs/hardfork-spec.md` there.
 - **Hardfork** (`MegaHardfork`) defines network upgrade events (when specs activate).
   Every hardfork schedules a spec rung of its own — the fork→spec mapping is 1:1.
   `MiniRex1` and `MiniRex2` schedule the alias specs `MINI_REX_1` and `MINI_REX_2`, whose `behavior()` projects to `EQUIVALENCE` and `MINI_REX` respectively.
@@ -382,8 +382,7 @@ When the agent is requested to implement a new feature or bug fix, it should con
   Run `cargo fmt --all --check` before completion.
 - **Keep documentation up to date.**
   When making changes, always check whether related documentation needs updating.
-  The primary documentation is in `docs/`.
-  The spec documentation is under `docs/spec/`, and the mega-evme documentation is under `docs/mega-evme/`.
+  The protocol specification lives in the separate repository `megaeth-labs/specification` (published at [docs.megaeth.com/spec](https://docs.megaeth.com/spec/)), while local documentation in this repository lives under `docs/mega-evme/`.
   Also update this `AGENTS.md` when relevant (e.g., unstable spec marker, spec progression list, system contract table).
 - **One sentence, one line.**
   When writing markdown or similar format files, put each sentence in a separate line.
@@ -393,10 +392,8 @@ When the agent is requested to implement a new feature or bug fix, it should con
 
 ## Documentation Conventions (`docs/`)
 
-The `docs/` directory is organized into two GitBook sections:
+The `docs/` directory contains the GitBook documentation for the `mega-evme` CLI tool:
 
-- **`docs/spec/`** — The public-facing specification for the MegaETH blockchain's execution layer — covering MegaEVM, system contracts, oracle services, resource metering, and the upgrade history.
-  It is framed as a protocol specification, not as documentation for a specific crate.
-- **`docs/mega-evme/`** — Documentation for the `mega-evme` CLI tool.
+- **`docs/mega-evme/`**: Reference documentation, command guides, configuration options, and tracing guides for the `mega-evme` CLI tool.
 
-All conventions for writing and editing the spec documentation (audience, content rules, upgrade page format, writing style) are defined in [`docs/spec/AGENTS.md`](docs/spec/AGENTS.md).
+The public-facing protocol specification for MegaETH's execution layer lives in the separate repository `megaeth-labs/specification` (published at [docs.megaeth.com/spec](https://docs.megaeth.com/spec/)).

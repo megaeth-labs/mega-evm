@@ -26,8 +26,9 @@ and mapped to specs in `crates/mega-executor/src/evm/spec.rs`.
 
 Available specs: `EQUIVALENCE`, `MINI_REX`, `MINI_REX_1`, `MINI_REX_2`, `REX`, `REX1`, `REX2`, `REX3`, `REX4`, `REX5`, `REX6` (`MINI_REX_1` and `MINI_REX_2` are alias rungs executing `EQUIVALENCE` and `MINI_REX` behavior respectively).
 
-This page details only the first few; the authoritative per-spec behavior is the specification under
-`docs/spec/`, whose upgrade pages cover every spec.
+This page details only the first few; the authoritative per-spec behavior lives in the canonical
+MegaETH specification (`megaeth-labs/specification`, published at [docs.megaeth.com/spec](https://docs.megaeth.com/spec/)),
+whose upgrade pages cover every spec.
 
 ### EQUIVALENCE
 
