@@ -383,6 +383,19 @@ impl TxHandlerHooks<MegaTypes> for MegaHooks {
             host.ext_mut().mechanisms.start_from_reservoir = Some(charge.min(reservoir));
         }
         start_pending(host);
+        if let TxKind::Call(to) = envelope.kind() {
+            let (caller, input) = (host.tx_env().origin, envelope.input().clone());
+            let (value, live) = (envelope.value(), host.ext().system_address);
+            let frame = crate::system_delegation::first_frame(
+                host, live, caller, to, &input, value, tx_gas,
+            )?;
+            return match frame {
+                Some(frame) => {
+                    Ok(Some(execute_initial_frame(host, frame, tx_gas, limit, reservoir)?))
+                }
+                None => Ok(None),
+            };
+        }
         unbumpable_tx_creation(host, envelope, tx_gas, limit, reservoir)
     }
 
@@ -824,8 +837,7 @@ fn execute_deposit_body(
         chain_id: U256::from(host.version().chain_id),
         ..TxEnvExt::default()
     };
-    let frame =
-        prepare_initial_frame(host, tx.from, nonce, tx.to, &tx.input, tx.value, &mut tx_gas)?;
+    let frame = initial_frame(host, tx.from, nonce, tx.to, &tx.input, tx.value, &mut tx_gas)?;
     let unbumpable = creation_nonce_unbumpable(host, tx, nonce, &frame)?;
     #[cfg(feature = "compare")]
     let given_back = host.ext().tx_start_charge;
@@ -871,6 +883,27 @@ fn execute_deposit_body(
     )
 }
 
+/// A transaction's first frame: the live system address's when its delegation is not followed
+/// ([`crate::system_delegation::first_frame`]), else as evm2 prepares it.
+pub(crate) fn initial_frame(
+    host: &mut Evm<'_, MegaTypes>,
+    caller: alloy_primitives::Address,
+    nonce: u64,
+    to: TxKind,
+    input: &alloy_primitives::Bytes,
+    value: U256,
+    tx_gas: &mut GasTracker,
+) -> HandlerResult<InitialFrame<MegaTypes>> {
+    let live = host.ext().system_address;
+    if let TxKind::Call(to) = to &&
+        let Some(frame) =
+            crate::system_delegation::first_frame(host, live, caller, to, input, value, tx_gas)?
+    {
+        return Ok(frame);
+    }
+    prepare_initial_frame(host, caller, nonce, to, input, value, tx_gas)
+}
+
 /// Whether a deposit's first frame is a creation whose creator's nonce (`u64::MAX`) cannot be
 /// bumped. revm checks the caller's balance first (a value it cannot fund stays the out-of-funds
 /// failure), then answers the creation when the bump fails, before anything is created: Satin's
@@ -901,7 +934,7 @@ fn creation_nonce_unbumpable(
 /// loads and prices the created address) on a copy of the transaction's gas, and answered with
 /// [`unbumpable_creation`] on the gas the transaction had before its first frame's start record:
 /// the start makes no record, so its charge is given back, and the created account's state gas is
-/// not kept. `None` for every other transaction, and when the runtime gas phase cannot pay
+/// not kept. `None` for every other creation, and when the runtime gas phase cannot pay
 /// (evm2 then builds the frame and halts it as usual).
 fn unbumpable_tx_creation(
     host: &mut Evm<'_, MegaTypes>,
@@ -910,9 +943,6 @@ fn unbumpable_tx_creation(
     limit: u64,
     reservoir: u64,
 ) -> HandlerResult<Option<MessageResult<MegaTypes>>> {
-    if !envelope.kind().is_create() {
-        return Ok(None);
-    }
     let caller = host.tx_env().origin;
     let (nonce, balance) = {
         let account = host.state_mut().account(&caller)?;

@@ -28,8 +28,7 @@ use evm2::{
             self, AppliedAuth, AuthAccounting, Eip7702Authorization, RuntimeAuthCharges,
             apply_auth_list,
         },
-        execute_initial_frame, initial_gas_and_reservoir, prepare_initial_frame,
-        runtime_oog_result,
+        execute_initial_frame, initial_gas_and_reservoir, runtime_oog_result,
     },
     handler::{GasSettlement, TxHandlerHooks},
     interpreter::{GasTracker, MessageResult},
@@ -245,7 +244,7 @@ pub fn execute(
     }
     crate::tx::start_pending(host);
     let frame =
-        prepare_initial_frame(host, caller, tx.nonce, to, &tx.input, tx.value, &mut tx_gas)?;
+        crate::tx::initial_frame(host, caller, tx.nonce, to, &tx.input, tx.value, &mut tx_gas)?;
     // A first frame the runtime gas phase cannot pay is settled here, as Satin opens no frame for
     // it: an inspector sees none.
     if frame.runtime_oog {

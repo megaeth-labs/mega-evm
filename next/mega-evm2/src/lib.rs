@@ -12,6 +12,7 @@
 //!   code-deposit and precompile sites: `detention.rs`;
 //! - interceptors (`MegaLimitControl`, `MegaAccessControl`, the Oracle's hints): `intercept.rs`;
 //! - transaction handlers (body history, first frame, settlement, deposits, L1 fee): `tx.rs`;
+//! - the live system address's unfollowed delegation: `system_delegation.rs`;
 //! - EIP-7702 transactions: `eip7702.rs`; keyless deployment: `keyless.rs`;
 //! - per-transaction state of volatile-access control, hints and authorities: `satin_ext.rs`;
 //! - the Oracle seam (the node's oracle service, an observer of the Oracle's reads and writes):
@@ -44,6 +45,7 @@ pub mod salt_hash;
 pub mod satin_ext;
 mod system_code;
 pub mod system_contracts;
+pub mod system_delegation;
 pub mod tx;
 pub mod witness;
 
@@ -1249,71 +1251,52 @@ fn mega_call_impl(
     // beneficiary's in a frame whose volatile access is off.
     let kept = refusal_gas(gas, state);
     let value_cost = if kept.is_some() { call_value_cost(state, &stack, kind) } else { 0 };
-    let result = call_with(
-        stack,
-        gas,
-        state,
-        kind,
-        |gas, state, msg| {
-            let mut start = StartRecords::default();
-            // A call past the call-stack limit is refused for its depth before it moves value, so
-            // it makes no record and is charged none, as a creation refused for its depth is not.
-            let too_deep = msg.depth > max_call_depth(state.host());
-            let transfers = !too_deep &&
-                matches!(kind, MessageKind::Call | MessageKind::CallCode) &&
-                !msg.value.is_zero() &&
-                msg.caller != msg.destination;
-            if transfers {
-                let host = state.host();
-                let caller_info =
-                    host.state_mut().account_info_untracked(&msg.caller).ok().flatten();
-                let can_fund = caller_info.as_ref().is_some_and(|i| i.balance >= msg.value);
-                if can_fund {
-                    let dest_info =
-                        host.state_mut().account_info_untracked(&msg.destination).ok().flatten();
-                    let (c, d) = (changed(host, msg.caller), changed(host, msg.destination));
-                    start = StartRecords::two(
-                        (msg.caller, c),
-                        (msg.destination, d),
-                        dest_info.is_none_or(|i| i.is_empty()) as i64,
-                        true,
-                    );
-                }
+    // The live system address runs no delegated code (`SATIN-MST-011`).
+    let unfollowed =
+        stack.peek(1).is_some_and(|to| state.host().ext().system_address == Some(to.to_address()));
+    let before = |gas: &mut Gas,
+                  state: &mut InterpreterState<'_, '_, MegaTypes>,
+                  msg: &mut Message<MegaTypes>|
+     -> Result {
+        let mut start = StartRecords::default();
+        // A call past the call-stack limit is refused for its depth before it moves value, so
+        // it makes no record and is charged none, as a creation refused for its depth is not.
+        let too_deep = msg.depth > max_call_depth(state.host());
+        let transfers = !too_deep &&
+            matches!(kind, MessageKind::Call | MessageKind::CallCode) &&
+            !msg.value.is_zero() &&
+            msg.caller != msg.destination;
+        if transfers {
+            let host = state.host();
+            let caller_info = host.state_mut().account_info_untracked(&msg.caller).ok().flatten();
+            let can_fund = caller_info.as_ref().is_some_and(|i| i.balance >= msg.value);
+            if can_fund {
+                let dest_info =
+                    host.state_mut().account_info_untracked(&msg.destination).ok().flatten();
+                let (c, d) = (changed(host, msg.caller), changed(host, msg.destination));
+                start = StartRecords::two(
+                    (msg.caller, c),
+                    (msg.destination, d),
+                    dest_info.is_none_or(|i| i.is_empty()) as i64,
+                    true,
+                );
             }
-            let sender = state.host().ext().sender;
-            // An account the transaction created and destroyed counts nothing more (Satin): a
-            // value moved to it makes no record, so its start charge holds none
-            // (`count_start` counts none for it either).
-            let ext = state.host().ext();
-            let records = start
-                .accounts()
-                .iter()
-                .filter(|(a, c)| {
-                    !c && *a != sender && (!ext.is_destroyed(a) || off("destroyed_start_charge"))
-                })
-                .count() as u64;
-            let prices = state.host().ext().prices_history;
-            let start_charge = if prices { records * WRITE_RECORD_SIZE * CPHB } else { 0 };
-            if start_charge > 0 {
-                let stipend = if !msg.value.is_zero() &&
-                    matches!(kind, MessageKind::Call | MessageKind::CallCode)
-                {
-                    2_300
-                } else {
-                    0
-                };
-                start_charge_or_hand_back(
-                    gas,
-                    state,
-                    records * WRITE_RECORD_SIZE,
-                    msg.gas_limit - stipend,
-                )?;
-            }
-            let r = gas.reservoir();
-            let share = reservoir_share(r);
-            msg.reservoir = share;
-            gas.set_reservoir(r - share);
-            let start = (start.n != 0).then_some(start);
+        }
+        let sender = state.host().ext().sender;
+        // An account the transaction created and destroyed counts nothing more (Satin): a
+        // value moved to it makes no record, so its start charge holds none
+        // (`count_start` counts none for it either).
+        let ext = state.host().ext();
+        let records = start
+            .accounts()
+            .iter()
+            .filter(|(a, c)| {
+                !c && *a != sender && (!ext.is_destroyed(a) || off("destroyed_start_charge"))
+            })
+            .count() as u64;
+        let prices = state.host().ext().prices_history;
+        let start_charge = if prices { records * WRITE_RECORD_SIZE * CPHB } else { 0 };
+        if start_charge > 0 {
             let stipend = if !msg.value.is_zero() &&
                 matches!(kind, MessageKind::Call | MessageKind::CallCode)
             {
@@ -1321,49 +1304,75 @@ fn mega_call_impl(
             } else {
                 0
             };
-            let allowance = if stipend != 0 && prices && !off("allowance") {
-                HISTORY_ALLOWANCE_BYTES * CPHB
+            start_charge_or_hand_back(
+                gas,
+                state,
+                records * WRITE_RECORD_SIZE,
+                msg.gas_limit - stipend,
+            )?;
+        }
+        let r = gas.reservoir();
+        let share = reservoir_share(r);
+        msg.reservoir = share;
+        gas.set_reservoir(r - share);
+        let start = (start.n != 0).then_some(start);
+        let stipend =
+            if !msg.value.is_zero() && matches!(kind, MessageKind::Call | MessageKind::CallCode) {
+                2_300
             } else {
                 0
             };
-            state.host().ext_mut().push_child(start_charge, r - share, start, allowance);
-            detention::on_suspend(gas, state, stipend);
-            let beneficiary = state.host().block().beneficiary;
-            if (msg.call_target == beneficiary || msg.code_address == beneficiary) &&
-                !off("beneficiary")
-            {
-                let cap = state.host().ext().detention.cap;
-                let forwarded = msg.gas_limit - stipend;
-                detention::commit_read(state.host().ext_mut(), gas.tracker_mut(), cap, forwarded);
-            }
-            let remaining = detention::available(gas.tracker(), &state.host().ext().detention);
-            state.host().ext_mut().last_caller_remaining = remaining;
-            #[cfg(feature = "compare")]
-            regular_check::on_forward(state.host(), gas.tracker());
-            Ok(())
-        },
-        |gas, state, msg, result| {
-            let success = result.stop.is_success();
-            let entry = state.host().ext_mut().pop_child(success);
-            gas.set_reservoir(gas.reservoir() + entry.kept_reservoir);
-            #[cfg(feature = "compare")]
-            regular_check::on_merged(state.host(), msg, result, gas.tracker());
-            #[cfg(not(feature = "compare"))]
-            let _ = msg;
-            if !success && entry.start_charge > 0 {
-                refill_history(gas, state, entry.start_charge / CPHB);
-            }
-            if success && entry.takebacks > 0 {
-                refill_history(gas, state, entry.takebacks * WRITE_RECORD_SIZE);
-            }
-            // Satin `hold_caller`: a failed child restored records a take-back had freed
-            // while a hint it sent into that room stays: the caller resumes over a limit.
-            if !success && let Some(stop) = crate::satin_ext::hold_caller(state.host().ext()) {
-                return stop_on_resume(gas, state, stop);
-            }
-            Ok(())
-        },
-    );
+        let allowance = if stipend != 0 && prices && !off("allowance") {
+            HISTORY_ALLOWANCE_BYTES * CPHB
+        } else {
+            0
+        };
+        state.host().ext_mut().push_child(start_charge, r - share, start, allowance);
+        detention::on_suspend(gas, state, stipend);
+        let beneficiary = state.host().block().beneficiary;
+        if (msg.call_target == beneficiary || msg.code_address == beneficiary) &&
+            !off("beneficiary")
+        {
+            let cap = state.host().ext().detention.cap;
+            let forwarded = msg.gas_limit - stipend;
+            detention::commit_read(state.host().ext_mut(), gas.tracker_mut(), cap, forwarded);
+        }
+        let remaining = detention::available(gas.tracker(), &state.host().ext().detention);
+        state.host().ext_mut().last_caller_remaining = remaining;
+        #[cfg(feature = "compare")]
+        regular_check::on_forward(state.host(), gas.tracker());
+        Ok(())
+    };
+    let after = |gas: &mut Gas,
+                 state: &mut InterpreterState<'_, '_, MegaTypes>,
+                 msg: &Message<MegaTypes>,
+                 result: &evm2::interpreter::MessageResult<MegaTypes>|
+     -> Result {
+        let success = result.stop.is_success();
+        let entry = state.host().ext_mut().pop_child(success);
+        gas.set_reservoir(gas.reservoir() + entry.kept_reservoir);
+        #[cfg(feature = "compare")]
+        regular_check::on_merged(state.host(), msg, result, gas.tracker());
+        #[cfg(not(feature = "compare"))]
+        let _ = msg;
+        if !success && entry.start_charge > 0 {
+            refill_history(gas, state, entry.start_charge / CPHB);
+        }
+        if success && entry.takebacks > 0 {
+            refill_history(gas, state, entry.takebacks * WRITE_RECORD_SIZE);
+        }
+        // Satin `hold_caller`: a failed child restored records a take-back had freed
+        // while a hint it sent into that room stays: the caller resumes over a limit.
+        if !success && let Some(stop) = crate::satin_ext::hold_caller(state.host().ext()) {
+            return stop_on_resume(gas, state, stop);
+        }
+        Ok(())
+    };
+    let result = if unfollowed {
+        system_delegation::call_with(stack, gas, state, kind, before, after)
+    } else {
+        call_with(stack, gas, state, kind, before, after)
+    };
     settle_call_refusal(gas, state, kept, value_cost, result)?;
     detention::on_resume(gas, state)
 }
@@ -1579,8 +1588,10 @@ impl MessageHooks<MegaTypes> for StartHooks {
         if msg.depth > max_call_depth(evm) {
             return Ok(None);
         }
+        system_delegation::drop_indicator::<MegaTypes>(evm.ext().system_address, msg);
         // A transaction whose sender or recipient is the block beneficiary, or whose
-        // recipient delegates to it, reads volatile data from its start: detained at compute 0.
+        // recipient delegates to it, reads volatile data from its start: detained at compute 0. The
+        // live system address's delegation is not followed, so it is no delegate here.
         // A creation has no recipient: its created address is no recipient even when it is the
         // beneficiary, and its loads of it are the creation's own checks, not volatile reads.
         if msg.depth == 0 && !off("tx_beneficiary") {
