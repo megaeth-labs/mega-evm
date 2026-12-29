@@ -262,12 +262,11 @@ fn witness_warm_and_cold_caches_name_the_same_keys() {
     assert_same_block(&replayed, &warm);
 }
 
-/// An Oracle read made before its charge loads the slot even when its frame then runs out of gas
-/// at the `SLOAD` (`SATIN-ORCL-004`): the building node's service answered it, and it pushed
-/// nothing; the slot is in the transaction's state and in the witness, and the replay, which runs
-/// no service, makes the same read and needs it (`SATIN-WIT-012`).
+/// An Oracle `SLOAD` whose frame cannot pay its cold access makes no read (`SATIN-ORCL-004`): the
+/// slot is in no state the transaction left and not in the witness (`SATIN-WIT-012`), and the
+/// replay on that witness gives the same block and reads no such slot.
 #[test]
-fn witness_oracle_oog_read_is_required_evidence() {
+fn witness_oracle_oog_read_is_no_evidence() {
     let parent = chain(L1::Present);
     let service = Arc::new(OracleAnswers::from_iter([(U256::from(ORACLE_SLOT), U256::from(42))]));
     let built = produce_over(
@@ -277,20 +276,12 @@ fn witness_oracle_oog_read_is_required_evidence() {
         &included(&[call(OTHER, 0, ORACLE_OOG)]),
     );
     assert!(built.output.receipts[0].status, "the caller goes on after its call ran out of gas");
-    let oracle = built.output.tx_states[0].account_changes_for(&ORACLE).unwrap();
-    assert!(oracle.storage.slots.contains_key(&U256::from(ORACLE_SLOT)));
-    let slot = Evidence::Slot(ORACLE, U256::from(ORACLE_SLOT));
-    assert_eq!(
-        built.witness.slot(&ORACLE, &U256::from(ORACLE_SLOT)),
-        Some(U256::from(ORACLE_HELD))
-    );
+    let oracle = built.output.tx_states[0].account_changes_for(&ORACLE).expect("the Oracle ran");
+    assert!(!oracle.storage.slots.contains_key(&U256::from(ORACLE_SLOT)));
+    assert_eq!(built.witness.slot(&ORACLE, &U256::from(ORACLE_SLOT)), None);
     let (replayed, read) = replayed(built.witness.clone(), &built.included);
     assert_same_block(&replayed, &built);
-    assert!(read.contains(&slot));
-    let mut witness = built.witness.clone();
-    witness.remove(&slot);
-    let (result, _) = replay(witness, &built.included);
-    assert_eq!(missing(&result.expect_err("the unpaid read is needed")), slot);
+    assert!(!read.contains(&Evidence::Slot(ORACLE, U256::from(ORACLE_SLOT))));
 }
 
 /// A dropped candidate's block hash and SALT buckets stay in the building node's exports, and so

@@ -1,4 +1,4 @@
-//! The Oracle's storage reads: made before their cold access is charged (`SATIN-ORCL-004`,
+//! The Oracle's storage reads: made once their cold access is paid (`SATIN-ORCL-004`,
 //! `SATIN-DET-003`), and served by the oracle service only for a transaction that is neither a
 //! deposit nor a Mega System Transaction (`SATIN-ORCL-005`; a system call's reads are
 //! `system_call_oracle.rs`'s).
@@ -63,35 +63,75 @@ fn oracle_called_with(forward: u16) -> InMemoryDB {
     db
 }
 
-/// An Oracle frame's read is made before its cold access, `COLD_SLOAD_COST` (2,100, the warm base
-/// included), is charged (`SATIN-ORCL-004`): forwarded 53 of gas the frame has 50 left at its
-/// `SLOAD` once `PUSH1` (3) is paid, short even of the warm base, and forwarded 2,102 it has 2,099,
-/// short of the cold access by one; either way the slot is loaded, the service asked and the read
-/// marked, at the compute before the cold access (`SATIN-DET-003`) — TOP's 3,016 (five `PUSH0`s,
-/// `PUSH20`, `PUSH2` and the cold `CALL`'s 3,000) and the Oracle frame's 3 — so the limit is
-/// 3,019 + 20,000,000; then the frame runs out of gas (the call fails), the mark standing. With
-/// 2,100 at the `SLOAD` the read completes, at the same limit.
+/// An Oracle frame's `SLOAD` pays its cold access, `COLD_SLOAD_COST` (2,100, the warm base
+/// included), before it reads (`SATIN-ORCL-004`): forwarded 53 of gas the frame has 50 left at it
+/// once `PUSH1` (3) is paid, short even of the warm base, and forwarded 2,102 it has 2,099; either
+/// way the frame runs out of gas with no slot loaded, no request and no mark. With 2,100 the read
+/// completes and is marked at the compute its charge is part of (`SATIN-DET-003`): TOP's 3,016
+/// (five `PUSH0`s, `PUSH20`, `PUSH2` and the cold `CALL`'s 3,000), the Oracle frame's 3 and the
+/// 2,100, so the limit is 5,119 + 20,000,000.
 #[test]
-fn test_an_oracle_read_short_of_its_cold_access_loads_asks_and_marks() {
-    for (forward, completed) in [(53, 0), (2_102, 0), (2_103, 1), (4_102, 1)] {
+fn test_an_oracle_read_is_charged_its_cold_access_before_it_is_made() {
+    for (forward, completed) in [(53, false), (2_102, false), (2_103, true), (4_102, true)] {
         let mut evm = satin_evm(oracle_called_with(forward));
         let out = evm.transact(&legacy(SENDER, TOP, 1_000_000)).expect("a valid call").detach();
         assert!(out.result.status, "{forward}");
-        assert_eq!(word(&out.result.output), completed, "the call's success, {forward}");
-        assert_eq!(evm.ext().oracle_reads, 1, "the service asked, {forward}");
-        assert_eq!(evm.ext().detention.limit, Some(20_003_019), "the read marked, {forward}");
-        let oracle = out.pending_state.account_changes_for(&ORACLE).expect("the Oracle loaded");
-        assert!(oracle.storage.slots.contains_key(&U256::from(5)), "slot 5 loaded, {forward}");
+        assert_eq!(word(&out.result.output), u64::from(completed), "the call, {forward}");
+        assert_eq!(evm.ext().oracle_reads, u64::from(completed), "the service, {forward}");
+        assert_eq!(evm.ext().detention.limit, completed.then_some(20_005_119), "{forward}");
+        assert_eq!(slot_loaded(&out.pending_state), completed, "slot 5 loaded, {forward}");
     }
 }
 
-/// The Oracle's own code (version 2.0.0) reached with too little gas for its read: TOP calls
-/// `getSlot(5)` with 250 of gas, which reaches the Oracle's `SLOAD` with 29 left, then loops. The
-/// read is made and marked all the same before the child runs out of gas, so the loop, on the
-/// transaction's 30,000,000 of gas, is stopped at the compute limit the mark set, the rest of its
-/// gas unspent, and does not run out of gas.
+/// Whether slot 5 of the Oracle is in `state`.
+fn slot_loaded(state: &evm2::evm::PendingState) -> bool {
+    let oracle = state.account_changes_for(&ORACLE).expect("the Oracle loaded");
+    oracle.storage.slots.contains_key(&U256::from(5))
+}
+
+/// A transaction the beneficiary sends is detained from its start: with a cap of 5,118 the read's
+/// charge is the crossing, one short of TOP's 3,016, the Oracle frame's 3 and the 2,100. The
+/// Oracle's frame is stopped on the gas it held before the `SLOAD`, with no slot loaded, no
+/// request and the limit as it was. With 5,119 the read completes.
 #[test]
-fn test_an_oracle_read_below_its_warm_base_marks_and_the_caller_reaches_the_compute_stop() {
+fn test_an_oracle_read_whose_charge_is_detentions_crossing_is_not_made() {
+    for (cap, completed) in [(5_118, false), (5_119, true)] {
+        let own = BlockEnv::<MegaTypes> { beneficiary: SENDER, ..common::block() };
+        let mut evm = common::evm(own, Db::new(oracle_called_with(10_000)));
+        evm.ext_mut().limits.cap = cap;
+        let out = evm.transact(&legacy(SENDER, TOP, 1_000_000)).expect("a valid call").detach();
+        assert_eq!(evm.ext().oracle_reads, u64::from(completed), "the service, {cap}");
+        assert_eq!(slot_loaded(&out.pending_state), completed, "slot 5 loaded, {cap}");
+        assert_eq!(evm.ext().detention.limit, Some(cap), "{cap}");
+        // The stop took no compute, so TOP returns the call's failure; the paid read took all
+        // that was left, so TOP is stopped at its next opcode.
+        assert_eq!(evm.ext().top_stop, completed.then_some((2, cap)), "{cap}");
+        if !completed {
+            assert_eq!(word(&out.result.output), 0, "the call failed");
+        }
+    }
+}
+
+/// A frame that reverts after its read keeps the mark: TOP calls the Oracle, whose code reads slot
+/// 5 and reverts.
+#[test]
+fn test_a_read_that_reverts_later_keeps_its_mark() {
+    let mut db = oracle_called_with(10_000);
+    db.insert_account_info(&ORACLE, code(&[0x60, 0x05, 0x54, 0x5f, 0x5f, 0xfd]));
+    let mut evm = satin_evm(db);
+    let out = evm.transact(&legacy(SENDER, TOP, 1_000_000)).expect("a valid call").detach();
+    assert_eq!(word(&out.result.output), 0, "the call reverted");
+    assert_eq!(evm.ext().oracle_reads, 1);
+    assert_eq!(evm.ext().detention.limit, Some(20_005_119));
+    assert!(slot_loaded(&out.pending_state));
+}
+
+/// The Oracle's own code (version 2.0.0) reached with too little gas for its read: TOP calls
+/// `getSlot(5)` with 250 of gas, which reaches the Oracle's `SLOAD` with 29 left, then loops.
+/// Nothing is read or marked, so the loop is under no compute limit and runs out of the
+/// transaction's 30,000,000 of gas.
+#[test]
+fn test_an_unpaid_oracle_read_leaves_its_caller_undetained() {
     let selector = alloy_primitives::keccak256("getSlot(uint256)");
     let mut input = selector[..4].to_vec();
     input.extend_from_slice(&U256::from(5).to_be_bytes::<32>());
@@ -109,22 +149,11 @@ fn test_an_oracle_read_below_its_warm_base_marks_and_the_caller_reaches_the_comp
     db.insert_account_storage(&ORACLE, &U256::from(5), &U256::from(ON_CHAIN));
     let mut evm = satin_evm(db);
     let out = evm.transact(&legacy(SENDER, TOP, 30_000_000)).expect("a valid call").detach();
-    assert_eq!(evm.ext().oracle_reads, 1, "the service asked");
-    let limit = evm.ext().detention.limit.expect("the read marked");
+    assert_eq!((evm.ext().oracle_reads, evm.ext().detention.limit), (0, None));
+    assert!(!slot_loaded(&out.pending_state));
     assert!(!out.result.status);
-    assert_eq!(
-        out.result.output.as_ref(),
-        mega_evm2::limit_exceeded_output(2, limit).as_slice(),
-        "the compute stop"
-    );
-    assert_eq!(evm.ext().top_stop, Some((2, limit)));
-    assert!(
-        out.result.tx_gas_used() < 21_000_000,
-        "gas left unspent: {}",
-        out.result.tx_gas_used()
-    );
-    let oracle = out.pending_state.account_changes_for(&ORACLE).expect("the Oracle loaded");
-    assert!(oracle.storage.slots.contains_key(&U256::from(5)), "slot 5 loaded");
+    assert_eq!(evm.ext().top_stop, None);
+    assert_eq!(out.result.tx_gas_used(), 30_000_000);
 }
 
 /// The Oracle's code returning its slot 5: `PUSH1 5; SLOAD; PUSH0; MSTORE; PUSH1 32; PUSH0;

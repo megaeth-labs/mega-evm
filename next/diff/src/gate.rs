@@ -13,7 +13,7 @@
 //! class the owner signed off whose shape the gate checks in full, enabled by name (`[[class]]`,
 //! [`HALTED_FIRST_FRAME`], [`INVALID_IMMEDIATE_LABEL`], [`DUP_STACK_LABEL`],
 //! [`MEMORY_LIMIT_LABEL`], [`AUTH_PREFLIGHT_READS`], [`MODEXP_FORMULA_PRICE`],
-//! [`RESERVOIR_GIVE_BACK`], [`DEPOSIT_HISTORY`], [`ORACLE_READ_BEFORE_CHARGE`],
+//! [`RESERVOIR_GIVE_BACK`], [`DEPOSIT_HISTORY`], [`ORACLE_CHARGE_BEFORE_READ`],
 //! [`REFUSAL_COSTS_NOTHING`], [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`],
 //! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`],
 //! [`HINT_PRICE`],
@@ -247,13 +247,12 @@ pub const RESERVOIR_GIVE_BACK: &str = "reservoir_give_back";
 /// engine replay gate and the block executor gate run it again too ([`REPLAY_RERUN_CLASSES`]).
 pub const DEPOSIT_HISTORY: &str = "deposit_history";
 
-/// An Oracle `SLOAD` whose regular gas cannot pay the cold access, `COLD_SLOAD_COST` with its warm
-/// base, still loads the slot, asks the service and marks the read before it runs out of gas
-/// (`SATIN-ORCL-004`, `SATIN-DET-003`); the reference charges the warm base first, runs out of gas
-/// before any of it when the rest cannot then be paid, and marks a read once both are paid.
-/// Checked by running the case again with the reference's order
-/// ([`ReferenceRule::OracleColdSkip`]).
-pub const ORACLE_READ_BEFORE_CHARGE: &str = "oracle_read_before_charge";
+/// An Oracle `SLOAD` pays its cold access, `COLD_SLOAD_COST` with its warm base in one charge,
+/// before it loads the slot and asks the service (`SATIN-ORCL-004`), so one gas detention stops at
+/// that charge makes no read and keeps its whole gas; the reference pays the warm base first, on
+/// its own, and makes the read before the rest once its gas is seen to cover it. Checked by
+/// running the case again with the reference's order ([`ReferenceRule::OracleColdSkip`]).
+pub const ORACLE_CHARGE_BEFORE_READ: &str = "oracle_charge_before_read";
 
 /// A refused volatile read costs nothing: the frame reverts on the gas it held when the opcode
 /// was reached, and an opcode volatile whatever its operands is refused before they are checked
@@ -329,7 +328,7 @@ const CLASSES: [&str; 17] = [
     MODEXP_FORMULA_PRICE,
     RESERVOIR_GIVE_BACK,
     DEPOSIT_HISTORY,
-    ORACLE_READ_BEFORE_CHARGE,
+    ORACLE_CHARGE_BEFORE_READ,
     REFUSAL_COSTS_NOTHING,
     MST_PACKING_BUDGETS,
     SYSTEM_CONTRACT_DEPLOYMENT,
@@ -617,7 +616,7 @@ pub const RERUN_CLASSES: [(&str, ReferenceRule); 11] = [
     (AUTH_PREFLIGHT_READS, ReferenceRule::ShortListUnsimulated),
     (MODEXP_FORMULA_PRICE, ReferenceRule::ModexpBoundFirst),
     (DEPOSIT_HISTORY, ReferenceRule::DepositHistoryExempt),
-    (ORACLE_READ_BEFORE_CHARGE, ReferenceRule::OracleColdSkip),
+    (ORACLE_CHARGE_BEFORE_READ, ReferenceRule::OracleColdSkip),
     (REFUSAL_COSTS_NOTHING, ReferenceRule::RefusalAfterStaticGas),
     (DELEGATE_REFUSAL, ReferenceRule::DelegateRefusalOnStaticGas),
     (ONCE_PER_BLOCK_RESOLUTION, ReferenceRule::RegistryReadPerTransaction),

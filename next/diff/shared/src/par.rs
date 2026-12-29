@@ -5,7 +5,7 @@
 //!
 //! - deposits and Mega System Transactions pay history gas, a failed deposit reporting its body and
 //!   calldata as history bytes (`par_dep_*`, `par_mst_*`);
-//! - an Oracle read is made before its cold access, its warm base included, is charged
+//! - an Oracle read is charged its cold access, its warm base included, before it is made
 //!   (`par_orcl_read_*`);
 //! - a refused volatile read costs nothing (`par_refused_*`);
 //! - a keyless deployment is recognized only once its arguments decode (`par_keyless_*`);
@@ -43,7 +43,7 @@ fn par(name: &'static str, rules: &[&'static str], accounts: Vec<Account>, gas: 
 pub fn all() -> Vec<Scenario> {
     let mut v = Vec::new();
     v.extend(deposit_history());
-    v.extend(oracle_read_before_charge());
+    v.extend(oracle_charge_before_read());
     v.extend(refusals());
     v.extend(keyless());
     v.extend(hints());
@@ -145,15 +145,14 @@ fn oracle_then_remaining(forward: u64) -> Vec<u8> {
 }
 
 /// An Oracle frame short of its read's cold access, `COLD_SLOAD_COST` (2,100, its warm base
-/// included), still loads the slot, asks the service and marks the read, then runs out of gas:
-/// forwarded 2,102 (2,099 left at the `SLOAD` once `PUSH1` is paid), 2,053 (2,050: the warm base
-/// paid, not the rest, where the reference, charging the warm base first, runs out of gas before
-/// the read) or 53 (50: short even of the warm base); with 4,102 the read completes. Either way the
-/// mark is at the compute before the cold access, which `remainingComputeGas()` then shows. Last,
-/// the Oracle's own code reached with too little gas for its read (`getSlot(5)` forwarded 250, 29
-/// left at its `SLOAD`), its caller looping on: the mark stands, so the loop is stopped at the
-/// compute limit, not run out of the transaction's 30,000,000 of gas.
-fn oracle_read_before_charge() -> Vec<Scenario> {
+/// included), runs out of gas with no slot loaded, no request and no mark: forwarded 2,102 (2,099
+/// left at the `SLOAD` once `PUSH1` is paid), 2,053 (2,050: the warm base, not the rest) or 53 (50:
+/// short even of the warm base); with 4,102 the read completes, and its mark is at the compute the
+/// charge is part of, which `remainingComputeGas()` then shows. Last, the Oracle's own code reached
+/// with too little gas for its read (`getSlot(5)` forwarded 250, 29 left at its `SLOAD`), its
+/// caller looping on: nothing is marked, so the loop runs out of the transaction's 30,000,000 of
+/// gas.
+fn oracle_charge_before_read() -> Vec<Scenario> {
     let rules = &["SATIN-ORCL-004", "SATIN-DET-003", "SATIN-WIT-012"];
     let mut v = Vec::new();
     for (name, forward) in [

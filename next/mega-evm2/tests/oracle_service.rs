@@ -13,6 +13,7 @@ use common::{SENDER, TOP, contract};
 use evm2::{
     DatabaseError, Evm, TxResult,
     bytecode::Bytecode,
+    env::BlockEnv,
     evm::{AccountInfo, Database, Db, InMemoryDB},
     interpreter::Word,
 };
@@ -119,18 +120,18 @@ impl Seen {
     }
 }
 
-/// A read of `SLOT` that pushed (or would have pushed) `value` over the slot's `held`, which is
+/// A read of `SLOT` that pushed `value` over the slot's `held`, which is
 /// not a write of the execution's own.
-fn read(value: u64, held: u64, served: bool, pushed: bool) -> OracleAccess {
+fn read(value: u64, held: u64, served: bool) -> OracleAccess {
     let (slot, value, held) = (U256::from(SLOT), U256::from(value), U256::from(held));
-    OracleAccess::Read { slot, value, held, own: false, served, pushed }
+    OracleAccess::Read { slot, value, held, own: false, served }
 }
 
 /// `read` over a `held` that is a write of the execution's own in effect at the read.
 fn own(read: OracleAccess) -> OracleAccess {
     match read {
-        OracleAccess::Read { slot, value, held, served, pushed, .. } => {
-            OracleAccess::Read { slot, value, held, own: true, served, pushed }
+        OracleAccess::Read { slot, value, held, served, .. } => {
+            OracleAccess::Read { slot, value, held, own: true, served }
         }
         write => write,
     }
@@ -406,7 +407,7 @@ fn oracle_service_changing_answer_pushes_each_current_answer() {
     assert!(r.status, "{:?}", r.stop);
     assert_eq!((out(&r.output, 0), out(&r.output, 1)), (100, 101), "the values pushed");
     assert_eq!(service.calls(), [asked(Some(100)), asked(Some(101))]);
-    assert_eq!(seen.only(), [read(100, ON_CHAIN, true, true), read(101, ON_CHAIN, true, true)]);
+    assert_eq!(seen.only(), [read(100, ON_CHAIN, true), read(101, ON_CHAIN, true)]);
 }
 
 /// The Oracle's code for the warmth probe: reads slot 5 (when `read`) into word 0, then writes slot
@@ -437,7 +438,7 @@ fn oracle_service_none_falls_back_to_the_slot_and_leaves_it_warm() {
         if probe_reads {
             assert_eq!(out(&r.output, 0), ON_CHAIN, "the slot's value pushed");
             assert_eq!(service.calls(), [asked(None)]);
-            assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false, true), write(ON_CHAIN)]);
+            assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false), write(ON_CHAIN)]);
         } else {
             assert_eq!(service.calls(), []);
         }
@@ -465,7 +466,7 @@ fn oracle_service_no_service_pushes_the_chains_values() {
         .map(|index| {
             (
                 OracleBoundary::Transaction { index, executed: true },
-                vec![read(ON_CHAIN, ON_CHAIN, false, true)],
+                vec![read(ON_CHAIN, ON_CHAIN, false)],
             )
         })
         .collect::<Vec<_>>();
@@ -498,7 +499,7 @@ fn oracle_service_deposit_is_never_asked() {
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 0), ON_CHAIN);
     assert_eq!(service.calls(), []);
-    assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false, true)]);
+    assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false)]);
 }
 
 /// A Mega System Transaction's Oracle read asks the service nothing (`SATIN-ORCL-005`); the
@@ -516,7 +517,7 @@ fn oracle_service_mst_is_never_asked() {
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 0), ON_CHAIN);
     assert_eq!(service.calls(), []);
-    assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false, true)]);
+    assert_eq!(seen.only(), [read(ON_CHAIN, ON_CHAIN, false)]);
 }
 
 /// A block whose beacon-roots pre-block call reads the Oracle's slot 5 (`getSlot(5)`) and stores
@@ -565,7 +566,7 @@ fn oracle_service_system_call_is_never_asked() {
             (OracleBoundary::SystemCall { target: HISTORY_STORAGE }, vec![]),
             (
                 OracleBoundary::SystemCall { target: BEACON_ROOTS },
-                vec![read(ON_CHAIN, ON_CHAIN, false, true)]
+                vec![read(ON_CHAIN, ON_CHAIN, false)]
             ),
         ]
     );
@@ -576,10 +577,7 @@ fn oracle_service_system_call_is_never_asked() {
     assert_eq!(service.calls(), [asked(Some(42))]);
     assert_eq!(
         seen.all()[2],
-        (
-            OracleBoundary::Transaction { index: 0, executed: true },
-            vec![read(42, ON_CHAIN, true, true)]
-        )
+        (OracleBoundary::Transaction { index: 0, executed: true }, vec![read(42, ON_CHAIN, true)])
     );
 }
 
@@ -642,13 +640,13 @@ fn oracle_service_revert_keeps_the_hint_and_the_read() {
         let r = transact(&mut evm, &legacy(SENDER, 0, to, 0, Vec::new()));
         assert_eq!(r.status, nested, "nested {nested}");
         assert_eq!(service.calls(), [hinted(TOP, &[0xaa]), asked(Some(42))], "nested {nested}");
-        assert_eq!(seen.only(), [read(42, ON_CHAIN, true, true)], "nested {nested}");
+        assert_eq!(seen.only(), [read(42, ON_CHAIN, true)], "nested {nested}");
     }
 }
 
-/// A frame that hints, reads and then runs out of gas keeps both; a read whose frame cannot pay
-/// its cold access asks and is observed, pushing nothing (`SATIN-ORCL-004`): `getSlot(5)` called
-/// with 250 of gas reaches its `SLOAD` with 29.
+/// A frame that hints, reads and then runs out of gas keeps both; an `SLOAD` whose frame cannot
+/// pay its cold access asks nothing and is not observed (`SATIN-ORCL-004`): `getSlot(5)` called
+/// with 250 of gas reaches it with 29.
 #[test]
 fn oracle_service_out_of_gas_keeps_the_hint_and_the_read() {
     let service = answering(42);
@@ -659,7 +657,7 @@ fn oracle_service_out_of_gas_keeps_the_hint_and_the_read() {
     assert!(!r.status);
     assert!(r.stop.is_halt(), "{:?}", r.stop);
     assert_eq!(service.calls(), [hinted(TOP, &[0xaa]), asked(Some(42))]);
-    assert_eq!(seen.only(), [read(42, ON_CHAIN, true, true)]);
+    assert_eq!(seen.only(), [read(42, ON_CHAIN, true)]);
 
     let service = answering(42);
     let seen = Arc::new(Seen::default());
@@ -669,16 +667,17 @@ fn oracle_service_out_of_gas_keeps_the_hint_and_the_read() {
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 3), 0, "the read's call ran out of gas");
-    assert_eq!(service.calls(), [hinted(TOP, &[0xaa]), asked(Some(42))]);
-    assert_eq!(seen.only(), [read(42, ON_CHAIN, true, false)], "made, and pushed nothing");
+    assert_eq!(service.calls(), [hinted(TOP, &[0xaa])]);
+    assert_eq!(seen.only(), [], "no read made");
 }
 
-/// A read that pushes nothing is made, asked and observed all the same (`SATIN-ORCL-004`): a
+/// An Oracle `SLOAD` that cannot pay its charge makes no read (`SATIN-ORCL-004`): a
 /// `getSlot` whose frame reaches its `SLOAD` with about 1,000 of gas, over the warm base and short
-/// of the 2,100 cold access; and one stopped at gas detention's crossing, the Oracle's detention
-/// cap lowered to 1,000 so that the cold access crosses it in a frame with gas to spare.
+/// of the 2,100 cold access; and one stopped at gas detention's crossing, in a transaction the
+/// beneficiary sends, the block's detention cap lowered to 1,000 so that the cold access crosses it
+/// in a frame with gas to spare.
 #[test]
-fn oracle_service_unpushed_read_short_of_the_cold_access_or_at_detention_is_observed() {
+fn oracle_service_an_unpaid_read_asks_nothing_and_is_not_observed() {
     let service = answering(42);
     let seen = Arc::new(Seen::default());
     let short = Call { to: ORACLE, value: 0, gas: Some(1_250), input: get_slot() };
@@ -687,18 +686,20 @@ fn oracle_service_unpushed_read_short_of_the_cold_access_or_at_detention_is_obse
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 1), 0, "the read's call ran out of gas");
-    assert_eq!(service.calls(), [asked(Some(42))]);
-    assert_eq!(seen.only(), [read(42, ON_CHAIN, true, false)]);
+    assert_eq!(service.calls(), []);
+    assert_eq!(seen.only(), []);
 
     let service = answering(42);
     let seen = Arc::new(Seen::default());
-    let mut evm = evm_with(db(None), Some(service.clone()), Some(seen.clone()));
-    evm.ext_mut().limits.oracle_cap = 1_000;
+    let own = BlockEnv::<MegaTypes> { beneficiary: SENDER, ..common::block() };
+    let services = OracleServices { service: Some(service.clone()), observer: Some(seen.clone()) };
+    let mut evm = common::oracle_evm(own, Db::new(db(None)), services);
+    evm.ext_mut().limits.cap = 1_000;
     let r = transact(&mut evm, &legacy(SENDER, 0, ORACLE, 0, get_slot()));
     assert!(!r.status, "stopped at the crossing");
     assert!(r.tx_gas_used() < 100_000, "not out of the transaction's gas: {}", r.tx_gas_used());
-    assert_eq!(service.calls(), [asked(Some(42))]);
-    assert_eq!(seen.only(), [read(42, ON_CHAIN, true, false)]);
+    assert_eq!(service.calls(), []);
+    assert_eq!(seen.only(), []);
 }
 
 /// `sendHint(7, 64 × 0xab)`: 164 bytes, 474 with the body of the transaction whose own call it is.
@@ -841,11 +842,7 @@ fn oracle_service_standing_write_in_a_reverting_frame_is_not_observed() {
     assert_eq!(out(&r.output, 4), 0, "SYS reverted");
     assert_eq!(
         seen.only(),
-        [
-            read(ON_CHAIN, ON_CHAIN, false, true),
-            own(read(8, 8, false, true)),
-            read(ON_CHAIN, ON_CHAIN, false, true)
-        ]
+        [read(ON_CHAIN, ON_CHAIN, false), own(read(8, 8, false)), read(ON_CHAIN, ON_CHAIN, false)]
     );
 }
 
@@ -865,7 +862,7 @@ fn oracle_service_standing_write_before_a_read_is_observed_before_it() {
     let r =
         transact(&mut evm, &legacy(system, 0, ORACLE, 0, multi_call(&[set_slot(8), get_slot()])));
     assert!(r.status, "{:?}", r.stop);
-    assert_eq!(seen.only(), [write(8), own(read(8, 8, false, true))]);
+    assert_eq!(seen.only(), [write(8), own(read(8, 8, false))]);
 
     let seen = Arc::new(Seen::default());
     let sys = caller(&[oracle(set_slot(8))], End::Return);
@@ -878,7 +875,7 @@ fn oracle_service_standing_write_before_a_read_is_observed_before_it() {
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!((out(&r.output, 0), out(&r.output, 2)), (7, 8));
-    assert_eq!(seen.only(), [read(7, ON_CHAIN, true, true), write(8), own(read(8, 8, true, true))]);
+    assert_eq!(seen.only(), [read(7, ON_CHAIN, true), write(8), own(read(8, 8, true))]);
 }
 
 /// A transaction that reads a slot, sends a hint that has the service fetch another value, and
@@ -895,7 +892,7 @@ fn oracle_service_two_values_for_one_slot_are_both_observed() {
     assert!(r.status, "{:?}", r.stop);
     assert_eq!((out(&r.output, 0), out(&r.output, 2)), (7, 9));
     assert_eq!(service.calls(), [asked(Some(7)), hinted(TOP, &word(9)), asked(Some(9))]);
-    assert_eq!(seen.only(), [read(7, ON_CHAIN, true, true), read(9, ON_CHAIN, true, true)]);
+    assert_eq!(seen.only(), [read(7, ON_CHAIN, true), read(9, ON_CHAIN, true)]);
 }
 
 /// A deposit that halts (a failed deposit) is handed over as executed, its reads kept and its
@@ -914,7 +911,7 @@ fn oracle_service_halting_deposit_keeps_its_reads_and_no_write() {
     assert!(!r.status);
     assert!(r.stop.is_halt(), "{:?}", r.stop);
     assert_eq!(service.calls(), []);
-    assert_eq!(seen.only(), [own(read(8, 8, false, true))]);
+    assert_eq!(seen.only(), [own(read(8, 8, false))]);
 }
 
 /// A pre-block system call that fails is handed over with its reads and none of its writes, and
@@ -936,10 +933,7 @@ fn oracle_service_failing_system_call_reports_no_write() {
         seen.all(),
         [
             (OracleBoundary::SystemCall { target: HISTORY_STORAGE }, vec![]),
-            (
-                OracleBoundary::SystemCall { target: BEACON_ROOTS },
-                vec![own(read(8, 8, false, true))]
-            ),
+            (OracleBoundary::SystemCall { target: BEACON_ROOTS }, vec![own(read(8, 8, false))]),
         ]
     );
 }
@@ -967,11 +961,11 @@ fn oracle_service_standing_write_after_a_failed_frame_keeps_the_order() {
     assert_eq!(
         seen.only(),
         [
-            own(read(8, 8, false, true)),
-            own(read(9, 9, false, true)),
-            read(ON_CHAIN, ON_CHAIN, false, true),
+            own(read(8, 8, false)),
+            own(read(9, 9, false)),
+            read(ON_CHAIN, ON_CHAIN, false),
             write(10),
-            own(read(10, 10, false, true)),
+            own(read(10, 10, false)),
         ]
     );
 }
@@ -1021,7 +1015,7 @@ fn oracle_service_own_write_a_failed_frame_takes_back_stays_in_the_read() {
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 0), 42);
-    assert_eq!(seen.only(), [own(read(42, 8, true, true))], "no write: it did not stand");
+    assert_eq!(seen.only(), [own(read(42, 8, true))], "no write: it did not stand");
 
     let seen = Arc::new(Seen::default());
     let state = own_write_state(Some(top_returning_the_sys_read()), 42);
@@ -1029,7 +1023,7 @@ fn oracle_service_own_write_a_failed_frame_takes_back_stays_in_the_read() {
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 0), 8, "the replay pushes the write, not 42");
-    assert_eq!(seen.only(), [own(read(8, 8, false, true))]);
+    assert_eq!(seen.only(), [own(read(8, 8, false))]);
 }
 
 /// The same with the transaction's own frame failing, a transaction the block includes all the
@@ -1043,7 +1037,7 @@ fn oracle_service_own_write_the_failed_transaction_takes_back_stays_in_the_read(
     let r = transact(&mut evm, &legacy(SENDER, 0, SYS, 0, Vec::new()));
     assert!(!r.status);
     assert_eq!(out(&r.output, 1), 42);
-    assert_eq!(seen.only(), [own(read(42, 8, true, true))], "no write: it did not stand");
+    assert_eq!(seen.only(), [own(read(42, 8, true))], "no write: it did not stand");
 
     let mut evm = evm_with(own_write_state(None, 42), None, None);
     let r = transact(&mut evm, &legacy(SENDER, 0, SYS, 0, Vec::new()));
@@ -1064,18 +1058,14 @@ fn oracle_service_own_write_explains_the_second_of_two_values() {
     let mut evm = evm_with(state, Some(recording(Ticking::new(7))), Some(seen.clone()));
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
-    assert_eq!(seen.only(), [read(7, ON_CHAIN, true, true), own(read(8, 8, true, true))]);
+    assert_eq!(seen.only(), [read(7, ON_CHAIN, true), own(read(8, 8, true))]);
 
     let seen = Arc::new(Seen::default());
     let mut evm = evm_with(own_write_state(Some(top()), 7), None, Some(seen.clone()));
     let r = transact(&mut evm, &legacy(SENDER, 0, TOP, 0, Vec::new()));
     assert!(r.status, "{:?}", r.stop);
     assert_eq!(out(&r.output, 0), 7);
-    assert_eq!(
-        seen.only(),
-        [read(7, 7, false, true), own(read(8, 8, false, true))],
-        "both reproduced"
-    );
+    assert_eq!(seen.only(), [read(7, 7, false), own(read(8, 8, false))], "both reproduced");
 }
 
 /// `SYS`'s code: writes 8, runs a `multiCall` that writes 9, reads it and fails, reads again, and
@@ -1108,7 +1098,7 @@ fn oracle_service_own_write_stays_in_effect_when_a_later_one_is_taken_back() {
         assert_eq!(service.calls(), [asked(Some(9)), asked(Some(answer))]);
         assert_eq!(
             seen.only(),
-            [write(8), own(read(9, 9, true, true)), own(read(answer, 8, true, true))],
+            [write(8), own(read(9, 9, true)), own(read(answer, 8, true))],
             "answered {answer}"
         );
 
@@ -1117,10 +1107,7 @@ fn oracle_service_own_write_stays_in_effect_when_a_later_one_is_taken_back() {
         let r = transact(&mut evm, &legacy(SENDER, 0, SYS, 0, Vec::new()));
         assert!(r.status, "{:?}", r.stop);
         assert_eq!(out(&r.output, 2), 8, "the replay over {persisted} pushes the write");
-        assert_eq!(
-            seen.only(),
-            [write(8), own(read(9, 9, false, true)), own(read(8, 8, false, true))]
-        );
+        assert_eq!(seen.only(), [write(8), own(read(9, 9, false)), own(read(8, 8, false))]);
     }
 }
 
@@ -1141,7 +1128,7 @@ fn oracle_service_own_write_the_enclosing_frame_takes_back_leaves_none_in_effect
     assert_eq!((out(&r.output, 2), out(&r.output, 1)), (0, 7), "SYS reverted; TOP read 7");
     assert_eq!(
         seen.only(),
-        [own(read(9, 9, true, true)), own(read(8, 8, true, true)), read(7, ON_CHAIN, true, true)],
+        [own(read(9, 9, true)), own(read(8, 8, true)), read(7, ON_CHAIN, true)],
         "no write: none stood"
     );
 
@@ -1152,7 +1139,7 @@ fn oracle_service_own_write_the_enclosing_frame_takes_back_leaves_none_in_effect
     assert_eq!(out(&r.output, 1), 7);
     assert_eq!(
         seen.only(),
-        [own(read(9, 9, false, true)), own(read(8, 8, false, true)), read(7, 7, false, true)],
+        [own(read(9, 9, false)), own(read(8, 8, false)), read(7, 7, false)],
         "every read reproduced"
     );
 }
@@ -1233,11 +1220,7 @@ fn assert_creation_takes_back_the_own_write(factory: &[u8]) -> (Address, u64) {
         assert_eq!(service.calls(), [asked(Some(7)), asked(Some(middle)), asked(Some(7))]);
         assert_eq!(
             seen.only(),
-            [
-                read(7, ON_CHAIN, true, true),
-                own(read(middle, 8, true, true)),
-                read(7, ON_CHAIN, true, true)
-            ],
+            [read(7, ON_CHAIN, true), own(read(middle, 8, true)), read(7, ON_CHAIN, true)],
             "answered {middle}; no write: it did not stand"
         );
         let created = Address::from_word(B256::from_slice(&r.output[32..64]));
@@ -1251,7 +1234,7 @@ fn assert_creation_takes_back_the_own_write(factory: &[u8]) -> (Address, u64) {
     assert_eq!((out(&r.output, 0), out(&r.output, 2)), (7, 7));
     assert_eq!(
         seen.only(),
-        [read(7, 7, false, true), own(read(8, 8, false, true)), read(7, 7, false, true)],
+        [read(7, 7, false), own(read(8, 8, false)), read(7, 7, false)],
         "every read reproduced"
     );
     factory_end.unwrap()
@@ -1302,7 +1285,7 @@ fn oracle_service_own_write_a_failed_keyless_creation_takes_back_stays_in_the_re
             assert_eq!(common::error_data(&r.output)[..4], selector(error), "{end:?}");
             assert_eq!(
                 seen.only(),
-                [own(read(answer, 8, true, true))],
+                [own(read(answer, 8, true))],
                 "{end:?} answered {answer}; no write: it did not stand"
             );
         }
@@ -1311,7 +1294,7 @@ fn oracle_service_own_write_a_failed_keyless_creation_takes_back_stays_in_the_re
         let mut evm = evm_with(system_state(&sys, None, 42), None, Some(seen.clone()));
         let r = transact(&mut evm, &legacy(SENDER, 0, KEYLESS, 0, input));
         assert!(r.status, "{:?}", r.stop);
-        assert_eq!(seen.only(), [own(read(8, 8, false, true))], "{end:?}: the replay");
+        assert_eq!(seen.only(), [own(read(8, 8, false))], "{end:?}: the replay");
     }
 }
 
@@ -1335,7 +1318,7 @@ fn oracle_service_observer_changes_no_outcome() {
     };
     let seen = Arc::new(Seen::default());
     assert_eq!(outcome(Some(seen.clone())), outcome(None));
-    assert_eq!(seen.only(), [read(42, ON_CHAIN, true, true), read(42, ON_CHAIN, true, true)]);
+    assert_eq!(seen.only(), [read(42, ON_CHAIN, true), read(42, ON_CHAIN, true)]);
 }
 
 /// A block session hands each attempt to the observer at its end, with the index the transaction
@@ -1361,16 +1344,16 @@ fn oracle_service_block_session_delivers_every_attempt() {
         [
             (
                 OracleBoundary::Transaction { index: 0, executed: true },
-                vec![read(42, ON_CHAIN, true, true)]
+                vec![read(42, ON_CHAIN, true)]
             ),
             (OracleBoundary::Transaction { index: 1, executed: false }, vec![]),
             (
                 OracleBoundary::Transaction { index: 1, executed: true },
-                vec![read(42, ON_CHAIN, true, true)]
+                vec![read(42, ON_CHAIN, true)]
             ),
             (
                 OracleBoundary::Transaction { index: 1, executed: true },
-                vec![read(42, ON_CHAIN, true, true)]
+                vec![read(42, ON_CHAIN, true)]
             ),
         ]
     );
@@ -1412,13 +1395,10 @@ fn oracle_service_block_session_executes_again_after_the_persisting_mst() {
         [
             (
                 OracleBoundary::Transaction { index: 0, executed: true },
-                vec![read(42, ON_CHAIN, true, true)]
+                vec![read(42, ON_CHAIN, true)]
             ),
             (OracleBoundary::Transaction { index: 0, executed: true }, vec![write(42)]),
-            (
-                OracleBoundary::Transaction { index: 1, executed: true },
-                vec![read(42, 42, true, true)]
-            ),
+            (OracleBoundary::Transaction { index: 1, executed: true }, vec![read(42, 42, true)]),
         ]
     );
 }
@@ -1488,9 +1468,6 @@ fn oracle_service_attempt_failing_with_an_error_reports_no_write() {
     let last = seen.all().pop().expect("the attempt handed over");
     assert_eq!(
         last,
-        (
-            OracleBoundary::Transaction { index: 0, executed: false },
-            vec![own(read(8, 8, false, true))]
-        )
+        (OracleBoundary::Transaction { index: 0, executed: false }, vec![own(read(8, 8, false))])
     );
 }

@@ -356,23 +356,17 @@ GIVE_BACK_REPLAY = "0x178b4f22d82d3cf6278bfa7879d59a4573dc74b360bdd4e71174512a3c
 COMBINED = "gb_combined_slotnum_reverted_child"
 BLOCK_ROW = "d4:2045117:1"
 
-# A case of each class of the owner's decisions of 2026-11-09 (the `par` scenarios), and a deposit
+# A case of each class of the owner's decisions of 2026-11-09 the `par` scenarios reach, and a deposit
 # that pays history gas and reads the Oracle, its read pushing the slot's value on the chain.
 DEP_HISTORY = "par_dep_returns"
-ORACLE_MARK = "par_orcl_read_short_of_cold_access"
 REFUSAL = "par_refused_extcodecopy_1mib"
 ORACLE_DEPOSIT = "par_orcl_dep_read_on_chain"
-# The Oracle read whose frame pays the warm base but not the rest of the cold access: the
-# reference, charging the warm base first, runs out of gas before it loads the slot.
+# The Oracle read whose frame pays the warm base but not the rest of the cold access: neither side
+# loads the slot, and no class takes a reference that does.
 ORACLE_WARM_BASE = "par_orcl_read_past_warm_base_short_of_cold"
 ORACLE_SLOT_5 = "0x6342000000000000000000000000000000000001:0x5"
-# The read class's other shapes, each needing that class alone (with every other class enabled):
-# a read below the warm base that loads and marks; a 2,100 charge that is detention's crossing,
-# none of it billed; the Oracle's own code reached with 29 of gas, its looping caller then stopped
-# at the compute limit.
-ORACLE_BELOW_WARM_BASE = "par_orcl_read_below_warm_base"
+# The Oracle read whose 2,100 charge is detention's crossing: no slot loaded, none of it billed.
 ORACLE_CROSSING = "q56_det_oracle_read_crosses"
-ORACLE_LOOP = "par_orcl_real_read_below_warm_base_then_loop"
 
 
 def is_deposit_tx(r):
@@ -479,11 +473,8 @@ FAULTS = [
     # main: the classes of the decisions of 2026-11-09 take exactly their change, only while the file enables them
     ("deposit-history-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % DEP_HISTORY, scen_edit(M, named(DEP_HISTORY, bumped("data_size")))),
     ("deposit-history-class-not-enabled", "main", r'^DIFFER %s \[.*"history"' % DEP_HISTORY, known_toml(lambda t: drop_class(t, "deposit_history"))),
-    ("oracle-mark-class-other-field", "main", r'^DIFFER %s \[.*"gas_used"' % ORACLE_MARK, scen_edit(M, named(ORACLE_MARK, bumped("gas_used")))),
-    ("oracle-mark-class-not-enabled", "main", r'^DIFFER %s \[.*"storage"' % ORACLE_MARK, known_toml(lambda t: drop_class(t, "oracle_read_before_charge"))),
-    ("oracle-below-warm-base-class-not-enabled", "main", r'^DIFFER %s \[.*"reads"' % ORACLE_BELOW_WARM_BASE, known_toml(lambda t: drop_class(t, "oracle_read_before_charge"))),
-    ("oracle-crossing-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % ORACLE_CROSSING, known_toml(lambda t: drop_class(t, "oracle_read_before_charge"))),
-    ("oracle-loop-class-not-enabled", "main", r'^DIFFER %s \[.*"limit_exceeded"' % ORACLE_LOOP, known_toml(lambda t: drop_class(t, "oracle_read_before_charge"))),
+    ("oracle-crossing-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % ORACLE_CROSSING, scen_edit(M, named(ORACLE_CROSSING, bumped("data_size")))),
+    ("oracle-crossing-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % ORACLE_CROSSING, known_toml(lambda t: drop_class(t, "oracle_charge_before_read"))),
     ("oracle-warm-base-class-reference-loads", "main", r'^DIFFER %s \[.*"reads"' % ORACLE_WARM_BASE, scen_edit(M, named(ORACLE_WARM_BASE, loads_slot(ORACLE_SLOT_5)))),
     ("refusal-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % REFUSAL, scen_edit(M, named(REFUSAL, bumped("data_size")))),
     ("refusal-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % REFUSAL, known_toml(lambda t: drop_class(t, "refusal_costs_nothing"))),

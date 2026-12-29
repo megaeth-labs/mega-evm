@@ -5,7 +5,7 @@ use mega_evm2_diff::gate::{
     AUTH_PREFLIGHT_READS, DELEGATE_REFUSAL, DEPOSIT_HISTORY, DUP_STACK_LABEL, HALTED_FIRST_FRAME,
     HINT_PRICE, INVALID_IMMEDIATE_LABEL, KEYLESS_VALUE_NONCE, Known, LIMIT_EXCEEDED,
     MEMORY_LIMIT_LABEL, MODEXP_FORMULA_PRICE, MST_PACKING_BUDGETS, ONCE_PER_BLOCK_RESOLUTION,
-    ORACLE_READ_BEFORE_CHARGE, REFUSAL_COSTS_NOTHING, RESERVOIR_GIVE_BACK, STOPPED_PRECOMPILE,
+    ORACLE_CHARGE_BEFORE_READ, REFUSAL_COSTS_NOTHING, RESERVOIR_GIVE_BACK, STOPPED_PRECOMPILE,
     SYSTEM_CONTRACT_DEPLOYMENT, VOLATILE_DATA_ACCESS_DISABLED, Verdict, classify, compared_frames,
     delegate_refusal_outcome, known_classes, known_differences, known_replay_differences,
 };
@@ -211,7 +211,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
             MODEXP_FORMULA_PRICE,
             RESERVOIR_GIVE_BACK,
             DEPOSIT_HISTORY,
-            ORACLE_READ_BEFORE_CHARGE,
+            ORACLE_CHARGE_BEFORE_READ,
             REFUSAL_COSTS_NOTHING,
             MST_PACKING_BUDGETS,
             SYSTEM_CONTRACT_DEPLOYMENT,
@@ -232,12 +232,11 @@ fn test_known_differences_file_lists_exactly_its_entries() {
         assert_eq!(text.matches(&format!("owner decision 2026-11-08 ({rule})")).count(), 1);
     }
     assert_eq!(text.matches("2026-11-08").count(), 3);
-    // The give-back rule's class and the six of the system-contract and block decisions, each
+    // The give-back rule's class and the five of the system-contract and block decisions, each
     // decided on 2026-11-09 and signed off by its main rule, and no entry of their own.
     for rule in [
         "SATIN-POOL-014",
         "SATIN-HIST-016",
-        "SATIN-ORCL-004",
         "SATIN-MAC-003",
         "SATIN-BLK-007",
         "SATIN-SYSC-003",
@@ -245,7 +244,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
     ] {
         assert_eq!(text.matches(&format!("owner decision 2026-11-09 ({rule})")).count(), 1);
     }
-    assert_eq!(text.matches("2026-11-09").count(), 7);
+    assert_eq!(text.matches("2026-11-09").count(), 6);
     // The delegate refusal's class, signed off on 2026-11-16, and no entry of its own.
     assert_eq!(text.matches("owner sign-off 2026-11-16").count(), 1);
     assert_eq!(text.matches("2026-11-16").count(), 1);
@@ -254,7 +253,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
     assert_eq!(text.matches("2026-12-10").count(), 1);
     // The decisions of 2026-12-29 the reference has not made yet, each class signed off by its
     // main rule, and no entry of their own.
-    let decided = ["SATIN-ORCL-014", "SATIN-KEY-013", "SATIN-STOP-014"];
+    let decided = ["SATIN-ORCL-014", "SATIN-KEY-013", "SATIN-STOP-014", "SATIN-ORCL-004"];
     for rule in decided {
         assert_eq!(text.matches(&format!("owner decision 2026-12-29 ({rule})")).count(), 1);
     }
@@ -628,7 +627,7 @@ fn test_a_rerun_class_takes_a_case_whose_only_difference_is_its_rule() {
         MODEXP_FORMULA_PRICE,
         RESERVOIR_GIVE_BACK,
         DEPOSIT_HISTORY,
-        ORACLE_READ_BEFORE_CHARGE,
+        ORACLE_CHARGE_BEFORE_READ,
         REFUSAL_COSTS_NOTHING,
         DELEGATE_REFUSAL,
         HINT_PRICE,
@@ -672,15 +671,12 @@ fn test_a_rerun_class_takes_a_case_whose_only_difference_is_its_rule() {
         ),
         ("gb_t1_handler_res_m1", ReferenceRule::Eip8037GiveBack, RESERVOIR_GIVE_BACK),
         // The decisions of 2026-11-09: a deposit's and a Mega System Transaction's history, an
-        // Oracle read marked before its cold access, a refused read that costs nothing.
+        // Oracle read charged before it is made (decided again on 2026-12-29), a refused read that
+        // costs nothing.
         ("par_dep_returns", ReferenceRule::DepositHistoryExempt, DEPOSIT_HISTORY),
         ("par_dep_short_of_body_history", ReferenceRule::DepositHistoryExempt, DEPOSIT_HISTORY),
         ("par_mst_pays_history", ReferenceRule::DepositHistoryExempt, DEPOSIT_HISTORY),
-        (
-            "par_orcl_read_short_of_cold_access",
-            ReferenceRule::OracleColdSkip,
-            ORACLE_READ_BEFORE_CHARGE,
-        ),
+        ("q56_det_oracle_read_crosses", ReferenceRule::OracleColdSkip, ORACLE_CHARGE_BEFORE_READ),
         (
             "par_refused_extcodecopy_1mib",
             ReferenceRule::RefusalAfterStaticGas,
@@ -822,21 +818,21 @@ fn assert_meets_two_decided_changes(
     assert!(matches!(rerun_verdict(&all, s, &other), Verdict::Differ(_)));
 }
 
-/// A deposit whose Oracle read cannot pay the cold access meets two decisions of 2026-11-09 at
-/// once — it pays history gas, and its read is made and marked before the cold access is charged
-/// — and is of the first class whose rule the run under every enabled rule cannot do without
-/// (`gate::rerun_class`); neither rule alone accounts for it, and with either class off, or any
-/// other difference, it differs.
+/// A deposit whose Oracle read detention stops at its charge meets two decided changes at once —
+/// it pays history gas, and its cold access is charged before the read is made — and is of the
+/// first class whose rule the run under every enabled rule cannot do without (`gate::rerun_class`);
+/// neither rule alone accounts for it, and with either class off, or any other difference, it
+/// differs.
 #[test]
-fn test_a_deposit_reading_the_oracle_short_of_its_cold_access_meets_two_decided_changes() {
+fn test_a_deposit_whose_oracle_read_is_the_crossing_meets_two_decided_changes() {
     use mega_evm2::ReferenceRule;
     let s = probe(
-        r#"{"name": "par_orcl_read_short_of_cold_access~dep", "base": "par_orcl_read_short_of_cold_access", "deposit": 0, "gas_price": 0}"#,
+        r#"{"name": "q56_det_oracle_read_crosses~dep", "base": "q56_det_oracle_read_crosses", "deposit": 0, "gas_price": 0}"#,
     );
     assert_meets_two_decided_changes(
         &s,
         [ReferenceRule::DepositHistoryExempt, ReferenceRule::OracleColdSkip],
-        [DEPOSIT_HISTORY, ORACLE_READ_BEFORE_CHARGE],
+        [DEPOSIT_HISTORY, ORACLE_CHARGE_BEFORE_READ],
         DEPOSIT_HISTORY,
     );
 }

@@ -114,25 +114,23 @@ pub enum OracleBoundary {
 ///
 /// Each read carries what a builder needs to decide it on its own (`SATIN-ORCL-012`,
 /// `SATIN-ORCL-013`), with no look at the writes:
-/// - a pushed read with `own`: `value` must equal `held`, or the transaction is left out; nothing
-///   is persisted for it (a node replaying the block pushes the transaction's own write there);
-/// - a pushed read without `own`: the slot must hold `value` before the transaction, so a served
-///   value that differs from `held` is persisted before it; all such reads of one slot must agree,
-///   or the transaction is left out;
-/// - a read that pushed nothing asks nothing of the slot's value.
+/// - a read with `own`: `value` must equal `held`, or the transaction is left out; nothing is
+///   persisted for it (a node replaying the block pushes the transaction's own write there);
+/// - a read without `own`: the slot must hold `value` before the transaction, so a served value
+///   that differs from `held` is persisted before it; all such reads of one slot must agree, or the
+///   transaction is left out.
 ///
 /// The writes that stand are reported as well, in their place, for a builder that wants them; the
 /// reads do not depend on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OracleAccess {
-    /// An `SLOAD` in the Oracle's own frame (`SATIN-ORCL-002`). A read whose frame cannot pay its
-    /// cold access, or is stopped at gas detention's crossing, is made and pushes nothing
+    /// An `SLOAD` in the Oracle's own frame (`SATIN-ORCL-002`). One whose frame cannot pay its
+    /// cold access, or is stopped at gas detention's crossing, makes no read and is not reported
     /// (`SATIN-ORCL-004`). A read is kept whatever its frame does afterwards, with what it saw at
     /// the moment it was made.
     Read {
         slot: U256,
-        /// The value the read pushed: the service's answer when it gave one, else `held`; for a
-        /// read that pushed nothing, the value it would have pushed.
+        /// The value the read pushed: the service's answer when it gave one, else `held`.
         value: U256,
         /// The value the slot held at the read, through the journal: the value a node with no
         /// service pushes there, a write of the execution's own in effect included.
@@ -143,8 +141,6 @@ pub enum OracleAccess {
         own: bool,
         /// Whether the service gave `value` (also when it equals `held`).
         served: bool,
-        /// Whether the read pushed a value: its cold access was paid.
-        pushed: bool,
     },
     /// An `SSTORE` to the Oracle's storage that completed and stands, one that writes the value the
     /// slot holds included: one whose frame, or any frame above it, the transaction included,
@@ -318,12 +314,12 @@ impl OracleState {
         self.services.observer.is_some()
     }
 
-    /// Records a read of `slot` that pushed (or would have pushed) `value` over the slot's `held`.
+    /// Records a read of `slot` that pushed `value` over the slot's `held`.
     #[inline]
-    pub(crate) fn read(&mut self, slot: U256, value: U256, held: U256, served: bool, pushed: bool) {
+    pub(crate) fn read(&mut self, slot: U256, value: U256, held: U256, served: bool) {
         if self.observing() {
             let own = self.live.contains_key(&slot);
-            self.accesses.push(OracleAccess::Read { slot, value, held, own, served, pushed });
+            self.accesses.push(OracleAccess::Read { slot, value, held, own, served });
         }
     }
 

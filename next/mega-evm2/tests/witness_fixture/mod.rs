@@ -58,7 +58,7 @@ pub const HOLDER: Address = Address::with_last_byte(0xc1);
 /// Stops.
 pub const NOOP: Address = Address::with_last_byte(0xe0);
 /// Calls the Oracle's `getSlot(ORACLE_SLOT)` with 1,250 of gas, which reaches the `SLOAD` short of
-/// its cold access: the read is made and runs out of gas (`SATIN-ORCL-004`).
+/// its cold access: it runs out of gas and makes no read (`SATIN-ORCL-004`).
 pub const ORACLE_OOG: Address = Address::with_last_byte(0xd0);
 /// Reads its slot 1, then `TIMESTAMP`, volatile data, then expands its memory past what gas
 /// detention leaves it: the frame is stopped at detention's crossing.

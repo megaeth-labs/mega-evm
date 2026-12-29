@@ -552,7 +552,7 @@ pub fn mega_sload(cx: _) -> Result {
     // The reference's orders (comparison only), each its own decision's old rule. Its refusal
     // comes after the opcode's static gas (the warm base) and the key, so a refused read pays the
     // warm base first (`RefusalAfterStaticGas`); a read that is not refused takes nothing from
-    // that rule. Its read charges the warm base first, before the key and the read
+    // that rule. Its read charges the warm base first, before the key, on its own
     // (`OracleColdSkip`).
     let cold_skip = under_reference_rule(cx.state.host().ext(), ReferenceRule::OracleColdSkip);
     let refused_late = reference && crate::satin_ext::refused_here(cx.state);
@@ -569,22 +569,23 @@ pub fn mega_sload(cx: _) -> Result {
         );
     }
     let (gas, state) = unsafe { evm2::interpreter::private::split_gas_state(cx.state) };
-    // Satin `oracle_sload`: the slot is loaded through the journal, the service asked and the read
-    // marked as a volatile read under the Oracle's cap, at the compute before the cold access,
-    // and only then is the read priced cold whatever its warmth, `COLD_SLOAD_COST` with its warm
-    // base in one charge (`SATIN-ORCL-004`, `SATIN-DET-003`): a frame whose gas cannot pay it,
-    // even one short of the warm base, still loads, asks and marks, then runs out of gas, the
-    // mark standing (or is stopped, when the charge is detention's crossing). No read of a system
+    // Satin `oracle_sload`: the read is charged cold whatever its warmth, `COLD_SLOAD_COST` with
+    // its warm base in one charge, before it is made (`SATIN-ORCL-004`). A frame that cannot pay
+    // it runs out of gas, or is stopped when the charge is detention's crossing, with the slot not
+    // loaded, the service not asked and nothing marked. The charge paid, the slot is loaded
+    // through the journal, the service asked and the read marked as a volatile read under the
+    // Oracle's cap, at the compute the charge is part of (`SATIN-DET-003`). No read of a system
     // call, a deposit or a Mega System Transaction asks the service (`SATIN-ORCL-005`): it pushes
-    // the slot's value on the chain. Under the reference's order (comparison only) a frame that
-    // cannot pay the cold access once the warm base is paid runs out of gas before the read, and
-    // a read is marked once its charges are paid.
+    // the slot's value on the chain. Under the reference's order (comparison only) the warm base
+    // is paid by now, a frame that cannot pay the rest runs out of gas here too, and one whose
+    // gas can pay it makes the read before the charge that may stop it.
     let additional_cold_cost = state.gas_params().get(GasId::ColdStorageAdditionalCost);
-    if cold_skip && state.feature(EvmFeatures::EIP2929) {
-        let budget = ins::gas_budget(gas, state, BudgetUse::ColdStorage);
-        if budget < additional_cold_cost {
-            return Err(InstrStop::OutOfGas);
-        }
+    if !cold_skip {
+        gas.spend(const { static_gas(op::SLOAD) } + additional_cold_cost)?;
+    } else if state.feature(EvmFeatures::EIP2929) &&
+        ins::gas_budget(gas, state, BudgetUse::ColdStorage) < additional_cold_cost
+    {
+        return Err(InstrStop::OutOfGas);
     }
     let load = evm2::interpreter::Host::sload(state.host(), &destination, &key, false)
         .map_err(|error| state.fail(error))?;
@@ -594,22 +595,14 @@ pub fn mega_sload(cx: _) -> Result {
     if !unserved {
         state.host().ext_mut().oracle_reads += 1;
     }
+    if cold_skip {
+        gas.spend(additional_cold_cost)?;
+    }
     let value = answer.unwrap_or(load.value);
-    let cap = state.host().ext().detention.oracle_cap;
-    let charged = if cold_skip {
-        let paid = gas.spend(additional_cold_cost);
-        if paid.is_ok() {
-            detention::commit_read(state.host().ext_mut(), gas.tracker_mut(), cap, 0);
-        }
-        paid
-    } else {
-        detention::commit_read(state.host().ext_mut(), gas.tracker_mut(), cap, 0);
-        gas.spend(const { static_gas(op::SLOAD) } + additional_cold_cost)
-    };
-    // The observer sees the read whether or not its cold access was paid, a read that pushes
-    // nothing included, with the value the slot held (`OracleAccess::Read`).
-    state.host().ext_mut().oracle.read(key, value, load.value, answer.is_some(), charged.is_ok());
-    charged?;
+    let ext = state.host().ext_mut();
+    let cap = ext.detention.oracle_cap;
+    detention::commit_read(ext, gas.tracker_mut(), cap, 0);
+    ext.oracle.read(key, value, load.value, answer.is_some());
     stack.push(value)
 }
 

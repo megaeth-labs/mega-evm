@@ -21,9 +21,9 @@
 //!   [`MissingEvidence`], which is fatal: the block fails as an internal error of the node, never
 //!   as an invalid block, and no default stands in for the missing value. A slot of an account the
 //!   witness records as absent is zero, with no evidence needed (`SATIN-WIT-006`). A replay runs no
-//!   Oracle service: every Oracle read pushes the slot's value (`SATIN-ORCL-012`), and a read
-//!   before its charge that then runs out of gas still loads the slot (`SATIN-ORCL-004`), so the
-//!   witness holds it.
+//!   Oracle service: every Oracle read pushes the slot's value (`SATIN-ORCL-012`). A read is
+//!   charged before it is made (`SATIN-ORCL-004`), so one that cannot be paid loads no slot, on
+//!   either node.
 //!
 //! A replay's exports are a subset of the building node's, a proper one when the node executed
 //! candidates it dropped, whose buckets and block hashes its exports also hold (`SATIN-WIT-016`).

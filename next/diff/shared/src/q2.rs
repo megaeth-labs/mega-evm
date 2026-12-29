@@ -727,7 +727,8 @@ pub fn all() -> Vec<Scenario> {
         BELOW_CAP,
         Limits::default(),
     ));
-    // q56: a detained Oracle frame that holds the gas but may not spend it asks, then crosses.
+    // q56: a detained Oracle frame that holds the gas but may not spend it crosses at the read's
+    // charge.
     let mut s = q(
         "q56_det_oracle_read_crosses",
         vec![
