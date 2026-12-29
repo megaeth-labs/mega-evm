@@ -367,6 +367,11 @@ ORACLE_WARM_BASE = "par_orcl_read_past_warm_base_short_of_cold"
 ORACLE_SLOT_5 = "0x6342000000000000000000000000000000000001:0x5"
 # The Oracle read whose 2,100 charge is detention's crossing: no slot loaded, none of it billed.
 ORACLE_CROSSING = "q56_det_oracle_read_crosses"
+# A hint paid for its bytes, a keyless deployment with value from nonce 1, and a call of a precompile
+# whose start crosses a limit after the precompile ran.
+HINT = "h08_direct_hint"
+KEYLESS_VALUE = "edge_keyless_signer_is_sender_value"
+STOPPED_PRECOMPILE = "s2_value_to_precompile_stopped"
 
 
 def is_deposit_tx(r):
@@ -478,6 +483,12 @@ FAULTS = [
     ("oracle-warm-base-class-reference-loads", "main", r'^DIFFER %s \[.*"reads"' % ORACLE_WARM_BASE, scen_edit(M, named(ORACLE_WARM_BASE, loads_slot(ORACLE_SLOT_5)))),
     ("refusal-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % REFUSAL, scen_edit(M, named(REFUSAL, bumped("data_size")))),
     ("refusal-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % REFUSAL, known_toml(lambda t: drop_class(t, "refusal_costs_nothing"))),
+    ("hint-price-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % HINT, scen_edit(M, named(HINT, bumped("data_size")))),
+    ("hint-price-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % HINT, known_toml(lambda t: drop_class(t, "hint_price"))),
+    ("keyless-value-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % KEYLESS_VALUE, scen_edit(M, named(KEYLESS_VALUE, bumped("data_size")))),
+    ("keyless-value-class-not-enabled", "main", r'^DIFFER %s \[.*"output"' % KEYLESS_VALUE, known_toml(lambda t: drop_class(t, "keyless_value_nonce"))),
+    ("stopped-precompile-class-other-field", "main", r'^DIFFER %s \[.*"data_size"' % STOPPED_PRECOMPILE, scen_edit(M, named(STOPPED_PRECOMPILE, bumped("data_size")))),
+    ("stopped-precompile-class-not-enabled", "main", r'^DIFFER %s \[.*"gas_used"' % STOPPED_PRECOMPILE, known_toml(lambda t: drop_class(t, "stopped_precompile"))),
     ("oracle-service-combined-other-field", "main", r'^DIFFER %s \[.*"kv"' % ORACLE_DEPOSIT, scen_edit(M, named(ORACLE_DEPOSIT, bumped("kv")))),
     ("main-par-combined-candidate-inspected", "main", r'^DIFFER %s \[.*"candidate_inspected:gas_used"' % ORACLE_DEPOSIT, candidate(ORACLE_DEPOSIT, "inspected", "gas_used", "bump")),
     # fuzz
