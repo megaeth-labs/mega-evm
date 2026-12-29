@@ -568,7 +568,8 @@ pub enum Refusal {
     OnlyDeposits,
     /// The transaction's gas limit is above what the block's gas limit has left.
     BlockGasLimit { gas_limit: u64, available: u64 },
-    /// A packing budget the block has used up.
+    /// A packing budget the block has used up. Data size and KV updates refuse a transaction before
+    /// it runs; state growth refuses, at its commit, one that added some.
     Packing { budget: Budget, used: u64, limit: u64 },
     /// The transaction's data-availability footprint is above what the block's gas limit has
     /// left for footprints.

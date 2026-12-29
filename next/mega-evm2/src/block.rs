@@ -14,18 +14,19 @@
 //! - **per candidate, before it runs** ([`BlockSession::execute_candidate`]): the activation
 //!   block's deposit-only rule, the Mega System Transaction decision against the block's live
 //!   system address (+ the system shape), `BlockLimiter::pre_execution_check` (the block's gas
-//!   limit, the builder's size limits, the three packing budgets: data size, KV updates, state
-//!   growth; a deposit is held to the gas limit alone, a Mega System Transaction to all of them as
-//!   any other non-deposit transaction), the DA footprint against the block's gas limit (its scalar
-//!   read off the L1 block contract), the sender's account read; then `Evm::transact` and
+//!   limit, the builder's size limits, two of the packing budgets: data size and KV updates; a
+//!   deposit is held to the gas limit alone, a Mega System Transaction to all of them as any other
+//!   non-deposit transaction), the DA footprint against the block's gas limit (its scalar read off
+//!   the L1 block contract), the sender's account read; then `Evm::transact` and
 //!   `ExecutedTx::detach` (nothing committed);
-//! - **commit** ([`BlockSession::commit_candidate`]): the candidate's block, the room check and the
-//!   sender check again, the committed prefix it ran on, the block's counters, the receipt (status,
-//!   cumulative gas, logs; a deposit's nonce and receipt version), the L1 block reads it is the
-//!   first to report, the state into the EVM's overlay and the block's change set
-//!   (`BlockStateAccumulator`, the counterpart of revm's bundle), the state, whole, among the
-//!   block's transaction states, and the L1 info cache it was priced from, if it is the first
-//!   committed transaction the fee computation priced.
+//! - **commit** ([`BlockSession::commit_candidate`]): the candidate's block, the room check again,
+//!   the third packing budget, state growth, which refuses a candidate that added some and no other
+//!   (`BlockLimiter::check_state_growth`), the sender check again, the committed prefix it ran on,
+//!   the block's counters, the receipt (status, cumulative gas, logs; a deposit's nonce and receipt
+//!   version), the L1 block reads it is the first to report, the state into the EVM's overlay and
+//!   the block's change set (`BlockStateAccumulator`, the counterpart of revm's bundle), the state,
+//!   whole, among the block's transaction states, and the L1 info cache it was priced from, if it
+//!   is the first committed transaction the fee computation priced.
 //!
 //! States (`SATIN-WIT-005`, `SATIN-WIT-008`): every pre-block step's state and every committed
 //! transaction's state are kept whole, read-only entries included, in commit order
@@ -132,8 +133,10 @@ pub struct BlockLimiter {
 }
 
 impl BlockLimiter {
-    /// Satin `pre_execution_check` under `BlockLimits::default()`: the builder's per-transaction
-    /// and size limits are `u64::MAX`, so the gas limit and the three packing budgets decide.
+    /// The checks made before a transaction runs, and again when it is committed. The builder's
+    /// per-transaction and size limits are a validator's, none, so the gas limit and two of the
+    /// packing budgets decide: data size and KV updates. The third, state growth, is checked on
+    /// what the transaction added ([`Self::check_state_growth`]).
     pub fn pre_execution_check(&self, gas_limit: u64, packing_exempt: bool) -> Result<(), Refusal> {
         if self.block_gas_used.saturating_add(gas_limit) > self.block_gas_limit {
             return Err(Refusal::BlockGasLimit {
@@ -144,14 +147,24 @@ impl BlockLimiter {
         if packing_exempt {
             return Ok(());
         }
-        for (i, budget) in Budget::ALL.into_iter().enumerate() {
-            if self.usage[i] >= BLOCK_BUDGETS[i] {
-                return Err(Refusal::Packing {
-                    budget,
-                    used: self.usage[i],
-                    limit: BLOCK_BUDGETS[i],
-                });
-            }
+        self.check_budget(Budget::DataSize)?;
+        self.check_budget(Budget::KvUpdates)
+    }
+
+    /// Refuses a transaction that added `growth` new accounts and slots to a block that reached
+    /// its state growth budget; one that added none is not held to it (`SATIN-BLK-003`).
+    pub fn check_state_growth(&self, growth: u64, packing_exempt: bool) -> Result<(), Refusal> {
+        if packing_exempt || growth == 0 {
+            return Ok(());
+        }
+        self.check_budget(Budget::StateGrowth)
+    }
+
+    /// Refuses when the block reached `budget`: its counter is at or above it.
+    const fn check_budget(&self, budget: Budget) -> Result<(), Refusal> {
+        let (used, limit) = (self.usage[budget as usize], BLOCK_BUDGETS[budget as usize]);
+        if used >= limit {
+            return Err(Refusal::Packing { budget, used, limit });
         }
         Ok(())
     }
@@ -845,8 +858,9 @@ impl<'a> BlockSession<'a> {
     }
 
     /// Re-checks the candidate's block, the block's room, the sender and the committed prefix it
-    /// ran on, then commits `out` (Satin `commit_transaction_outcome`). Returns the receipt's
-    /// gas. A refused candidate changes nothing.
+    /// ran on, holds the state growth it added to the block's budget, then commits `out` (Satin
+    /// `commit_transaction_outcome`). Returns the receipt's gas. A refused candidate changes
+    /// nothing.
     pub fn commit_candidate(&mut self, out: Candidate) -> Result<u64, CandidateError> {
         self.check_fault()?;
         self.commit(out).map_err(|e| self.decide(e))
@@ -865,6 +879,7 @@ impl<'a> BlockSession<'a> {
         }
         let exempt = self.packing_exempt(out.is_deposit, out.is_system_transaction);
         self.limiter.pre_execution_check(out.gas_limit, exempt)?;
+        self.limiter.check_state_growth(out.usage[2], exempt)?;
         self.limiter.check_da_footprint(out.da_footprint)?;
         let now = self
             .evm

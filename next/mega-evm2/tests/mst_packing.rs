@@ -1,14 +1,18 @@
 //! A Mega System Transaction is held to the block's three packing budgets — data size, KV updates
 //! and state growth — as any other non-deposit transaction is, and counts toward each; a deposit
 //! is not (`SATIN-BLK-003`, `SATIN-BLK-006`, `SATIN-BLK-007`, `SATIN-MST-009`). A block reaches a
-//! budget when its counter is at or above it.
+//! budget when its counter is at or above it. A block that reached its data size or KV budget holds
+//! back every such transaction before it runs; one that reached its state growth budget holds back,
+//! at the commit, those that added some.
 
 mod common;
 
-use alloy_consensus::{TxLegacy, transaction::Recovered};
-use alloy_primitives::{Address, B256, Bytes, TxKind, U256, hex};
+use alloy_consensus::{TxEip7702, TxLegacy, transaction::Recovered};
+use alloy_eips::eip7702::{Authorization, SignedAuthorization};
+use alloy_primitives::{Address, B256, Bytes, TxKind, U256, hex, keccak256};
 use evm2::{
     bytecode::Bytecode,
+    ethereum::LazyTxEip7702,
     evm::{AccountInfo, Db, InMemoryDB},
 };
 use mega_evm2::{
@@ -21,38 +25,53 @@ use op_evm2::{OpTxEnvelope, TxDeposit};
 
 const SYSTEM: Address = Address::with_last_byte(0x51);
 const USER: Address = Address::with_last_byte(0x50);
-/// Writes 1 into slots 1 to 1,000, all fresh: the state growth budget's worth.
+const DEPOSITOR: Address = Address::with_last_byte(0x5d);
+/// Writes 1 into the slots from its first word of input down to 1, all fresh.
 const FILLER: Address = Address::with_last_byte(0xf1);
+/// Writes 1 into the slot its input names; its slot 1, and the Oracle's, hold a value.
+const WRITER: Address = Address::with_last_byte(0xf2);
+/// Writes 1 into that slot and the next.
+const TWICE: Address = Address::with_last_byte(0xf3);
+/// Writes 1, then 0, into that slot.
+const CLEARS: Address = Address::with_last_byte(0xf4);
+/// Writes 1 into that slot and reverts.
+const REVERTS: Address = Address::with_last_byte(0xf5);
+const STOPS: Address = Address::with_last_byte(0xf6);
 
-fn filler_code() -> Bytes {
-    let mut code = Vec::new();
-    for slot in 1..=BLOCK_BUDGETS[2] as u16 {
-        code.extend_from_slice(&[0x60, 0x01, 0x61]);
-        code.extend_from_slice(&slot.to_be_bytes());
-        code.push(0x55);
-    }
-    code.push(0x00);
-    code.into()
+const CODES: [(Address, &[u8]); 6] = [
+    // n = calldata[0]; do { sstore(n, 1); n -= 1 } while n
+    (FILLER, &hex!("5f355b6001815560019003806002575000")),
+    (WRITER, &hex!("60015f355500")),
+    (TWICE, &hex!("60015f355560015f356001015500")),
+    (CLEARS, &hex!("60015f35555f5f355500")),
+    (REVERTS, &hex!("60015f35555f5ffd")),
+    (STOPS, &hex!("00")),
+];
+
+/// The Oracle's `setSlot(slot, 1)`.
+fn set_slot(slot: u64) -> Bytes {
+    let selector = keccak256("setSlot(uint256,bytes32)");
+    [&selector[..4], &word(slot), &word(1)].concat().into()
+}
+
+fn word(v: u64) -> Bytes {
+    U256::from(v).to_be_bytes_vec().into()
 }
 
 fn executor() -> BlockSession<'static> {
     let mut db = InMemoryDB::default();
-    for a in [SYSTEM, USER] {
+    for a in [SYSTEM, USER, DEPOSITOR] {
         db.insert_account_info(
             &a,
             AccountInfo::default().with_balance(U256::from(10).pow(U256::from(18))),
         );
     }
-    db.insert_account_info(
-        &ORACLE,
-        AccountInfo::default()
-            .with_nonce(1)
-            .with_code(Bytecode::new_legacy(Bytes::from_static(&[0x00]))),
-    );
-    db.insert_account_info(
-        &FILLER,
-        AccountInfo::default().with_nonce(1).with_code(Bytecode::new_legacy(filler_code())),
-    );
+    for (a, code) in CODES {
+        db.insert_account_info(&a, common::contract(code));
+    }
+    for a in [WRITER, ORACLE] {
+        db.insert_account_storage(&a, &U256::from(1), &U256::from(5));
+    }
     db.insert_account_info(
         &SEQUENCER_REGISTRY,
         AccountInfo::default().with_code(Bytecode::new_legacy(
@@ -70,78 +89,165 @@ fn executor() -> BlockSession<'static> {
     common::start_block(&input, Db::new(db))
 }
 
-fn legacy(from: Address, to: Address) -> Recovered<OpTxEnvelope> {
+fn legacy(from: Address, to: Address, input: Bytes) -> Recovered<OpTxEnvelope> {
     let tx = TxLegacy {
         chain_id: Some(1),
         gas_limit: 1_000_000,
         to: TxKind::Call(to),
+        input,
         ..Default::default()
     };
     Recovered::new_unchecked(OpTxEnvelope::new(tx, Some(Bytes::new())), from)
 }
 
-fn deposit(to: Address, gas_limit: u64) -> Recovered<OpTxEnvelope> {
+fn deposit(to: Address, gas_limit: u64, input: Bytes) -> Recovered<OpTxEnvelope> {
     Recovered::new_unchecked(
         OpTxEnvelope::deposit(TxDeposit {
             source_hash: B256::with_last_byte(0x42),
-            from: USER,
+            from: DEPOSITOR,
             to: TxKind::Call(to),
             mint: 0,
             value: U256::ZERO,
             gas_limit,
             is_system_transaction: false,
-            input: Bytes::new(),
+            input,
         }),
-        USER,
+        DEPOSITOR,
     )
 }
 
-fn run(ex: &mut BlockSession<'static>, tx: &Recovered<OpTxEnvelope>) -> Result<(), CandidateError> {
-    // The envelope's bytes only size the transaction for the builder's limits, none here.
-    ex.execute_candidate(tx, &[0u8; 110]).map(|_| ())
+/// A call of `to` whose one authorization entry, by an account not in the state, delegates it.
+fn authorizing(to: Address) -> Recovered<OpTxEnvelope> {
+    let entry = Authorization { chain_id: U256::from(1), address: STOPS, nonce: 0 };
+    let one = U256::from(1);
+    let tx = TxEip7702 {
+        chain_id: 1,
+        gas_limit: 1_000_000,
+        to,
+        authorization_list: vec![SignedAuthorization::new_unchecked(entry, 0, one, one)],
+        ..Default::default()
+    };
+    let authority = Some(Address::with_last_byte(0xaa));
+    let tx = LazyTxEip7702::from_cached_recovered_authorizations(tx, vec![authority]);
+    Recovered::new_unchecked(OpTxEnvelope::new(tx, Some(Bytes::new())), USER)
+}
+
+/// Runs and commits `tx`: the refusal, before it runs or at its commit.
+fn include(
+    ex: &mut BlockSession<'static>,
+    tx: &Recovered<OpTxEnvelope>,
+) -> Result<u64, CandidateError> {
+    let out = ex.execute_candidate(tx, &[0u8; 110])?;
+    ex.commit_candidate(out)
+}
+
+/// A block whose state growth counter a deposit brought to `growth`.
+fn grown_to(growth: u64) -> BlockSession<'static> {
+    let mut ex = executor();
+    let fill = deposit(FILLER, 1_000_000_000, U256::from(growth).to_be_bytes_vec().into());
+    let out = ex.execute_candidate(&fill, &[]).expect("the filler");
+    assert!(out.result().status, "{:?}", out.result());
+    ex.commit_candidate(out).expect("committed");
+    assert_eq!(ex.limiter().usage[2], growth);
+    ex
+}
+
+fn growth_refusal(used: u64) -> CandidateError {
+    let (budget, limit) = (Budget::StateGrowth, BLOCK_BUDGETS[2]);
+    CandidateError::Refused(Refusal::Packing { budget, used, limit })
 }
 
 /// With each budget reached in turn, a transaction held to the budgets is refused for it and an
-/// exempt one is not.
+/// exempt one is not: for data size and KV updates before it runs, for state growth once it ran and
+/// only when it added some.
 #[test]
 fn test_each_reached_budget_refuses_a_transaction_held_to_it() {
     for (i, budget) in Budget::ALL.into_iter().enumerate() {
         let mut limiter = BlockLimiter { block_gas_limit: 30_000_000, ..Default::default() };
-        limiter.usage[i] = BLOCK_BUDGETS[i];
-        let refusal = Refusal::Packing { budget, used: BLOCK_BUDGETS[i], limit: BLOCK_BUDGETS[i] };
-        assert_eq!(limiter.pre_execution_check(1_000_000, false), Err(refusal));
-        assert_eq!(limiter.pre_execution_check(1_000_000, true), Ok(()));
+        let check = |limiter: &BlockLimiter, growth, exempt| {
+            limiter
+                .pre_execution_check(1_000_000, exempt)
+                .and_then(|()| limiter.check_state_growth(growth, exempt))
+        };
+        for past in [0, 1] {
+            let used = BLOCK_BUDGETS[i] + past;
+            limiter.usage[i] = used;
+            let refusal = Refusal::Packing { budget, used, limit: BLOCK_BUDGETS[i] };
+            assert_eq!(check(&limiter, 1, false), Err(refusal.clone()));
+            assert_eq!(check(&limiter, 1, true), Ok(()));
+            let adds_none = if i == 2 { Ok(()) } else { Err(refusal) };
+            assert_eq!(check(&limiter, 0, false), adds_none);
+            assert_eq!(limiter.pre_execution_check(1_000_000, false), adds_none);
+        }
         limiter.usage[i] = BLOCK_BUDGETS[i] - 1;
-        assert_eq!(limiter.pre_execution_check(1_000_000, false), Ok(()));
+        assert_eq!(check(&limiter, 2, false), Ok(()));
     }
 }
 
-/// Once a deposit has filled the block's state growth budget, a Mega System Transaction is refused
-/// for it, as a user's transaction is; a deposit is not. Below the budgets the Mega System
-/// Transaction runs and counts its body toward the block's data size.
+/// Once the block reached its state growth budget, a transaction that added none is included,
+/// whatever its kind, and one that added some is not; a deposit is never refused.
 #[test]
-fn test_a_mega_system_transaction_is_held_to_the_packing_budgets() {
-    let mut ex = executor();
-    let fill = ex.execute_candidate(&deposit(FILLER, 1_000_000_000), &[]).expect("the filler");
-    assert!(fill.result().status, "{:?}", fill.result());
-    assert_eq!(fill.usage()[2], BLOCK_BUDGETS[2]);
-    ex.commit_candidate(fill).expect("committed");
-    let full = Refusal::Packing {
-        budget: Budget::StateGrowth,
-        used: BLOCK_BUDGETS[2],
-        limit: BLOCK_BUDGETS[2],
-    };
-    let refused = run(&mut ex, &legacy(SYSTEM, ORACLE)).expect_err("the system transaction");
-    assert_eq!(refused, CandidateError::Refused(full.clone()));
-    assert_eq!(refused.disposition(), Disposition::Refused);
-    assert!(refused.to_string().starts_with("Block state growth limit"), "{refused}");
-    let user = run(&mut ex, &legacy(USER, ORACLE)).expect_err("the user's transaction");
-    assert_eq!(user, CandidateError::Refused(full));
-    run(&mut ex, &deposit(ORACLE, 1_000_000)).expect("a deposit is not held to the budgets");
-    assert!(ex.fault().is_none(), "a refusal decides nothing about the block");
+fn test_a_reached_growth_budget_refuses_only_a_transaction_that_adds_growth() {
+    let full = BLOCK_BUDGETS[2];
+    let included = [
+        ("no write", legacy(USER, STOPS, word(0))),
+        ("a slot made and cleared", legacy(USER, CLEARS, word(0))),
+        ("a slot made, then a revert", legacy(USER, REVERTS, word(0))),
+        ("an existing slot", legacy(USER, WRITER, word(1))),
+        ("a system transaction on an existing slot", legacy(SYSTEM, ORACLE, set_slot(1))),
+    ];
+    for (name, tx) in included {
+        let mut ex = grown_to(full);
+        include(&mut ex, &tx).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(ex.limiter().usage[2], full, "{name}");
+    }
+    let refused = [
+        ("a new slot", legacy(USER, WRITER, word(2)), 1),
+        ("a system transaction on a new slot", legacy(SYSTEM, ORACLE, set_slot(2)), 1),
+        ("a new authority, then a revert", authorizing(REVERTS), 1),
+    ];
+    for (name, tx, growth) in refused {
+        let mut ex = grown_to(full);
+        let before = ex.limiter().clone();
+        let out = ex.execute_candidate(&tx, &[0u8; 110]).expect("it runs, to learn its count");
+        assert_eq!(out.usage()[2], growth, "{name}");
+        let error = ex.commit_candidate(out).expect_err(name);
+        assert_eq!(error, growth_refusal(full), "{name}");
+        assert_eq!(error.disposition(), Disposition::Refused);
+        assert!(error.to_string().starts_with("Block state growth limit"), "{error}");
+        // The refusal changes nothing and decides nothing about the block.
+        assert_eq!(ex.limiter().usage, before.usage);
+        assert_eq!(ex.limiter().block_gas_used, before.block_gas_used);
+        assert!(ex.fault().is_none());
+        include(&mut ex, &legacy(USER, STOPS, word(0))).expect("its sender's nonce did not move");
+        include(&mut ex, &deposit(WRITER, 1_000_000, word(3))).expect("a deposit is never refused");
+        assert_eq!(ex.limiter().usage[2], full + 1, "a deposit counts");
+    }
+}
 
+/// The transaction that brings the counter to the budget or past it is included; the next one that
+/// adds growth is not. A candidate that ran while the block had room is refused all the same when
+/// it is committed once the block has none.
+#[test]
+fn test_the_transaction_that_reaches_the_growth_budget_is_included() {
+    for reached in [0, 1] {
+        let mut ex = grown_to(BLOCK_BUDGETS[2] - 1);
+        let early = ex.execute_candidate(&legacy(SYSTEM, ORACLE, set_slot(2)), &[]).expect("runs");
+        let (to, used) = (if reached == 0 { WRITER } else { TWICE }, BLOCK_BUDGETS[2] + reached);
+        include(&mut ex, &legacy(USER, to, word(2))).expect("it found the counter below");
+        assert_eq!(ex.limiter().usage[2], used);
+        assert_eq!(ex.commit_candidate(early).expect_err("no room"), growth_refusal(used));
+        let next = include(&mut ex, &legacy(SYSTEM, ORACLE, set_slot(2))).expect_err("no room");
+        assert_eq!(next, growth_refusal(used));
+    }
+}
+
+/// Below the budgets a Mega System Transaction runs and counts its body toward the block's data
+/// size.
+#[test]
+fn test_a_mega_system_transaction_counts_toward_the_budgets() {
     let mut ex = executor();
-    let tx = legacy(SYSTEM, ORACLE);
+    let tx = legacy(SYSTEM, ORACLE, Bytes::new());
     let out = ex.execute_candidate(&tx, &[0u8; 110]).expect("below the budgets");
     assert!(out.is_system_transaction());
     ex.commit_candidate(out).expect("committed");
