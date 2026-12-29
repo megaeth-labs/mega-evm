@@ -16,7 +16,8 @@
 //! [`RESERVOIR_GIVE_BACK`], [`DEPOSIT_HISTORY`], [`ORACLE_READ_BEFORE_CHARGE`],
 //! [`REFUSAL_COSTS_NOTHING`], [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`],
 //! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`],
-//! [`HINT_PRICE`]).
+//! [`HINT_PRICE`],
+//! [`KEYLESS_VALUE_NONCE`]).
 use mega_evm2::ReferenceRule;
 use mega_evm2_scenarios::record::{self, Harness};
 use serde_json::{Value, json};
@@ -306,8 +307,14 @@ pub const DELEGATE_REFUSAL: &str = "c2_delegate_refusal";
 /// ([`ReferenceRule::HintUnpriced`]).
 pub const HINT_PRICE: &str = "hint_price";
 
+/// A keyless deployment moves its value from signer nonce 0 only, and one from nonce 0 with value
+/// whose creation failed sets the nonce back to 0 (`SATIN-KEY-005`, `SATIN-KEY-013`); the reference
+/// accepts nonce 1 with value as well and keeps the bump of a failed deployment from nonce 0.
+/// Checked by running the case again under that rule ([`ReferenceRule::KeylessValueAnyNonce`]).
+pub const KEYLESS_VALUE_NONCE: &str = "keyless_value_nonce";
+
 /// The classes the gate knows the shape of; a `[[class]]` table names one of them.
-const CLASSES: [&str; 15] = [
+const CLASSES: [&str; 16] = [
     HALTED_FIRST_FRAME,
     INVALID_IMMEDIATE_LABEL,
     DUP_STACK_LABEL,
@@ -323,6 +330,7 @@ const CLASSES: [&str; 15] = [
     ONCE_PER_BLOCK_RESOLUTION,
     DELEGATE_REFUSAL,
     HINT_PRICE,
+    KEYLESS_VALUE_NONCE,
 ];
 
 /// The accepted classes of `known-differences.toml` (`[[class]]`): each names a class of
@@ -598,7 +606,7 @@ pub fn candidate_fault(case: &str, plain: &mut Value, inspected: &mut Value) {
 /// The classes checked by running the case again on the engine under the reference's rule, each
 /// with that rule. The give-back rule comes last: a case that meets it and another class's change
 /// is that other class's ([`rerun_class`]).
-pub const RERUN_CLASSES: [(&str, ReferenceRule); 9] = [
+pub const RERUN_CLASSES: [(&str, ReferenceRule); 10] = [
     (AUTH_PREFLIGHT_READS, ReferenceRule::ShortListUnsimulated),
     (MODEXP_FORMULA_PRICE, ReferenceRule::ModexpBoundFirst),
     (DEPOSIT_HISTORY, ReferenceRule::DepositHistoryExempt),
@@ -607,6 +615,7 @@ pub const RERUN_CLASSES: [(&str, ReferenceRule); 9] = [
     (DELEGATE_REFUSAL, ReferenceRule::DelegateRefusalOnStaticGas),
     (ONCE_PER_BLOCK_RESOLUTION, ReferenceRule::RegistryReadPerTransaction),
     (HINT_PRICE, ReferenceRule::HintUnpriced),
+    (KEYLESS_VALUE_NONCE, ReferenceRule::KeylessValueAnyNonce),
     (RESERVOIR_GIVE_BACK, ReferenceRule::Eip8037GiveBack),
 ];
 

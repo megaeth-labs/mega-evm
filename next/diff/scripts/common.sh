@@ -33,7 +33,7 @@ SAMPLE_FUZZ_BATCHES=(
 # (`known-differences.toml`). This is the one place that states them. Adding a scenario or a known
 # difference means changing it here (and the data under `next/diff/data`, see `data/README.md`);
 # `gate-lib.sh`, `check-reference.sh` and `regen-reference.sh` read it.
-MAIN_EXPECT="total=4159 match=1874 known=10 class=2275"
+MAIN_EXPECT="total=4159 match=1873 known=10 class=2276"
 # The fuzz seeds the accepted classes take, summed over the batches of the sample and of the full
 # gate (mode 11's first-frame window, mode 14's pairs and mode 15's blocks, `halted_first_frame`;
 # mode 14's pairs, `modexp_formula_price`; mode 14's pairs and mode 4's seeds,
@@ -41,10 +41,11 @@ MAIN_EXPECT="total=4159 match=1874 known=10 class=2275"
 # `reservoir_give_back`; every mode's deposits, `deposit_history`; the Oracle reads and refused
 # reads of the generators, the classes of those decisions; the transactions that read the
 # registry, `once_per_block_resolution`; the calls refused at a delegate, `c2_delegate_refusal`; the
-# hints that pay, `hint_price`);
+# hints that pay, `hint_price`;
+# the keyless deployments with value, `keyless_value_nonce`);
 # every other seed must match.
-SAMPLE_FUZZ_CLASS=2269
-FULL_FUZZ_CLASS=26279
+SAMPLE_FUZZ_CLASS=2270
+FULL_FUZZ_CLASS=26316
 # The replay transactions the classes the replay gate runs again for take (`gate::REPLAY_RERUN_CLASSES`:
 # `reservoir_give_back`, and `deposit_history` for every recorded deposit), in the sample and in the
 # full gate. `count_expected.py` counts them among the applied transactions (`match`), as it counts

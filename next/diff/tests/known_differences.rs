@@ -3,8 +3,8 @@
 
 use mega_evm2_diff::gate::{
     AUTH_PREFLIGHT_READS, DELEGATE_REFUSAL, DEPOSIT_HISTORY, DUP_STACK_LABEL, HALTED_FIRST_FRAME,
-    HINT_PRICE, INVALID_IMMEDIATE_LABEL, Known, LIMIT_EXCEEDED, MEMORY_LIMIT_LABEL,
-    MODEXP_FORMULA_PRICE, MST_PACKING_BUDGETS, ONCE_PER_BLOCK_RESOLUTION,
+    HINT_PRICE, INVALID_IMMEDIATE_LABEL, KEYLESS_VALUE_NONCE, Known, LIMIT_EXCEEDED,
+    MEMORY_LIMIT_LABEL, MODEXP_FORMULA_PRICE, MST_PACKING_BUDGETS, ONCE_PER_BLOCK_RESOLUTION,
     ORACLE_READ_BEFORE_CHARGE, REFUSAL_COSTS_NOTHING, RESERVOIR_GIVE_BACK,
     SYSTEM_CONTRACT_DEPLOYMENT, VOLATILE_DATA_ACCESS_DISABLED, Verdict, classify, compared_frames,
     delegate_refusal_outcome, known_classes, known_differences, known_replay_differences,
@@ -218,6 +218,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
             ONCE_PER_BLOCK_RESOLUTION,
             DELEGATE_REFUSAL,
             HINT_PRICE,
+            KEYLESS_VALUE_NONCE,
         ]
     );
     let text = include_str!("../known-differences.toml");
@@ -252,7 +253,7 @@ fn test_known_differences_file_lists_exactly_its_entries() {
     assert_eq!(text.matches("2026-12-10").count(), 1);
     // The decisions of 2026-12-29 the reference has not made yet, each class signed off by its
     // main rule, and no entry of their own.
-    let decided = ["SATIN-ORCL-014"];
+    let decided = ["SATIN-ORCL-014", "SATIN-KEY-013"];
     for rule in decided {
         assert_eq!(text.matches(&format!("owner decision 2026-12-29 ({rule})")).count(), 1);
     }
@@ -630,6 +631,7 @@ fn test_a_rerun_class_takes_a_case_whose_only_difference_is_its_rule() {
         REFUSAL_COSTS_NOTHING,
         DELEGATE_REFUSAL,
         HINT_PRICE,
+        KEYLESS_VALUE_NONCE,
     ]
     .map(String::from)
     .to_vec();
@@ -700,7 +702,12 @@ fn test_a_rerun_class_takes_a_case_whose_only_difference_is_its_rule() {
             DELEGATE_REFUSAL,
         ),
         ("z4_cold_target_5400", ReferenceRule::DelegateRefusalOnStaticGas, DELEGATE_REFUSAL),
-        // The decisions of 2026-12-29: a hint that pays for its input.
+        // The decisions of 2026-12-29, a case of each class a scenario reaches.
+        (
+            "edge_keyless_signer_is_sender_value",
+            ReferenceRule::KeylessValueAnyNonce,
+            KEYLESS_VALUE_NONCE,
+        ),
         ("h08_direct_hint", ReferenceRule::HintUnpriced, HINT_PRICE),
     ] {
         let s = scenario(name);

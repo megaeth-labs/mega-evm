@@ -209,6 +209,12 @@ name = "hint_price"
 why = "SATIN-ORCL-006, SATIN-ORCL-009 and SATIN-ORCL-014: an eligible sendHint that passed the data-size check pays HINT_BYTE_GAS of regular gas for every byte of its input, as one charge on the gas its call starts with, before it is counted and forwarded; a call that cannot pay halts out of gas, one whose price is gas detention's crossing is stopped on its untouched gas, and neither counts nor forwards the hint. The other implementation charges nothing for a hint and has not made this change yet; what the price moves (the gas used, a hint not sent, what the program does with the gas left) is the program's to decide. A case is of this class only when the engine, run again without the price, has no difference from the reference at all."
 signoff = "owner decision 2026-12-29 (SATIN-ORCL-014)"
 
+# A keyless deployment moves its value from signer nonce 0 only.
+[[class]]
+name = "keyless_value_nonce"
+why = "SATIN-KEY-005 and SATIN-KEY-013: a keyless deployment whose carried transaction has a value is refused with SignerNonceTooHigh unless its signer's nonce is 0, and one from nonce 0 with value whose creation reverted, halted or was stopped, its value returned, sets the signer's nonce back to 0, with the history its record was charged, unless the signer's own code spent a nonce that stands. The other implementation accepts a value from nonce 1 as well, keeps the creation's bump of every deployment from nonce 0, and has not made this change yet. A case is of this class only when the engine, run again under that rule, has no difference from the reference at all."
+signoff = "owner decision 2026-12-29 (SATIN-KEY-013)"
+
 # --- refusal labels: cases found by the ported tests where both sides refuse the transaction
 # before it runs, with no state change, and only the error name differs (the owner's rule for
 # label-only differences). Each entry pins the two whole records of one case.

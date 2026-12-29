@@ -374,13 +374,18 @@ pub fn run_on(
 /// A pre-EIP-155 creation of `init` with the fixed signature the keyless fixtures use, and the
 /// account that signed it.
 pub fn keyless_tx(init: &[u8]) -> (Vec<u8>, Address) {
+    keyless_value_tx(init, 0)
+}
+
+/// [`keyless_tx`] carrying `value`.
+pub fn keyless_value_tx(init: &[u8], value: u64) -> (Vec<u8>, Address) {
     let tx = TxLegacy {
         chain_id: None,
         nonce: 0,
         gas_price: 100_000_000_000,
         gas_limit: 200_000,
         to: TxKind::Create,
-        value: U256::ZERO,
+        value: U256::from(value),
         input: Bytes::copy_from_slice(init),
     };
     let r = U256::from_be_bytes([0x22; 32]);

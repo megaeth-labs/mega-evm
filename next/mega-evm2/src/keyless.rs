@@ -241,7 +241,11 @@ fn run(gas: &mut Gas, state: &mut InterpreterState<'_, '_, MegaTypes>) -> Result
         let cap = state.host().ext().detention.cap;
         detention::commit_read(state.host().ext_mut(), gas.tracker_mut(), cap, 0);
     }
-    if info.nonce > 1 {
+    // Step 8: a signed value moves at most once, so only a signer that has spent no nonce moves it.
+    let any_nonce =
+        crate::under_reference_rule(state.host().ext(), crate::ReferenceRule::KeylessValueAnyNonce);
+    let max_nonce = if tx.value.is_zero() || any_nonce { 1 } else { 0 };
+    if info.nonce > max_nonce {
         refuse!(err("SignerNonceTooHigh(uint64)", &[w(info.nonce)]));
     }
     if code.is_some_and(|code| !code.is_empty() && !code.is_eip7702()) {
@@ -410,10 +414,12 @@ fn run(gas: &mut Gas, state: &mut InterpreterState<'_, '_, MegaTypes>) -> Result
             state_price(state, GasId::NewAccountState, StateGasSite::Account(started.signer))?;
         evm2::interpreter::instructions::give_back_state_gas(gas, state, price);
     }
-    if started.signer_nonce > 0 &&
-        nonce == started.signer_nonce + 1 &&
-        !crate::off("keyless_takeback")
-    {
+    // `SATIN-KEY-013`: the creation's bump is taken back when it is the last change of the
+    // signer's nonce (the signer's own code spent none that stands) and the deployment started from
+    // nonce 1, whatever its outcome, or carried value from nonce 0 and failed: its value came back,
+    // so the same signature may try again. A creation that destroyed its own account did not fail.
+    let takes_back = started.signer_nonce > 0 || (!tx.value.is_zero() && !success && !any_nonce);
+    if takes_back && nonce == started.signer_nonce + 1 && !crate::off("keyless_takeback") {
         let reset = state
             .host()
             .state_mut()
