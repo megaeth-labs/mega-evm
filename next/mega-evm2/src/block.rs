@@ -20,14 +20,15 @@
 //!   the L1 block contract), the sender's account read; then `Evm::transact` and
 //!   `ExecutedTx::detach` (nothing committed);
 //! - **commit** ([`BlockSession::commit_candidate`]): the candidate's block, the room check again,
-//!   the third packing budget, state growth, which refuses a candidate that added some and no other
-//!   (`BlockLimiter::check_state_growth`), the sender check again, the committed prefix it ran on,
-//!   the block's gas used against its gas limit (above it, which only a deposit can bring about,
-//!   the block is invalid), the block's counters, the receipt (status, cumulative gas, logs; a
-//!   deposit's nonce and receipt version), the L1 block reads it is the first to report, the state
-//!   into the EVM's overlay and the block's change set (`BlockStateAccumulator`, the counterpart of
-//!   revm's bundle), the state, whole, among the block's transaction states, and the L1 info cache
-//!   it was priced from, if it is the first committed transaction the fee computation priced.
+//!   the sender check again, the committed prefix it ran on, the third packing budget, state
+//!   growth, which refuses a candidate that added some and no other
+//!   (`BlockLimiter::check_state_growth`), the block's gas used against its gas limit (above it,
+//!   which only a deposit can bring about, the block is invalid), the block's counters, the receipt
+//!   (status, cumulative gas, logs; a deposit's nonce and receipt version), the L1 block reads it
+//!   is the first to report, the state into the EVM's overlay and the block's change set
+//!   (`BlockStateAccumulator`, the counterpart of revm's bundle), the state, whole, among the
+//!   block's transaction states, and the L1 info cache it was priced from, if it is the first
+//!   committed transaction the fee computation priced.
 //!
 //! States (`SATIN-WIT-005`, `SATIN-WIT-008`): every pre-block step's state and every committed
 //! transaction's state are kept whole, read-only entries included, in commit order
@@ -887,7 +888,6 @@ impl<'a> BlockSession<'a> {
         }
         let exempt = self.packing_exempt(out.is_deposit, out.is_system_transaction);
         self.limiter.pre_execution_check(out.gas_limit, out.is_deposit, exempt)?;
-        self.limiter.check_state_growth(out.usage[2], exempt)?;
         self.limiter.check_da_footprint(out.da_footprint)?;
         let tx = TxContext { index: self.receipts.len(), sender: out.sender, ty: out.ty };
         let now = self
@@ -905,6 +905,8 @@ impl<'a> BlockSession<'a> {
         if out.prefix != self.prefix {
             return Err(CandidateError::OtherPrefix { expected: self.prefix, found: out.prefix });
         }
+        // What it added is known only on that state: a candidate of another prefix runs again.
+        self.limiter.check_state_growth(out.usage[2], exempt)?;
         let l = &mut self.limiter;
         // A deposit's declared gas was held to nothing: the block it takes above its gas limit is
         // invalid, since its gas used only rises.

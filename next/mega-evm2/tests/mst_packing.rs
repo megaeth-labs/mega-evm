@@ -19,6 +19,7 @@ use mega_evm2::{
     SEQUENCER_REGISTRY,
     block::{BLOCK_BUDGETS, BlockLimiter, BlockSession},
     error::{Budget, CandidateError, Disposition, Refusal},
+    factory::Simulation,
     tx::ORACLE,
 };
 use op_evm2::{OpTxEnvelope, TxDeposit};
@@ -58,7 +59,8 @@ fn word(v: u64) -> Bytes {
     U256::from(v).to_be_bytes_vec().into()
 }
 
-fn executor() -> BlockSession<'static> {
+/// A block session of the chain, or a simulation's.
+fn block_of(simulated: bool) -> BlockSession<'static> {
     let mut db = InMemoryDB::default();
     for a in [SYSTEM, USER, DEPOSITOR] {
         db.insert_account_info(
@@ -86,7 +88,17 @@ fn executor() -> BlockSession<'static> {
         &U256::from_be_slice(SYSTEM.as_slice()),
     );
     let input = common::block_input(1, 1_000, 10_000_000_000, Some(B256::ZERO));
-    common::start_block(&input, Db::new(db))
+    if !simulated {
+        return common::start_block(&input, Db::new(db));
+    }
+    let services = common::services(B256::ZERO);
+    common::factory()
+        .start_simulated_block(&input, Db::new(db), services, &Simulation::default())
+        .expect("the block starts")
+}
+
+fn executor() -> BlockSession<'static> {
+    block_of(false)
 }
 
 fn legacy(from: Address, to: Address, input: Bytes) -> Recovered<OpTxEnvelope> {
@@ -141,15 +153,27 @@ fn include(
     ex.commit_candidate(out)
 }
 
-/// A block whose state growth counter a deposit brought to `growth`.
+/// [`grown_in`] in a block of the chain.
 fn grown_to(growth: u64) -> BlockSession<'static> {
-    let mut ex = executor();
+    grown_in(false, growth)
+}
+
+/// A block, [`block_of`], whose state growth counter a deposit brought to `growth`.
+fn grown_in(simulated: bool, growth: u64) -> BlockSession<'static> {
+    let mut ex = block_of(simulated);
     let fill = deposit(FILLER, 1_000_000_000, U256::from(growth).to_be_bytes_vec().into());
     let out = ex.execute_candidate(&fill, &[]).expect("the filler");
     assert!(out.result().status, "{:?}", out.result());
     ex.commit_candidate(out).expect("committed");
     assert_eq!(ex.limiter().usage[2], growth);
     ex
+}
+
+/// The commit of a candidate that ran before another was committed: it runs again.
+fn assert_retry(commit: Result<u64, CandidateError>) {
+    let error = commit.expect_err("another candidate was committed since it ran");
+    assert!(matches!(error, CandidateError::OtherPrefix { .. }), "{error:?}");
+    assert_eq!(error.disposition(), Disposition::Retry);
 }
 
 fn growth_refusal(used: u64) -> CandidateError {
@@ -226,8 +250,8 @@ fn test_a_reached_growth_budget_refuses_only_a_transaction_that_adds_growth() {
 }
 
 /// The transaction that brings the counter to the budget or past it is included; the next one that
-/// adds growth is not. A candidate that ran while the block had room is refused all the same when
-/// it is committed once the block has none.
+/// adds growth is not. A candidate that ran while the block had room is a retry once another is
+/// committed, not refused, and is refused when it runs again and still adds some.
 #[test]
 fn test_the_transaction_that_reaches_the_growth_budget_is_included() {
     for reached in [0, 1] {
@@ -236,10 +260,46 @@ fn test_the_transaction_that_reaches_the_growth_budget_is_included() {
         let (to, used) = (if reached == 0 { WRITER } else { TWICE }, BLOCK_BUDGETS[2] + reached);
         include(&mut ex, &legacy(USER, to, word(2))).expect("it found the counter below");
         assert_eq!(ex.limiter().usage[2], used);
-        assert_eq!(ex.commit_candidate(early).expect_err("no room"), growth_refusal(used));
+        assert_retry(ex.commit_candidate(early));
         let next = include(&mut ex, &legacy(SYSTEM, ORACLE, set_slot(2))).expect_err("no room");
         assert_eq!(next, growth_refusal(used));
     }
+}
+
+/// A candidate's growth is counted on the state it ran on: one that made a slot another transaction
+/// made meanwhile, reaching the budget, is a retry, and run again it adds none and is committed.
+#[test]
+fn test_a_stale_candidate_runs_again_before_its_growth_is_held_to_the_budget() {
+    let mut ex = grown_to(BLOCK_BUDGETS[2] - 1);
+    let tx = legacy(USER, WRITER, word(2));
+    let early = ex.execute_candidate(&tx, &[0u8; 110]).expect("runs");
+    assert_eq!(early.usage()[2], 1, "a new slot on the state it ran on");
+    include(&mut ex, &deposit(WRITER, 1_000_000, word(2))).expect("makes the same slot");
+    assert_eq!(ex.limiter().usage[2], BLOCK_BUDGETS[2]);
+    assert_retry(ex.commit_candidate(early));
+
+    let again = ex.execute_candidate(&tx, &[0u8; 110]).expect("runs again");
+    assert_eq!(again.usage()[2], 0);
+    ex.commit_candidate(again).expect("adds none");
+    assert_eq!(ex.limiter().usage[2], BLOCK_BUDGETS[2]);
+}
+
+/// A simulated block holds growth to the budget as a block of the chain does: one below it a
+/// transaction that adds some is included, at it one is not, and one that adds none, or a deposit,
+/// still is.
+#[test]
+fn test_a_simulated_block_holds_growth_to_the_budget() {
+    let full = BLOCK_BUDGETS[2];
+    let mut ex = grown_in(true, full - 1);
+    include(&mut ex, &legacy(SYSTEM, ORACLE, set_slot(2))).expect("it found the counter below");
+    assert_eq!(ex.limiter().usage[2], full);
+    let refused = include(&mut ex, &legacy(USER, WRITER, word(2))).expect_err("adds a slot");
+    assert_eq!(refused, growth_refusal(full));
+    assert_eq!(ex.limiter().usage[2], full, "a refusal changes nothing");
+    include(&mut ex, &legacy(USER, WRITER, word(1))).expect("adds none");
+    include(&mut ex, &deposit(WRITER, 1_000_000, word(3))).expect("a deposit is never refused");
+    assert_eq!(ex.limiter().usage[2], full + 1);
+    ex.finish().expect("a valid block");
 }
 
 /// Below the budgets a Mega System Transaction runs and counts its body toward the block's data
