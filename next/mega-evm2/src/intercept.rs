@@ -118,18 +118,19 @@ pub fn answer_before(
     })
 }
 
-/// The Oracle's `sendHint` (Satin `system/oracle.rs`), from the `before` message hook: a hint
-/// from a frame whose access is on, whose message starts with some gas (a value call's
-/// stipend included, as in Rex6), is counted on the transaction (data size,
-/// never history, no frame budget) and forwarded to the oracle service (`Lite::oracle`), whether
-/// the call carries value or not, before the frame start checks the caller's funds
-/// (`SATIN-ORCL-006`, `SATIN-ICPT-007`); one that would cross the transaction's data-size limit
-/// answers its call with the stop. The bytecode runs otherwise, and after an admitted hint too (a
-/// call with value then reverts in the bytecode's non-payable method, its hint counted all the
-/// same).
+/// The Oracle's `sendHint` (Satin `system/oracle.rs`), from the `before` message hook. A hint from
+/// a frame whose access is on, whose message starts with some gas (a value call's stipend
+/// included), is eligible, whether the call carries value or not (`SATIN-ORCL-006`). It is held to
+/// the transaction's data-size limit first, which answers its call with the stop on its untouched
+/// gas (`SATIN-ORCL-010`), and to its price second (`SATIN-ORCL-014`). One that
+/// passes both is admitted: counted on the transaction (data size, never history, no frame
+/// budget) and forwarded to the oracle service (`Lite::oracle`), before the frame start checks the
+/// caller's funds (`SATIN-ICPT-007`). The bytecode runs after an admitted hint, on what the price
+/// left (a call with value then reverts in the bytecode's non-payable method, its hint counted and
+/// paid all the same), and for a call that is not eligible.
 pub fn hint_before(
     evm: &mut Evm<'_, MegaTypes>,
-    m: &Message<MegaTypes>,
+    m: &mut Message<MegaTypes>,
 ) -> Option<evm2::interpreter::MessageResult<MegaTypes>> {
     use crate::satin_ext::*;
     if crate::off("oracle_hints") ||
@@ -159,6 +160,38 @@ pub fn hint_before(
             });
         }
     }
+    if !crate::under_reference_rule(evm.ext(), crate::ReferenceRule::HintUnpriced) {
+        // One charge on the regular gas the call starts with. One it cannot make answers the call:
+        // with the compute stop on its untouched gas when the charge is gas detention's crossing,
+        // else with an out-of-gas halt, which consumes the call's regular gas and is no compute. A
+        // charge made leaves the message what is left, whatever its start and its frame then do,
+        // and counts as compute.
+        let price = bytes.saturating_mul(crate::HINT_BYTE_GAS);
+        if let Some(stop) = crate::detention::hold_charge(evm, m, price) {
+            return Some(stop);
+        }
+        let ext = evm.ext_mut();
+        let Some(left) = m.gas_limit.checked_sub(price) else {
+            // Answered here, the halt reaches no `before_commit`, which burns a halted answer's
+            // gas.
+            ext.detention.burned = ext.detention.burned.saturating_add(m.gas_limit);
+            let mut gas =
+                GasTracker::new_with_execution_gas_and_reservoir(m.gas_limit, m.reservoir);
+            gas.spend_all();
+            return Some(evm2::interpreter::MessageResultExt {
+                stop: evm2::interpreter::InstrStop::OutOfGas,
+                gas,
+                ..Default::default()
+            });
+        };
+        m.gas_limit = left;
+        if m.depth == 0 {
+            // No caller holds the price as spent ([`crate::detention::DetentionState::compute`]).
+            ext.detention.suspended = ext.detention.suspended.saturating_add(price);
+        }
+        ext.frames.last_mut().expect("the message's entry").hint_price = price;
+    }
+    let ext = evm.ext_mut();
     ext.tx_net[0] += bytes as i64;
     ext.mechanisms.hint_bytes += bytes;
     // Counted, then handed to the service now, before the call returns: its topic, its data (a

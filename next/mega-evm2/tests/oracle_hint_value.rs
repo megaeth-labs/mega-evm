@@ -2,7 +2,8 @@
 //! some gas from a frame whose volatile-data access is on, its hint is counted on the transaction
 //! and forwarded to the oracle service, a value-bearing call's included, though the Oracle's
 //! non-payable method then reverts it. A value call's stipend counts as its gas; a
-//! transaction's own `sendHint` has no stipend, and is judged on its first frame's whole gas.
+//! transaction's own `sendHint` has no stipend, and is judged on its first frame's whole gas. An
+//! admitted hint has paid for its input (`SATIN-ORCL-014`, `hint_price.rs`).
 
 mod common;
 
@@ -75,27 +76,24 @@ fn test_a_hint_with_value_is_admitted_forwarded_and_counted() {
     }
 }
 
-/// A call that requests no gas and carries no value starts on no gas and is not admitted. A value
-/// call that requests none starts on the call's stipend, as revm adds it to the message's gas
-/// limit, so its hint is admitted, counted and forwarded (`SATIN-ORCL-006`), as the same call
-/// requesting gas.
+/// A call that requests no gas and carries no value starts on no gas and is not eligible: the
+/// bytecode answers it. A value call that requests none starts on the call's stipend and is
+/// eligible (`SATIN-ORCL-006`); the stipend cannot pay for 132 bytes, so the call halts out of gas
+/// and sends nothing (`SATIN-ORCL-014`).
 #[test]
-fn test_a_value_hint_requesting_no_gas_starts_on_the_stipend_and_is_admitted() {
-    let (db, len) = hint_call(0, 0);
-    let (mut evm, service) = recorded_evm(db);
-    let r = run_on(&mut evm, TxKind::Call(TOP), U256::ZERO, Bytes::new(), 1_000_000);
-    assert!(r.success);
-    assert_eq!(evm.ext().mechanisms.hint_bytes, 0, "no hint counted without value");
-    assert!(service.hints().is_empty(), "no hint forwarded without value");
-
-    let (db, len_v) = hint_call(1, 0);
-    let (mut evm, service) = recorded_evm(db);
-    let r = run_on(&mut evm, TxKind::Call(TOP), U256::ZERO, Bytes::new(), 1_000_000);
-    assert!(r.success);
-    let hint_bytes = evm.ext().mechanisms.hint_bytes;
-    assert_eq!(hint_bytes, len_v as u64, "the hint counted on the stipend alone");
-    assert_eq!(service.hints().len(), 1, "the hint forwarded");
-    assert_eq!(len, len_v);
+fn test_a_value_hint_requesting_no_gas_is_eligible_on_the_stipend_and_cannot_pay() {
+    for (value, stop) in
+        [(0, evm2::interpreter::InstrStop::OutOfGas), (1, evm2::interpreter::InstrStop::OutOfGas)]
+    {
+        let (db, _) = hint_call(value, 0);
+        let (mut evm, service) = recorded_evm(db);
+        let r = run_on(&mut evm, TxKind::Call(TOP), U256::ZERO, Bytes::new(), 1_000_000);
+        assert!(r.success);
+        assert_eq!(r.frame(1).gas_limit, 2_300 * u64::from(value));
+        assert_eq!(r.frame(1).stop, Some(stop), "value {value}");
+        assert_eq!(evm.ext().mechanisms.hint_bytes, 0, "no hint counted, value {value}");
+        assert!(service.hints().is_empty(), "no hint forwarded, value {value}");
+    }
 }
 
 /// The Oracle's deployed code, version 2.0.0, whose `sendHint` is not payable.
@@ -193,13 +191,14 @@ fn before_first_frame(oracle: AccountInfo, deposit: bool, input: &[u8]) -> u64 {
 }
 
 /// A `sendHint` that is the transaction's own call, carrying 1 wei, is forwarded its first frame's
-/// whole regular gas — a transaction's frame receives no stipend (`SATIN-FWD-003`) — so with any
-/// positive frame gas it is admitted, counted and forwarded (`SATIN-ORCL-006`, `-007`, `-009`),
-/// as a legacy transaction and as a deposit (`SATIN-ORCL-005`). The Oracle's code is a `STOP`, as
-/// in the case found: the input of `sendHint(0x11…11, 0xaa)`, 132 bytes, then counts once in the
-/// body (310 + 132 = 442) and once as the hint, with the transfer's records: 774 bytes of data
-/// size. Before its first frame a legacy transaction pays its intrinsic gas (21,996), its body's
-/// history (442 × 88 = 38,896) and the transfer's record (40 × 88 = 3,520): 64,412.
+/// whole regular gas — a transaction's frame receives no stipend (`SATIN-FWD-003`) — so with a
+/// frame gas that pays its price, 132 × 88 = 11,616, it is admitted, counted and forwarded
+/// (`SATIN-ORCL-006`, `-007`, `-009`, `-014`), as a legacy transaction and as a deposit
+/// (`SATIN-ORCL-005`), and one gas short the transaction fails with nothing sent. The Oracle's code
+/// is a `STOP`, as in the case found: the input of `sendHint(0x11…11, 0xaa)`, 132 bytes, then
+/// counts once in the body (310 + 132 = 442) and once as the hint, with the transfer's records: 774
+/// bytes of data size. Before its first frame a legacy transaction pays its intrinsic gas (21,996),
+/// its body's history (442 × 88 = 38,896) and the transfer's record (40 × 88 = 3,520): 64,412.
 #[test]
 fn test_a_transactions_own_value_hint_is_forwarded_its_first_frames_gas() {
     let input = send_hint();
@@ -207,7 +206,14 @@ fn test_a_transactions_own_value_hint_is_forwarded_its_first_frames_gas() {
     assert_eq!(before_first_frame(stop_code(), false, &input), 64_412);
     for deposit in [false, true] {
         let pre = before_first_frame(stop_code(), deposit, &input);
-        for frame_gas in [1, 2_000, 2_300, 2_301] {
+        for frame_gas in [1, 11_615] {
+            let r = top_hint(stop_code(), deposit, &input, pre + frame_gas, None);
+            let at = format!("deposit {deposit}, frame gas {frame_gas}");
+            assert!(!r.status, "the price unpaid, {at}");
+            assert_eq!((r.hints, r.hint_bytes, r.stop), (0, 0, None), "{at}");
+            assert_eq!(r.data_size, 442, "the body alone, {at}");
+        }
+        for frame_gas in [11_616, 11_617, 20_000] {
             let r = top_hint(stop_code(), deposit, &input, pre + frame_gas, None);
             let at = format!("deposit {deposit}, frame gas {frame_gas}");
             assert_eq!(r.frame_gas, frame_gas, "{at}");
@@ -221,15 +227,15 @@ fn test_a_transactions_own_value_hint_is_forwarded_its_first_frames_gas() {
 
 /// The same with the Oracle's own code, whose `sendHint` is not payable, and a 164-byte input: the
 /// hint is admitted, counted and forwarded before the bytecode runs, and stays counted after the
-/// bytecode reverts the call (or, on one gas, runs out of it) and with it the transaction — the
-/// transfer's records undone, its data size the body (310 + 164) and the hint (164): 638 bytes, a
-/// failed deposit's included (`SATIN-DEP-006`).
+/// bytecode reverts the call (or, on what the price of 14,432 left, runs out of gas) and with it
+/// the transaction — the transfer's records undone, its data size the body (310 + 164) and the hint
+/// (164): 638 bytes, a failed deposit's included (`SATIN-DEP-006`).
 #[test]
 fn test_a_transactions_own_value_hint_to_the_oracles_code_stays_counted_after_its_revert() {
     let input = send_hint_64();
     for deposit in [false, true] {
         let pre = before_first_frame(real_oracle(), deposit, &input);
-        for frame_gas in [1, 2_000, 2_300, 2_301] {
+        for frame_gas in [14_432, 14_433, 20_000] {
             let r = top_hint(real_oracle(), deposit, &input, pre + frame_gas, None);
             let at = format!("deposit {deposit}, frame gas {frame_gas}");
             assert_eq!(r.frame_gas, frame_gas, "{at}");
@@ -245,7 +251,7 @@ fn test_a_transactions_own_value_hint_to_the_oracles_code_stays_counted_after_it
 /// A transaction's own value `sendHint` whose input would take the data size over the limit is
 /// answered with the stop, before the Oracle's code runs, its first frame's gas untouched, and is
 /// neither counted nor forwarded (`SATIN-ORCL-010`): the body's 474 bytes and the hint's 164 cross
-/// a limit of 600.
+/// a limit of 600. The frame's 2,000 gas is below the hint's price: the limit is checked first.
 #[test]
 fn test_a_transactions_own_value_hint_over_the_data_size_limit_is_stopped() {
     let input = send_hint_64();
@@ -259,7 +265,7 @@ fn test_a_transactions_own_value_hint_over_the_data_size_limit_is_stopped() {
         assert_eq!((r.hints, r.hint_bytes), (0, 0), "nothing counted or forwarded, {at}");
         assert_eq!(r.data_size, 474, "{at}");
         // Well below the limit the hint is admitted.
-        let r = top_hint(real_oracle(), deposit, &input, pre + 2_000, Some(1_000));
+        let r = top_hint(real_oracle(), deposit, &input, pre + 20_000, Some(1_000));
         assert_eq!((r.hints, r.data_size, r.stop), (1, 638, None), "{at}");
     }
 }

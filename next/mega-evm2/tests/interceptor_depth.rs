@@ -47,12 +47,12 @@ fn selector(signature: &str) -> [u8; 4] {
     keccak256(signature)[..4].try_into().unwrap()
 }
 
-/// A CALL of `target` with `input` and 10,000 gas, from a frame at `depth − 1`.
+/// A CALL of `target` with `input` and 20,000 gas, from a frame at `depth − 1`.
 fn call(target: Address, input: Vec<u8>, depth: u16) -> Message<MegaTypes> {
     Message::<MegaTypes> {
         kind: MessageKind::Call,
         depth,
-        gas_limit: 10_000,
+        gas_limit: 20_000,
         destination: target,
         call_target: target,
         code_address: target,
@@ -103,6 +103,7 @@ fn test_a_hint_past_the_depth_limit_is_not_counted() {
         .expect("no execution error");
     assert!(answer.is_none());
     assert_eq!(evm.ext().mechanisms.hint_bytes, 0, "a hint past the limit was counted");
+    assert_eq!(past.gas_limit, 20_000, "a hint past the limit was charged");
     assert!(service.hints().is_empty(), "a hint past the limit was forwarded");
     // The same hint within the limit is counted and forwarded.
     let mut within = call(ORACLE, send_hint(), deepest);
@@ -111,4 +112,5 @@ fn test_a_hint_past_the_depth_limit_is_not_counted() {
     assert!(answer.is_none(), "a hint runs the Oracle's bytecode");
     assert_eq!(evm.ext().mechanisms.hint_bytes, send_hint().len() as u64);
     assert_eq!(service.hints().len(), 1);
+    assert_eq!(within.gas_limit, 20_000 - 132 * 88);
 }

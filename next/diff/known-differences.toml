@@ -203,6 +203,12 @@ name = "c2_delegate_refusal"
 why = "SATIN-MAC-004, SATIN-MAC-007, SATIN-WIT-012, SATIN-OUT-008 and SATIN-DET-018: in a frame whose volatile-data access is off, a call whose target operand is not the block beneficiary makes its steps as with access on (static cost, static-context check, memory expansion, value-transfer cost, the target's load, the delegation guard) and is refused at its delegate's load when that delegate is the beneficiary; its gas is put back to what it held just after its memory expansion, the value-transfer cost given back, and its target's cold surcharge, COLD_ACCOUNT_ACCESS - WARM_STORAGE_READ_COST for a target that was not warm, is charged last: it reverts with VolatileDataAccessDisabled(10), or stops with MegaLimitExceeded(2, limit) when that surcharge is gas detention's crossing, its completed read of the target kept. The reference the gates pin predates this rule: it reverts such a call on the gas it held after its static cost, giving its memory expansion back and charging no surcharge. A case is of this class only when the engine, run again with that settlement, has no difference from the reference at all, and its inspected run holds a frame that reverted with VolatileDataAccessDisabled(10) or stopped with MegaLimitExceeded(2, limit)."
 signoff = "owner sign-off 2026-11-16"
 
+# An admitted Oracle hint pays for the bytes of its input.
+[[class]]
+name = "hint_price"
+why = "SATIN-ORCL-006, SATIN-ORCL-009 and SATIN-ORCL-014: an eligible sendHint that passed the data-size check pays HINT_BYTE_GAS of regular gas for every byte of its input, as one charge on the gas its call starts with, before it is counted and forwarded; a call that cannot pay halts out of gas, one whose price is gas detention's crossing is stopped on its untouched gas, and neither counts nor forwards the hint. The other implementation charges nothing for a hint and has not made this change yet; what the price moves (the gas used, a hint not sent, what the program does with the gas left) is the program's to decide. A case is of this class only when the engine, run again without the price, has no difference from the reference at all."
+signoff = "owner decision 2026-12-29 (SATIN-ORCL-014)"
+
 # --- refusal labels: cases found by the ported tests where both sides refuse the transaction
 # before it runs, with no state change, and only the error name differs (the owner's rule for
 # label-only differences). Each entry pins the two whole records of one case.

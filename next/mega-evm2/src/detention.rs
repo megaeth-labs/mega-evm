@@ -111,9 +111,13 @@ impl DetentionState {
         }
     }
 
+    /// What the caller of a message at `depth` starting on `gas_limit` spent itself: its regular
+    /// gas at the suspension less the forward, which is `gas_limit` without the call's stipend. A
+    /// hint's price, already taken from `gas_limit`, is spent too, the part the stipend paid
+    /// included.
     pub fn caller_contribution(&self, depth: usize, gas_limit: u64) -> u64 {
         depth.checked_sub(1).and_then(|i| self.frames.get(i)).map_or(0, |c| {
-            c.at_suspension.saturating_sub(gas_limit.saturating_sub(c.child_stipend))
+            c.at_suspension.saturating_add(c.child_stipend).saturating_sub(gas_limit)
         })
     }
 
@@ -602,10 +606,10 @@ fn crossing_answer(
     }
 }
 
-/// A charge of `price` a message makes before anything of it runs (the keyless call's overhead),
-/// decided as [`hold_precompile`] decides a precompile's price: when the message's allowance is
-/// below the price and its forward pays it, the charge is the crossing, answered with the compute
-/// stop on the untouched forward.
+/// A charge of `price` a message makes before anything of it runs (the keyless call's overhead, a
+/// hint's price), decided as [`hold_precompile`] decides a precompile's price: when the message's
+/// allowance is below the price and its forward pays it, the charge is the crossing, answered with
+/// the compute stop on the untouched forward.
 pub fn hold_charge(
     evm: &mut Evm<'_, MegaTypes>,
     msg: &Message<MegaTypes>,
@@ -660,7 +664,21 @@ pub fn precompile_price_of(evm: &mut Evm<'_, MegaTypes>, msg: &Message<MegaTypes
 
 #[cfg(test)]
 mod tests {
+    use super::{DFrame, DetentionState};
     use evm2::version::GasId;
+
+    /// A caller that spent 1,000 itself and forwarded 500 with a stipend of 2,300: its
+    /// contribution is its own 1,000, and a price taken from the call's gas joins it, whether the
+    /// forward or the stipend paid it.
+    #[test]
+    fn test_a_callers_contribution_holds_what_was_taken_from_the_calls_gas() {
+        let caller = DFrame { at_suspension: 1_500, child_stipend: 2_300, ..DFrame::default() };
+        let det = DetentionState { frames: vec![caller], ..DetentionState::default() };
+        assert_eq!(det.caller_contribution(1, 2_800), 1_000);
+        assert_eq!(det.caller_contribution(1, 2_800 - 352), 1_352);
+        assert_eq!(det.caller_contribution(1, 2_800 - 2_288), 3_288);
+        assert_eq!(det.caller_contribution(0, 2_800), 0);
+    }
 
     /// The engine runs no deposit precheck of its own: Satin checks the hash and the per-byte
     /// deposit cost as one regular charge against the spendable gas, which is evm2's hash debit

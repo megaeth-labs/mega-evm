@@ -15,6 +15,9 @@ use evm2::{
 
 pub const CPSB: u64 = 1_530;
 pub const CPHB: u64 = 88;
+/// The regular gas an admitted `sendHint` pays for each byte of its input (`SATIN-ORCL-014`): the
+/// price of a byte appended to history. The value is provisional.
+pub const HINT_BYTE_GAS: u64 = CPHB;
 pub const WRITE_RECORD_SIZE: u64 = 40;
 pub const TX_BODY_SIZE: u64 = 310;
 pub const TRANSFER_LOG_SIZE: u64 = 160;
@@ -86,6 +89,9 @@ pub struct Entry {
     pub kept_reservoir: u64,
     pub takebacks: u64,
     pub start: Option<StartRecords>,
+    /// The regular gas the message paid for the Oracle hint it sent, before its frame start
+    /// (`SATIN-ORCL-014`).
+    pub hint_price: u64,
     pub depth: usize,
     /// Where this frame's entries begin in the transaction's undo logs (slot records and
     /// destroyed accounts); a failed frame rolls the logs back to these marks.
@@ -284,6 +290,8 @@ pub enum ReferenceRule {
     /// The pre-block sequence deploys no system contract: neither the five flat contracts nor the
     /// SequencerRegistry are installed, replaced or migrated, whatever their addresses hold.
     NoPreBlockDeployment,
+    /// An admitted `sendHint` pays nothing for its input.
+    HintUnpriced,
     /// Every transaction reads the registry's account and slot 0 as it is classified, both warm
     /// for the rest of the transaction, and is classified against what it read.
     RegistryReadPerTransaction,

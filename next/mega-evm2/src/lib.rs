@@ -1727,7 +1727,7 @@ impl MessageHooks<MegaTypes> for StartHooks {
 
     /// Every message's end once its gas is settled, before its caller merges it: the regular-gas
     /// invariant and the conservation check hold it to what it received and observe a followed
-    /// frame one last time (comparison builds only).
+    /// frame one last time (comparison builds only), and a hint's price joins what it spent.
     fn after(
         evm: &mut Evm<'_, MegaTypes>,
         msg: &Message<MegaTypes>,
@@ -1735,7 +1735,13 @@ impl MessageHooks<MegaTypes> for StartHooks {
     ) -> core::result::Result<(), evm2::ExecutionError> {
         #[cfg(feature = "compare")]
         regular_check::on_message_end(evm, msg, result);
-        let _ = (evm, msg, result);
+        // A hint's price left the message's gas before its start: the result reports it as spent
+        // of the gas the call was made with, as a tracer reads it. What is left is unchanged.
+        let price = evm.ext().frames.last().map_or(0, |entry| entry.hint_price);
+        if price > 0 {
+            result.gas.set_limit(result.gas.limit().saturating_add(price));
+        }
+        let _ = msg;
         Ok(())
     }
 

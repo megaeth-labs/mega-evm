@@ -15,7 +15,8 @@
 //! [`MEMORY_LIMIT_LABEL`], [`AUTH_PREFLIGHT_READS`], [`MODEXP_FORMULA_PRICE`],
 //! [`RESERVOIR_GIVE_BACK`], [`DEPOSIT_HISTORY`], [`ORACLE_READ_BEFORE_CHARGE`],
 //! [`REFUSAL_COSTS_NOTHING`], [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`],
-//! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`]).
+//! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`],
+//! [`HINT_PRICE`]).
 use mega_evm2::ReferenceRule;
 use mega_evm2_scenarios::record::{self, Harness};
 use serde_json::{Value, json};
@@ -298,8 +299,15 @@ pub const ONCE_PER_BLOCK_RESOLUTION: &str = "once_per_block_resolution";
 /// that makes no such refusal, so no other case is of the class.
 pub const DELEGATE_REFUSAL: &str = "c2_delegate_refusal";
 
+/// An admitted `sendHint` pays regular gas for every byte of its input before it is counted and
+/// forwarded (`SATIN-ORCL-014`); the reference charges nothing for it. What that moves — a call
+/// that cannot pay and halts, a hint not sent, the gas the caller has left, gas detention's compute
+/// — is the program's to decide, so the case is checked by running it again without the price
+/// ([`ReferenceRule::HintUnpriced`]).
+pub const HINT_PRICE: &str = "hint_price";
+
 /// The classes the gate knows the shape of; a `[[class]]` table names one of them.
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 15] = [
     HALTED_FIRST_FRAME,
     INVALID_IMMEDIATE_LABEL,
     DUP_STACK_LABEL,
@@ -314,6 +322,7 @@ const CLASSES: [&str; 14] = [
     SYSTEM_CONTRACT_DEPLOYMENT,
     ONCE_PER_BLOCK_RESOLUTION,
     DELEGATE_REFUSAL,
+    HINT_PRICE,
 ];
 
 /// The accepted classes of `known-differences.toml` (`[[class]]`): each names a class of
@@ -589,7 +598,7 @@ pub fn candidate_fault(case: &str, plain: &mut Value, inspected: &mut Value) {
 /// The classes checked by running the case again on the engine under the reference's rule, each
 /// with that rule. The give-back rule comes last: a case that meets it and another class's change
 /// is that other class's ([`rerun_class`]).
-pub const RERUN_CLASSES: [(&str, ReferenceRule); 8] = [
+pub const RERUN_CLASSES: [(&str, ReferenceRule); 9] = [
     (AUTH_PREFLIGHT_READS, ReferenceRule::ShortListUnsimulated),
     (MODEXP_FORMULA_PRICE, ReferenceRule::ModexpBoundFirst),
     (DEPOSIT_HISTORY, ReferenceRule::DepositHistoryExempt),
@@ -597,6 +606,7 @@ pub const RERUN_CLASSES: [(&str, ReferenceRule); 8] = [
     (REFUSAL_COSTS_NOTHING, ReferenceRule::RefusalAfterStaticGas),
     (DELEGATE_REFUSAL, ReferenceRule::DelegateRefusalOnStaticGas),
     (ONCE_PER_BLOCK_RESOLUTION, ReferenceRule::RegistryReadPerTransaction),
+    (HINT_PRICE, ReferenceRule::HintUnpriced),
     (RESERVOIR_GIVE_BACK, ReferenceRule::Eip8037GiveBack),
 ];
 

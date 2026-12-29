@@ -9,7 +9,7 @@
 //!   (`par_orcl_read_*`);
 //! - a refused volatile read costs nothing (`par_refused_*`);
 //! - a keyless deployment is recognized only once its arguments decode (`par_keyless_*`);
-//! - a hint is admitted whether its call carries value or not, a transaction's own `sendHint`
+//! - a hint is eligible whether its call carries value or not, a transaction's own `sendHint`
 //!   forwarded its first frame's whole gas (`par_hint_*`);
 //! - no Oracle read of a deposit or a Mega System Transaction asks the service (`par_orcl_dep_*`,
 //!   `par_orcl_mst_*`, with a user's read as the control).
@@ -285,13 +285,12 @@ fn keyless() -> Vec<Scenario> {
     vec![s]
 }
 
-/// A `sendHint` call carrying value is admitted, forwarded and counted (its bytes on the
-/// transaction's data size), whether the Oracle's code then takes the value or reverts. A
-/// transaction's own `sendHint` with value has no stipend: it is forwarded its first frame's whole
-/// regular gas, so it is admitted with 1 of it, 2,300 and 2,301, as a legacy transaction or a
-/// deposit, then the Oracle's own code reverts its non-payable call (or runs out of its one gas),
-/// the hint staying counted; one whose input would take the data size over the limit is stopped
-/// before the Oracle's code runs.
+/// A `sendHint` call carrying value is eligible: one that pays for its input is forwarded and
+/// counted (its bytes on the transaction's data size), whether the Oracle's code then takes the
+/// value or reverts. A transaction's own `sendHint` with value has no stipend: it is forwarded its
+/// first frame's whole regular gas, so it is eligible with 1 of it, 2,300 and 2,301, as a legacy
+/// transaction or a deposit, none of which pays for its input; one whose input would take the data
+/// size over the limit is stopped before the Oracle's code runs.
 fn hints() -> Vec<Scenario> {
     let rules = &["SATIN-ORCL-006", "SATIN-ICPT-003"];
     let mut v = Vec::new();
@@ -305,7 +304,7 @@ fn hints() -> Vec<Scenario> {
             .build();
         v.push(par(name, rules, vec![funded(A, a, 10), acct(ORACLE, oracle)], BELOW_CAP));
     }
-    // A value `CALL` requesting no gas starts on the call's stipend: its hint is admitted.
+    // A value `CALL` requesting no gas starts on the call's stipend: its hint is eligible.
     let a = mem_call(Asm::new(), op::CALL, ORACLE, 1, 0, &send_hint(7, &[0xaa]))
         .record_call(1)
         .stop()
