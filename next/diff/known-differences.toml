@@ -215,6 +215,12 @@ name = "keyless_value_nonce"
 why = "SATIN-KEY-005 and SATIN-KEY-013: a keyless deployment whose carried transaction has a value is refused with SignerNonceTooHigh unless its signer's nonce is 0, and one from nonce 0 with value whose creation reverted, halted or was stopped, its value returned, sets the signer's nonce back to 0, with the history its record was charged, unless the signer's own code spent a nonce that stands. The other implementation accepts a value from nonce 1 as well, keeps the creation's bump of every deployment from nonce 0, and has not made this change yet. A case is of this class only when the engine, run again under that rule, has no difference from the reference at all."
 signoff = "owner decision 2026-12-29 (SATIN-KEY-013)"
 
+# A stopped precompile call pays for the precompile that ran.
+[[class]]
+name = "stopped_precompile"
+why = "SATIN-STOP-014 and SATIN-DET-011: a call to a precompile that ran, whose start then crosses a limit, is answered with the stop on the call's regular gas less the price the precompile charged, which stays spent and counts as compute; a call to an account with no code, which ran nothing, gets its whole regular gas back. The other implementation gives the whole regular gas back for both and has not made this change yet. A case is of this class only when the engine, run again under that rule, has no difference from the reference at all."
+signoff = "owner decision 2026-12-29 (SATIN-STOP-014)"
+
 # --- refusal labels: cases found by the ported tests where both sides refuse the transaction
 # before it runs, with no state change, and only the error name differs (the owner's rule for
 # label-only differences). Each entry pins the two whole records of one case.

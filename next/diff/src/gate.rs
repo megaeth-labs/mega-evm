@@ -17,7 +17,8 @@
 //! [`REFUSAL_COSTS_NOTHING`], [`MST_PACKING_BUDGETS`], [`SYSTEM_CONTRACT_DEPLOYMENT`],
 //! [`ONCE_PER_BLOCK_RESOLUTION`], [`DELEGATE_REFUSAL`],
 //! [`HINT_PRICE`],
-//! [`KEYLESS_VALUE_NONCE`]).
+//! [`KEYLESS_VALUE_NONCE`],
+//! [`STOPPED_PRECOMPILE`]).
 use mega_evm2::ReferenceRule;
 use mega_evm2_scenarios::record::{self, Harness};
 use serde_json::{Value, json};
@@ -313,8 +314,13 @@ pub const HINT_PRICE: &str = "hint_price";
 /// Checked by running the case again under that rule ([`ReferenceRule::KeylessValueAnyNonce`]).
 pub const KEYLESS_VALUE_NONCE: &str = "keyless_value_nonce";
 
+/// A precompile that ran and whose call's start then crosses a limit keeps its price spent, as
+/// compute (`SATIN-STOP-014`); the reference gives the call's whole regular gas back with the stop.
+/// Checked by running the case again under that rule ([`ReferenceRule::StoppedPrecompileUnpaid`]).
+pub const STOPPED_PRECOMPILE: &str = "stopped_precompile";
+
 /// The classes the gate knows the shape of; a `[[class]]` table names one of them.
-const CLASSES: [&str; 16] = [
+const CLASSES: [&str; 17] = [
     HALTED_FIRST_FRAME,
     INVALID_IMMEDIATE_LABEL,
     DUP_STACK_LABEL,
@@ -331,6 +337,7 @@ const CLASSES: [&str; 16] = [
     DELEGATE_REFUSAL,
     HINT_PRICE,
     KEYLESS_VALUE_NONCE,
+    STOPPED_PRECOMPILE,
 ];
 
 /// The accepted classes of `known-differences.toml` (`[[class]]`): each names a class of
@@ -606,7 +613,7 @@ pub fn candidate_fault(case: &str, plain: &mut Value, inspected: &mut Value) {
 /// The classes checked by running the case again on the engine under the reference's rule, each
 /// with that rule. The give-back rule comes last: a case that meets it and another class's change
 /// is that other class's ([`rerun_class`]).
-pub const RERUN_CLASSES: [(&str, ReferenceRule); 10] = [
+pub const RERUN_CLASSES: [(&str, ReferenceRule); 11] = [
     (AUTH_PREFLIGHT_READS, ReferenceRule::ShortListUnsimulated),
     (MODEXP_FORMULA_PRICE, ReferenceRule::ModexpBoundFirst),
     (DEPOSIT_HISTORY, ReferenceRule::DepositHistoryExempt),
@@ -616,6 +623,7 @@ pub const RERUN_CLASSES: [(&str, ReferenceRule); 10] = [
     (ONCE_PER_BLOCK_RESOLUTION, ReferenceRule::RegistryReadPerTransaction),
     (HINT_PRICE, ReferenceRule::HintUnpriced),
     (KEYLESS_VALUE_NONCE, ReferenceRule::KeylessValueAnyNonce),
+    (STOPPED_PRECOMPILE, ReferenceRule::StoppedPrecompileUnpaid),
     (RESERVOIR_GIVE_BACK, ReferenceRule::Eip8037GiveBack),
 ];
 

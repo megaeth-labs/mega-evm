@@ -295,6 +295,9 @@ pub enum ReferenceRule {
     /// A keyless deployment moves its value from signer nonce 0 or 1, and one from nonce 0 keeps
     /// the creation's bump whatever its outcome.
     KeylessValueAnyNonce,
+    /// A precompile call whose start crosses a limit is stopped on its whole regular gas, what the
+    /// precompile charged given back.
+    StoppedPrecompileUnpaid,
     /// Every transaction reads the registry's account and slot 0 as it is classified, both warm
     /// for the rest of the transaction, and is classified against what it read.
     RegistryReadPerTransaction,

@@ -1689,39 +1689,35 @@ impl MessageHooks<MegaTypes> for StartHooks {
         if evm.ext().mechanisms.disabled_from.is_some_and(|from| from >= msg.depth as usize) {
             evm.ext_mut().mechanisms.disabled_from = None;
         }
-        if msg.depth == 0 {
+        let first_start = if msg.depth == 0 { evm.ext_mut().tx_start_pending.take() } else { None };
+        if !answered || !stop.is_success() {
+            return Ok(());
+        }
+        let crossing = if msg.depth > 0 {
+            count_start(evm)
+        } else if off("first_frame_hold") {
+            first_start.and_then(|d| evm.ext_mut().draw(d))
+        } else {
             // The first frame answered without running (a call to an account with no code, a
             // precompile that answers): its start is drawn now and held as a built frame's is, a
             // success giving way to the stop; a failure kept nothing and is not stopped.
-            let start = evm.ext_mut().tx_start_pending.take();
-            let held = |evm: &mut Evm<'_, MegaTypes>| {
-                if off("first_frame_hold") {
-                    start.and_then(|d| evm.ext_mut().draw(d))
-                } else {
-                    evm.ext_mut().draw_first_frame(start.unwrap_or_default())
-                }
-            };
-            if answered &&
-                stop.is_success() &&
-                let Some(cross) = held(evm)
-            {
-                evm.ext_mut().note_stop(cross);
-                *stop = InstrStop::Revert;
-                *output = limit_exceeded_output(cross.0, cross.1).into();
-                *gas =
-                    GasTracker::new_with_execution_gas_and_reservoir(msg.gas_limit, msg.reservoir);
-            }
-            return Ok(());
-        }
-        if answered &&
-            stop.is_success() &&
-            let Some(cross) = count_start(evm)
-        {
-            evm.ext_mut().note_stop(cross);
-            *stop = InstrStop::Revert;
-            *output = limit_exceeded_output(cross.0, cross.1).into();
-            *gas = GasTracker::new_with_execution_gas_and_reservoir(msg.gas_limit, msg.reservoir);
-        }
+            evm.ext_mut().draw_first_frame(first_start.unwrap_or_default())
+        };
+        let Some(crossing) = crossing else { return Ok(()) };
+        // The success of a call whose start crossed a limit gives way to the stop
+        // (`SATIN-STOP-014`). A call to an account with no code spent nothing and gets its whole
+        // regular gas back; what a precompile that ran charged stays spent, and so is compute of
+        // the caller, which gets the rest.
+        evm.ext_mut().note_stop(crossing);
+        *stop = InstrStop::Revert;
+        *output = limit_exceeded_output(crossing.0, crossing.1).into();
+        let left = if under_reference_rule(evm.ext(), ReferenceRule::StoppedPrecompileUnpaid) {
+            msg.gas_limit
+        } else {
+            gas.remaining()
+        };
+        *gas = GasTracker::new_with_execution_gas_and_reservoir(msg.gas_limit, msg.reservoir);
+        gas.set_remaining(left);
         Ok(())
     }
 

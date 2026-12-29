@@ -42,10 +42,11 @@ MAIN_EXPECT="total=4159 match=1873 known=10 class=2276"
 # reads of the generators, the classes of those decisions; the transactions that read the
 # registry, `once_per_block_resolution`; the calls refused at a delegate, `c2_delegate_refusal`; the
 # hints that pay, `hint_price`;
-# the keyless deployments with value, `keyless_value_nonce`);
+# the keyless deployments with value, `keyless_value_nonce`;
+# the precompile calls stopped at their start, `stopped_precompile`);
 # every other seed must match.
 SAMPLE_FUZZ_CLASS=2270
-FULL_FUZZ_CLASS=26316
+FULL_FUZZ_CLASS=26317
 # The replay transactions the classes the replay gate runs again for take (`gate::REPLAY_RERUN_CLASSES`:
 # `reservoir_give_back`, and `deposit_history` for every recorded deposit), in the sample and in the
 # full gate. `count_expected.py` counts them among the applied transactions (`match`), as it counts
