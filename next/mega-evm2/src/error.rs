@@ -69,7 +69,7 @@ pub enum Phase {
     Bookkeeping,
     /// The transaction's validation and execution.
     Transaction,
-    /// The commit of a candidate: its sender read again.
+    /// The commit of a candidate: its sender read again, the block's gas used held to its limit.
     Commit,
 }
 
@@ -260,6 +260,9 @@ pub enum BlockErrorKind {
     /// A transaction's execution failed for a reason that is not the transaction's: a database
     /// error, a bucket capacity, another fatal error.
     Execution(HandlerError),
+    /// The block's gas used is above its gas limit once a transaction is committed, which only a
+    /// deposit can bring about: its declared gas is not held to the block's.
+    GasUsedAboveLimit { gas_used: u64, gas_limit: u64 },
     /// `BLOCKHASH` was served a hash for a block whose number a block's export, numbered by
     /// `u64`, cannot hold: never through a block session, whose own number is a `u64` and above
     /// every number it serves.
@@ -417,6 +420,17 @@ impl BlockError {
         }))
     }
 
+    /// The transaction `tx` would bring the block's gas used to `gas_used`, above its gas limit:
+    /// an invalid block.
+    pub(crate) fn gas_used_above_limit(gas_used: u64, gas_limit: u64, tx: TxContext) -> Self {
+        Self(Box::new(Failure {
+            kind: BlockErrorKind::GasUsedAboveLimit { gas_used, gas_limit },
+            phase: Phase::Commit,
+            disposition: Disposition::InvalidBlock,
+            context: ErrorContext::default().with_transaction(tx),
+        }))
+    }
+
     /// A block hash `BLOCKHASH` was served whose number the block's export cannot hold, met in
     /// `phase`: an internal error.
     pub(crate) fn block_hash_number(
@@ -523,6 +537,9 @@ impl core::fmt::Display for BlockError {
                 f.write_str("no live system address: the SequencerRegistry's slot 0 is zero")
             }
             BlockErrorKind::Execution(e) => write!(f, "EVM reported invalid transaction: {e:?}"),
+            BlockErrorKind::GasUsedAboveLimit { gas_used, gas_limit } => {
+                write!(f, "block gas used {gas_used} is above the block's gas limit {gas_limit}")
+            }
             BlockErrorKind::BlockHashNumber(e) => write!(f, "{e}"),
         }
     }
@@ -566,7 +583,8 @@ impl Budget {
 pub enum Refusal {
     /// A non-deposit transaction in a block that admits only deposits (`SATIN-BASE-006`).
     OnlyDeposits,
-    /// The transaction's gas limit is above what the block's gas limit has left.
+    /// The gas limit of a transaction that is not a deposit is above what the block's gas limit has
+    /// left.
     BlockGasLimit { gas_limit: u64, available: u64 },
     /// A packing budget the block has used up. Data size and KV updates refuse a transaction before
     /// it runs; state growth refuses, at its commit, one that added some.

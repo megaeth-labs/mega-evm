@@ -15,18 +15,19 @@
 //!   block's deposit-only rule, the Mega System Transaction decision against the block's live
 //!   system address (+ the system shape), `BlockLimiter::pre_execution_check` (the block's gas
 //!   limit, the builder's size limits, two of the packing budgets: data size and KV updates; a
-//!   deposit is held to the gas limit alone, a Mega System Transaction to all of them as any other
+//!   deposit is held to none of them, a Mega System Transaction to all of them as any other
 //!   non-deposit transaction), the DA footprint against the block's gas limit (its scalar read off
 //!   the L1 block contract), the sender's account read; then `Evm::transact` and
 //!   `ExecutedTx::detach` (nothing committed);
 //! - **commit** ([`BlockSession::commit_candidate`]): the candidate's block, the room check again,
 //!   the third packing budget, state growth, which refuses a candidate that added some and no other
 //!   (`BlockLimiter::check_state_growth`), the sender check again, the committed prefix it ran on,
-//!   the block's counters, the receipt (status, cumulative gas, logs; a deposit's nonce and receipt
-//!   version), the L1 block reads it is the first to report, the state into the EVM's overlay and
-//!   the block's change set (`BlockStateAccumulator`, the counterpart of revm's bundle), the state,
-//!   whole, among the block's transaction states, and the L1 info cache it was priced from, if it
-//!   is the first committed transaction the fee computation priced.
+//!   the block's gas used against its gas limit (above it, which only a deposit can bring about,
+//!   the block is invalid), the block's counters, the receipt (status, cumulative gas, logs; a
+//!   deposit's nonce and receipt version), the L1 block reads it is the first to report, the state
+//!   into the EVM's overlay and the block's change set (`BlockStateAccumulator`, the counterpart of
+//!   revm's bundle), the state, whole, among the block's transaction states, and the L1 info cache
+//!   it was priced from, if it is the first committed transaction the fee computation priced.
 //!
 //! States (`SATIN-WIT-005`, `SATIN-WIT-008`): every pre-block step's state and every committed
 //! transaction's state are kept whole, read-only entries included, in commit order
@@ -137,12 +138,18 @@ impl BlockLimiter {
     /// per-transaction and size limits are a validator's, none, so the gas limit and two of the
     /// packing budgets decide: data size and KV updates. The third, state growth, is checked on
     /// what the transaction added ([`Self::check_state_growth`]).
-    pub fn pre_execution_check(&self, gas_limit: u64, packing_exempt: bool) -> Result<(), Refusal> {
-        if self.block_gas_used.saturating_add(gas_limit) > self.block_gas_limit {
-            return Err(Refusal::BlockGasLimit {
-                gas_limit,
-                available: self.block_gas_limit.saturating_sub(self.block_gas_used),
-            });
+    ///
+    /// A deposit is held to none of them, its declared gas limit included: the block's gas used
+    /// once it is committed is ([`BlockError`]).
+    pub fn pre_execution_check(
+        &self,
+        gas_limit: u64,
+        is_deposit: bool,
+        packing_exempt: bool,
+    ) -> Result<(), Refusal> {
+        let available = self.block_gas_limit.saturating_sub(self.block_gas_used);
+        if !is_deposit && gas_limit > available {
+            return Err(Refusal::BlockGasLimit { gas_limit, available });
         }
         if packing_exempt {
             return Ok(());
@@ -739,6 +746,7 @@ impl<'a> BlockSession<'a> {
         let is_system_transaction = !is_deposit && self.is_system_transaction(tx);
         self.limiter.pre_execution_check(
             gas_limit,
+            is_deposit,
             self.packing_exempt(is_deposit, is_system_transaction),
         )?;
         // The L1 block reads the block makes for the candidate, outside its execution.
@@ -878,18 +886,15 @@ impl<'a> BlockSession<'a> {
             return Err(Refusal::OnlyDeposits.into());
         }
         let exempt = self.packing_exempt(out.is_deposit, out.is_system_transaction);
-        self.limiter.pre_execution_check(out.gas_limit, exempt)?;
+        self.limiter.pre_execution_check(out.gas_limit, out.is_deposit, exempt)?;
         self.limiter.check_state_growth(out.usage[2], exempt)?;
         self.limiter.check_da_footprint(out.da_footprint)?;
+        let tx = TxContext { index: self.receipts.len(), sender: out.sender, ty: out.ty };
         let now = self
             .evm
             .read_account_info(&out.sender)
             .map_err(|e| {
-                let context = ErrorContext::account(out.sender).with_transaction(TxContext {
-                    index: self.receipts.len(),
-                    sender: out.sender,
-                    ty: out.ty,
-                });
+                let context = ErrorContext::account(out.sender).with_transaction(tx);
                 BlockError::read(Phase::Commit, e, context)
             })?
             .unwrap_or_default();
@@ -901,7 +906,14 @@ impl<'a> BlockSession<'a> {
             return Err(CandidateError::OtherPrefix { expected: self.prefix, found: out.prefix });
         }
         let l = &mut self.limiter;
-        l.block_gas_used = l.block_gas_used.saturating_add(out.gas_used);
+        // A deposit's declared gas was held to nothing: the block it takes above its gas limit is
+        // invalid, since its gas used only rises.
+        let block_gas_used = l.block_gas_used.saturating_add(out.gas_used);
+        if block_gas_used > l.block_gas_limit {
+            let error = BlockError::gas_used_above_limit(block_gas_used, l.block_gas_limit, tx);
+            return Err(error.into());
+        }
+        l.block_gas_used = block_gas_used;
         for i in 0..3 {
             l.usage[i] = l.usage[i].saturating_add(out.usage[i]);
         }

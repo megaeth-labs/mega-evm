@@ -1,5 +1,6 @@
 //! Satin does not apply the EIP-8037 total transaction gas cap (`TX_MAX_TOTAL_GAS_LIMIT` =
-//! 2^32 − 1): a transaction's gas limit is bounded by the block's gas limit alone.
+//! 2^32 − 1): a transaction's gas limit is bounded by the block's gas limit alone, and a
+//! deposit's by nothing.
 //!
 //! Each transaction-type test declares a gas limit of 2^32 and calls a contract that stores 1 in
 //! slot 0, so an accepted transaction is also seen to execute.

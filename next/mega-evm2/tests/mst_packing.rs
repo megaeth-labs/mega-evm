@@ -166,7 +166,7 @@ fn test_each_reached_budget_refuses_a_transaction_held_to_it() {
         let mut limiter = BlockLimiter { block_gas_limit: 30_000_000, ..Default::default() };
         let check = |limiter: &BlockLimiter, growth, exempt| {
             limiter
-                .pre_execution_check(1_000_000, exempt)
+                .pre_execution_check(1_000_000, false, exempt)
                 .and_then(|()| limiter.check_state_growth(growth, exempt))
         };
         for past in [0, 1] {
@@ -177,7 +177,7 @@ fn test_each_reached_budget_refuses_a_transaction_held_to_it() {
             assert_eq!(check(&limiter, 1, true), Ok(()));
             let adds_none = if i == 2 { Ok(()) } else { Err(refusal) };
             assert_eq!(check(&limiter, 0, false), adds_none);
-            assert_eq!(limiter.pre_execution_check(1_000_000, false), adds_none);
+            assert_eq!(limiter.pre_execution_check(1_000_000, false, false), adds_none);
         }
         limiter.usage[i] = BLOCK_BUDGETS[i] - 1;
         assert_eq!(check(&limiter, 2, false), Ok(()));

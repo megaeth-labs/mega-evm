@@ -5,7 +5,7 @@
 
 mod common;
 
-use alloy_consensus::transaction::Recovered;
+use alloy_consensus::{TxLegacy, transaction::Recovered};
 use alloy_primitives::{Address, B256, Bytes, TxKind, U256, keccak256};
 use evm2::{
     bytecode::Bytecode,
@@ -336,14 +336,18 @@ fn blockhash_witness_export_has_the_number_and_the_hash() {
     assert_eq!(*block.block_hash_reads(), expected);
     // A candidate refused before it runs (its gas limit over the block's) is an attempt of its
     // own, served nothing.
-    let mut over = TxDeposit { gas_limit: 30_000_001, ..deposit_to(READER, &[U256::from(851)]) };
-    let refused = block.execute_candidate(&recovered(over.clone()), &[]).expect_err("no room");
+    let input = deposit_to(READER, &[U256::from(851)]).input;
+    let to = TxKind::Call(READER);
+    let over =
+        TxLegacy { chain_id: Some(1), gas_limit: 30_000_001, to, input, ..Default::default() };
+    let over = OpTxEnvelope::new(over, Some(Bytes::new()));
+    let over = Recovered::new_unchecked(over, SENDER);
+    let refused = block.execute_candidate(&over, &[]).expect_err("no room");
     assert_eq!(refused.disposition(), Disposition::Refused);
     assert!(block.last_attempt_block_hash_reads().unwrap().is_empty());
     assert_eq!(*block.block_hash_reads(), expected);
-    // The same candidate with room is served its hash.
-    over.gas_limit = 2_000_000;
-    let candidate = block.execute_candidate(&recovered(over), &[]).unwrap();
+    // The same call with room is served its hash.
+    let candidate = block.execute_candidate(&read(&[851]), &[]).unwrap();
     assert_eq!(candidate.block_hash_reads(), [(851, hash_of(851))]);
     drop(candidate);
     let expected = served(&[OLDEST, 850, 851, NEWEST]);

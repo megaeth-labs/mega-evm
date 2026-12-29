@@ -241,15 +241,6 @@ fn legacy_at(
 }
 
 fn deposit(from: Address, to: Address, source_hash: B256) -> Recovered<OpTxEnvelope> {
-    deposit_with_gas(from, to, source_hash, 1_000_000)
-}
-
-fn deposit_with_gas(
-    from: Address,
-    to: Address,
-    source_hash: B256,
-    gas_limit: u64,
-) -> Recovered<OpTxEnvelope> {
     Recovered::new_unchecked(
         OpTxEnvelope::deposit(TxDeposit {
             source_hash,
@@ -257,7 +248,7 @@ fn deposit_with_gas(
             to: TxKind::Call(to),
             mint: 0,
             value: U256::ZERO,
-            gas_limit,
+            gas_limit: 1_000_000,
             is_system_transaction: false,
             input: Bytes::new(),
         }),
@@ -485,7 +476,7 @@ fn salt_the_next_attempt_of_a_block_reads_its_buckets_again() {
     assert!(block.last_attempt_bucket_reads().is_empty());
     // Nor does one the block refuses before it runs.
     drop(run(&mut block, &user_deposit(WRITER)));
-    let too_big = deposit_with_gas(SENDER, WRITER, B256::with_last_byte(0x42), 40_000_000);
+    let too_big = legacy(SENDER, WRITER, 40_000_000, Bytes::new());
     let refused = block.execute_candidate(&too_big, &[]).expect_err("over the block's gas limit");
     assert_eq!(refused.disposition(), Disposition::Refused);
     assert!(block.last_attempt_bucket_reads().is_empty());
