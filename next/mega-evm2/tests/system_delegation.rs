@@ -13,31 +13,46 @@ use evm2::{
     bytecode::Bytecode,
     ethereum::LazyTxEip7702,
     evm::{AccountInfo, Db, InMemoryDB, PendingState},
+    interpreter::InstrStop,
 };
 use mega_evm2::{MegaTypes, SEQUENCER_REGISTRY, tx::ORACLE};
 use op_evm2::{OpTxEnvelope, TxDeposit};
 
 const SYSTEM: Address = Address::with_last_byte(0x51);
 const OTHER: Address = Address::with_last_byte(0x52);
+const MIDDLE: Address = Address::with_last_byte(0x53);
 const DELEGATE: Address = Address::with_last_byte(0xde);
-/// The indicator's delegate: `SSTORE(0, 1)` in the account that runs it, returning a word.
+/// The delegate of [`SYSTEM`]'s indicator: `SSTORE(0, 1)` in the account that runs it, returning a
+/// word.
 const WRITES: &[u8] = &hex!("60015f5560205ff3");
 const KINDS: [u8; 4] = [0xf1, 0xf2, 0xf4, 0xfa];
 
+/// The access of a delegate: a warm account's read, and a cold one's with its addition.
+const DELEGATE_ACCESS: [u64; 2] = [100, 3_000];
+/// The gas of a call of [`common::TOP`] before its first instruction: the intrinsic gas and the
+/// history of its body's 310 bytes.
+const START: u64 = 21_000 + 310 * 88;
+
+fn pointer(to: Address) -> Bytecode {
+    Bytecode::new_raw([&hex!("ef0100")[..], to.as_slice()].concat().into())
+}
+
 fn indicator() -> Bytecode {
-    Bytecode::new_raw([&hex!("ef0100")[..], DELEGATE.as_slice()].concat().into())
+    pointer(DELEGATE)
 }
 
 fn funded() -> AccountInfo {
     AccountInfo::default().with_balance(U256::from(10).pow(U256::from(18)))
 }
 
-/// A state whose registry names `live` as the system address, with `code` at [`SYSTEM`] and `top`
-/// at [`common::TOP`].
-fn db(live: Address, code: Bytecode, top: &[u8]) -> InMemoryDB {
+/// A state whose registry names `live` as the system address, with `code` at [`SYSTEM`], or no
+/// account there, and `top` at [`common::TOP`].
+fn db(live: Address, code: impl Into<Option<Bytecode>>, top: &[u8]) -> InMemoryDB {
     let mut db = InMemoryDB::default();
     db.insert_account_info(&common::SENDER, funded());
-    db.insert_account_info(&SYSTEM, funded().with_code(code));
+    if let Some(code) = code.into() {
+        db.insert_account_info(&SYSTEM, funded().with_code(code));
+    }
     db.insert_account_info(&DELEGATE, common::contract(WRITES));
     db.insert_account_info(&common::TOP, common::contract(top).with_balance(U256::from(100)));
     db.insert_account_info(&ORACLE, common::contract(&[0x00]));
@@ -51,21 +66,35 @@ fn db(live: Address, code: Bytecode, top: &[u8]) -> InMemoryDB {
     db
 }
 
-/// Calls [`SYSTEM`] with `kind`, `forward` gas and `value`, 40 bytes of memory in and 64 out, then
-/// returns the call's success, the returned data's size and the gas left after it.
+/// [`call_of`] of [`SYSTEM`].
 fn caller(kind: u8, forward: u32, value: u8) -> Vec<u8> {
+    call_of(SYSTEM, kind, forward, value)
+}
+
+/// Calls `target` with `kind`, `forward` gas and `value`, 40 bytes of memory in and 64 out, then
+/// returns the call's success, the returned data's size and the gas left after it.
+fn call_of(target: Address, kind: u8, forward: u32, value: u8) -> Vec<u8> {
     let mut code = hex!("6040602060285f").to_vec();
     if matches!(kind, 0xf1 | 0xf2) {
         code.extend([0x60, value]);
     }
     code.push(0x73);
-    code.extend(SYSTEM.as_slice());
+    code.extend(target.as_slice());
     code.push(0x63);
     code.extend(forward.to_be_bytes());
     code.push(kind);
     // PUSH0 MSTORE; MSTORE(0x20, RETURNDATASIZE); MSTORE(0x40, GAS); RETURN(0, 0x60)
     code.extend(hex!("5f523d6020525a60405260605ff3"));
     code
+}
+
+/// What a call of [`common::TOP`] with `gas_limit` over [`START`] shows: its status, stop, output
+/// and frames, and what it spent in all, of state gas and left of the reservoir.
+fn outcome(db: InMemoryDB, gas_limit: u64) -> (bool, InstrStop, Bytes, Vec<String>, [u64; 3]) {
+    let r = common::run(db, common::TOP, Bytes::new(), START + gas_limit);
+    let frames = r.frames.iter().map(|f| format!("{f:?}")).collect();
+    let gas = [r.total_gas_spent, r.state_gas_spent, r.reservoir_left];
+    (r.success, r.stop, r.output, frames, gas)
 }
 
 fn legacy(nonce: u64, to: Address) -> OpTxEnvelope {
@@ -179,35 +208,58 @@ fn test_a_call_of_the_delegated_live_system_address_runs_no_code() {
     }
 }
 
-/// The engine's call body for the live system address is evm2's: over every kind, value, code and a
-/// sweep of gas limits, a call of the address answers and costs what it does when another account
-/// is the system address.
+/// The engine's call body for the live system address is evm2's: over every kind, value and code, a
+/// missing account, which a value makes, and a sweep of gas limits, the last with a reservoir, a
+/// call of the address answers and costs what it does when another account is the system address.
 #[test]
 fn test_a_call_of_the_live_system_address_costs_what_any_call_costs() {
-    let run = |live, code: &[u8], top: &[u8], gas_limit| {
-        let code = Bytecode::new_legacy(Bytes::copy_from_slice(code));
-        let r = common::run(db(live, code, top), common::TOP, Bytes::new(), gas_limit);
-        let frames: Vec<_> = r.frames.iter().map(|f| format!("{f:?}")).collect();
-        (r.success, r.stop, r.output, frames, r.total_gas_spent, r.state_gas_spent)
-    };
-    // The body's 310 bytes of history and the intrinsic gas, then up to a call that completes.
-    let from = 21_000 + 310 * 88;
-    let mut completed = 0;
+    let (mut completed, mut paid_state, mut had_reservoir) = (0, 0, 0);
     for kind in KINDS {
         for value in [0, 1, 101] {
-            // No code; WRITES; REVERT(0, 0x20).
-            for code in [&[][..], WRITES, &hex!("60205ffd")] {
-                let top = caller(kind, 150_000, value);
-                for gas_limit in (0..16_000).step_by(97).chain([60_000, 400_000]) {
-                    let live = run(SYSTEM, code, &top, from + gas_limit);
-                    let other = run(OTHER, code, &top, from + gas_limit);
-                    assert_eq!(live, other, "{kind:#x} value {value} gas {gas_limit}");
+            let top = caller(kind, 150_000, value);
+            // No account; no code; WRITES; REVERT(0, 0x20).
+            for code in [None, Some(&[][..]), Some(WRITES), Some(&hex!("60205ffd"))] {
+                // A new account's cost and state gas come later than a call of an existing one.
+                let step = if code.is_none() { (40_000, 211) } else { (16_000, 97) };
+                let code = code.map(|c| Bytecode::new_legacy(Bytes::copy_from_slice(c)));
+                let limits = (0..step.0).step_by(step.1);
+                for gas_limit in limits.chain([60_000, 400_000, 250_000_000]) {
+                    let live = outcome(db(SYSTEM, code.clone(), &top), gas_limit);
+                    let other = outcome(db(OTHER, code.clone(), &top), gas_limit);
+                    let at = format!("{kind:#x} value {value} code {code:?} gas {gas_limit}");
+                    assert_eq!(live, other, "{at}");
                     completed += live.0 as u32;
+                    let [_, state, reservoir] = live.4;
+                    paid_state += (code.is_none() && state > 0) as u32;
+                    had_reservoir += (code.is_none() && reservoir > 0) as u32;
                 }
             }
         }
     }
     assert!(completed > 100, "the sweep crosses the call: {completed}");
+    assert!(paid_state > 0 && had_reservoir > 0, "{paid_state} {had_reservoir}");
+}
+
+/// In a static frame too: a `CALL` of the live system address with value halts, and every other
+/// call answers, as when another account is the system address.
+#[test]
+fn test_a_static_frames_call_of_the_live_system_address_is_any_call() {
+    // STATICCALL(gas, MIDDLE, 0, 0, 0, 0); return its success.
+    let top = [&hex!("5f5f5f5f73")[..], MIDDLE.as_slice(), &hex!("5afa5f5260205ff3")].concat();
+    for kind in KINDS {
+        for value in [0, 1] {
+            let run = |live| {
+                let mut db = db(live, None, &top);
+                let middle = common::contract(&caller(kind, 50_000, value));
+                db.insert_account_info(&MIDDLE, middle.with_balance(U256::from(100)));
+                outcome(db, 900_000)
+            };
+            let live = run(SYSTEM);
+            assert_eq!(live, run(OTHER), "{kind:#x} value {value}");
+            let answered = !U256::from_be_slice(&live.2).is_zero();
+            assert_eq!(answered, (kind, value) != (0xf1, 1), "{kind:#x} value {value}");
+        }
+    }
 }
 
 /// A delegation the live system address signs is applied, runs nothing in its own transaction or a
@@ -246,13 +298,61 @@ fn test_a_delegated_system_address_still_sends_and_a_contract_there_still_runs()
 }
 
 /// An account that delegates to the live system address runs no code either: the code address of
-/// its call is that address.
+/// its call is that address. Every call opcode and a transaction pay for that delegate as for any
+/// other with no code, its access over a call of an account that delegates nowhere, and load it but
+/// not the delegate its own indicator names.
 #[test]
 fn test_a_delegation_to_the_delegated_live_system_address_runs_no_code() {
-    let mut db = db(SYSTEM, indicator(), &[0x00]);
-    let to_system = Bytecode::new_raw([&hex!("ef0100")[..], SYSTEM.as_slice()].concat().into());
-    db.insert_account_info(&OTHER, funded().with_code(to_system));
-    let mut evm = common::evm(common::block(), Db::new(db));
-    let (ok, _, _, state) = transact(&mut evm, common::SENDER, legacy(0, OTHER));
-    assert!(ok && !loaded(&state, DELEGATE));
+    let state = |live, system, middle, top: &[u8]| {
+        let mut db = db(live, system, top);
+        db.insert_account_info(&MIDDLE, funded().with_code(middle));
+        db
+    };
+    let subject = |top: &[u8]| state(SYSTEM, indicator(), pointer(SYSTEM), top);
+    let ordinary = |top: &[u8]| state(OTHER, Bytecode::default(), pointer(SYSTEM), top);
+    let plain = |top: &[u8]| state(SYSTEM, indicator(), Bytecode::default(), top);
+    let runs_nothing = |db, to, gas, at: &str| {
+        let mut evm = common::evm(common::block(), Db::new(db));
+        let (ok, spent, _, state) = transact(&mut evm, common::SENDER, legacy(0, to));
+        assert!(ok && loaded(&state, SYSTEM) && !loaded(&state, DELEGATE), "{at}");
+        assert_eq!(spent, gas, "{at}");
+        for account in [MIDDLE, SYSTEM, common::TOP] {
+            assert!(!wrote(&state, account), "{at}: {account}");
+        }
+    };
+
+    let spent = |db| {
+        let mut evm = common::evm(common::block(), Db::new(db));
+        transact(&mut evm, common::SENDER, legacy(0, MIDDLE)).1
+    };
+    let gas = spent(plain(&[])) + DELEGATE_ACCESS[1];
+    assert_eq!(spent(ordinary(&[])), gas);
+    runs_nothing(subject(&[]), MIDDLE, gas, "a transaction");
+
+    // BALANCE(SYSTEM); POP
+    let warms = [&hex!("73")[..], SYSTEM.as_slice(), &hex!("3150")].concat();
+    for kind in KINDS {
+        for value in [0, 1] {
+            let call = call_of(MIDDLE, kind, 150_000, value);
+            for (top, access) in
+                [[&warms[..], &call].concat(), call.clone()].iter().zip(DELEGATE_ACCESS)
+            {
+                let at = format!("{kind:#x} value {value} access {access}");
+                // Up to a call that completes, then one that has all its gas.
+                for gas_limit in (0..16_000).step_by(211) {
+                    let live = outcome(subject(top), gas_limit);
+                    assert_eq!(live, outcome(ordinary(top), gas_limit), "{at} gas {gas_limit}");
+                }
+                let live = outcome(subject(top), 1_000_000 - START);
+                assert_eq!(live, outcome(ordinary(top), 1_000_000 - START), "{at}");
+                let plain = outcome(plain(top), 1_000_000 - START);
+                assert_eq!(live.4[0], plain.4[0] + access, "{at}");
+                let word = |out: &Bytes, i: usize| U256::from_be_slice(&out[32 * i..32 * (i + 1)]);
+                assert_eq!([word(&live.2, 0), word(&live.2, 1)], [U256::ONE, U256::ZERO], "{at}");
+                let seen = word(&plain.2, 2) - word(&live.2, 2);
+                assert_eq!(seen, U256::from(access), "{at}: as its caller's GAS sees it");
+                runs_nothing(subject(top), common::TOP, live.4[0], &at);
+            }
+        }
+    }
 }
