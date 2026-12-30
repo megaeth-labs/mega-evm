@@ -13,7 +13,7 @@ use alloy_eips::{
     eip7702::SignedAuthorization,
 };
 use alloy_primitives::{Address, B256, Bytes, ChainId, TxKind, U256};
-use evm2::ethereum::LazyTxEip7702;
+use evm2::{ethereum::LazyTxEip7702, tx::TransactionEnvMut};
 
 /// FastLZ coefficient of the Fjord size estimate.
 ///
@@ -471,9 +471,52 @@ impl Transaction for OpTxEnvelope {
     }
 }
 
+/// Changes the typed transaction only: the enveloped bytes stay the original transaction's, so its
+/// L1 data fee and operator fee are priced on them whatever is changed here.
+impl TransactionEnvMut for OpTxEnvelope {
+    fn set_gas_limit(&mut self, gas_limit: u64) {
+        match &mut self.tx {
+            OpTypedTx::Legacy(tx) => tx.gas_limit = gas_limit,
+            OpTypedTx::Eip2930(tx) => tx.gas_limit = gas_limit,
+            OpTypedTx::Eip1559(tx) => tx.gas_limit = gas_limit,
+            OpTypedTx::Eip7702(tx) => tx.gas_limit = gas_limit,
+            OpTypedTx::Deposit(tx) => tx.gas_limit = gas_limit,
+        }
+    }
+
+    /// A legacy transaction cannot carry an access list and becomes an EIP-2930 one, as evm2's
+    /// Ethereum envelope does (a missing chain id becomes zero). A deposit cannot carry one
+    /// either and has no counterpart that does: it is left as it is.
+    fn set_access_list(&mut self, access_list: AccessList) {
+        match &mut self.tx {
+            OpTypedTx::Legacy(tx) => {
+                let TxLegacy { chain_id, nonce, gas_price, gas_limit, to, value, input } =
+                    core::mem::take(tx);
+                self.tx = OpTypedTx::Eip2930(TxEip2930 {
+                    chain_id: chain_id.unwrap_or_default(),
+                    nonce,
+                    gas_price,
+                    gas_limit,
+                    to,
+                    value,
+                    access_list,
+                    input,
+                });
+            }
+            OpTypedTx::Eip2930(tx) => tx.access_list = access_list,
+            OpTypedTx::Eip1559(tx) => tx.access_list = access_list,
+            OpTypedTx::Eip7702(tx) => tx.access_list = access_list,
+            OpTypedTx::Deposit(_) => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+    use alloy_consensus::SignableTransaction;
+    use alloy_eips::eip2930::AccessListItem;
     use alloy_primitives::Signature;
 
     #[test]
@@ -496,6 +539,95 @@ mod tests {
         assert_eq!(envelope.gas_limit(), 7);
         assert_eq!(envelope.max_fee_per_gas(), 0);
         assert_eq!(envelope.enveloped_tx(), None);
+    }
+
+    fn access_list() -> AccessList {
+        AccessList(vec![AccessListItem {
+            address: Address::with_last_byte(8),
+            storage_keys: vec![B256::with_last_byte(9)],
+        }])
+    }
+
+    /// `tx` signed, then given another gas limit and an access list, is `expected` with the bytes
+    /// it was signed as.
+    fn assert_changed<T>(tx: T, expected: impl Into<OpTypedTx>)
+    where
+        T: SignableTransaction<Signature> + Into<OpTypedTx>,
+        Signed<T>: Encodable2718,
+    {
+        let signed = tx.into_signed(Signature::test_signature());
+        let original = Bytes::from(signed.encoded_2718());
+        let mut envelope = OpTxEnvelope::from_signed(signed);
+        envelope.set_gas_limit(10);
+        envelope.set_access_list(access_list());
+        assert_eq!(envelope, OpTxEnvelope::new(expected, Some(original)));
+    }
+
+    #[test]
+    fn changed_transactions_keep_their_enveloped_bytes() {
+        let to = TxKind::Call(Address::with_last_byte(5));
+        let (value, input) = (U256::from(6), Bytes::from_static(&[7]));
+        let eip2930 = TxEip2930 {
+            chain_id: 1,
+            nonce: 2,
+            gas_price: 3,
+            gas_limit: 4,
+            to,
+            value,
+            access_list: AccessList::default(),
+            input: input.clone(),
+        };
+        let changed = TxEip2930 { gas_limit: 10, access_list: access_list(), ..eip2930.clone() };
+        assert_changed(eip2930, changed.clone());
+        // A legacy transaction becomes the EIP-2930 one of the same fields.
+        let legacy = TxLegacy {
+            chain_id: Some(1),
+            nonce: 2,
+            gas_price: 3,
+            gas_limit: 4,
+            to,
+            value,
+            input: input.clone(),
+        };
+        assert_changed(legacy, changed);
+
+        let eip1559 = TxEip1559 {
+            chain_id: 1,
+            nonce: 2,
+            gas_limit: 4,
+            max_fee_per_gas: 3,
+            max_priority_fee_per_gas: 1,
+            to,
+            value,
+            access_list: AccessList::default(),
+            input: input.clone(),
+        };
+        let changed = TxEip1559 { gas_limit: 10, access_list: access_list(), ..eip1559.clone() };
+        assert_changed(eip1559, changed);
+
+        let eip7702 =
+            TxEip7702 { chain_id: 1, nonce: 2, gas_limit: 4, input, ..Default::default() };
+        let changed = TxEip7702 { gas_limit: 10, access_list: access_list(), ..eip7702.clone() };
+        assert_changed(eip7702, changed);
+    }
+
+    #[test]
+    fn changed_legacy_transaction_stays_legacy_without_an_access_list() {
+        let mut envelope = OpTxEnvelope::new(TxLegacy::default(), None);
+        envelope.set_gas_limit(10);
+        assert_eq!(
+            envelope,
+            OpTxEnvelope::new(TxLegacy { gas_limit: 10, ..Default::default() }, None)
+        );
+    }
+
+    #[test]
+    fn changed_deposit_ignores_the_access_list() {
+        let deposit = TxDeposit { gas_limit: 7, mint: 3, ..Default::default() };
+        let mut envelope = OpTxEnvelope::deposit(deposit.clone());
+        envelope.set_gas_limit(10);
+        envelope.set_access_list(access_list());
+        assert_eq!(envelope, OpTxEnvelope::deposit(TxDeposit { gas_limit: 10, ..deposit }));
     }
 
     #[test]
