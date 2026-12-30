@@ -24,6 +24,7 @@ From `next/`, with the evm2 fork checked out at its pin next to this repository 
 
 ```bash
 cargo check --workspace
+cargo check -p mega-evm2 --no-default-features --target riscv64imac-unknown-none-elf   # without `std`
 bash diff/scripts/ci-local.sh                                  # what CI's check job runs
 bash diff/scripts/gate.sh sample                               # the gates on the in-repo sample
 MEGA_EVM2_CORPUS_DIR=<corpus> bash diff/scripts/gate.sh full   # the gates on the full corpus
@@ -43,6 +44,29 @@ bash diff/scripts/inspector-blocks.sh                          # the sample's bl
 Every gate script refuses to run when a `MEGA_EVM2_*` variable other than `MEGA_EVM2_CORPUS_DIR` is set, so an inherited selection cannot narrow an official run; a direct `cargo test -p mega-evm2-diff` with such a variable prints `PARTIAL GATE` lines and is for debugging.
 Each script extracts its inputs afresh into its own directory under `<target>/mega-evm2-diff/`, so different scripts can run at the same time; do not run one script twice at once on the same cargo target.
 Building the reference (`check-reference.sh`, `regen-reference.sh`, `probe.sh`, `bench-blocks.sh`, `bench-engine.sh`) needs Foundry's `forge` on the path: its mega-evm dependency compiles the system contracts in its build script; CI's `reference` job installs it.
+
+## Features and building without `std`
+
+`mega-evm2` builds without `std` (it needs `alloc` and pointer-sized atomics), so a stateless proof program can run Satin blocks.
+Its features:
+
+| Feature | Default | What it gives |
+| --- | --- | --- |
+| `std` | yes | the standard library, here and in the dependencies |
+| `secp256k1` | yes | libsecp256k1 (C) for ecrecover and a keyless deployment's signer; without it both run on `k256`, through evm2 |
+| `blst` | yes | blst (C and assembly, built for any CPU of the architecture) for the BLS12-381 precompiles and KZG point evaluation; without it they run on arkworks |
+| `compare` | no | the comparison's switches, checks and traces; turns `std` on, since it reads the environment and prints |
+| `salt-test-hasher` | no | the test hasher of SALT buckets |
+
+With `--no-default-features` no C compiler is needed.
+A guest whose toolchain can build a C backend turns it on by name, with or without `std`.
+
+The Rust and the C backends must answer every input alike, or a proof program would refuse a block the nodes accept.
+`mega-evm2/tests/crypto_backends.rs` holds both builds to the same recorded answers (result, output, gas and halt), and CI runs the engine's tests with the default features and with none.
+A program that installs its own provider (`evm2::precompiles::install_crypto`) has it used for the keyless signer as well when `secp256k1` is off, and answers for its results itself.
+
+The precompile map is built once in a process and then borrowed by every EVM, without `std` too (an atomic pointer takes the place of `OnceLock`).
+Without `std`, `RecordingOracle` cannot be shared between threads.
 
 ## Chain configuration, factory and block session
 
