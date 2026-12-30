@@ -26,15 +26,15 @@ once_cell = { workspace = true, features = ["alloc"] }
 secp256k1 = { workspace = true, features = ["recovery"], optional = true }
 
 [dev-dependencies]
-# evm2: every tracer and inspector of the fork's inspector crate, the JavaScript tracer included
-# (`tests/inspectors`).
-evm2-inspectors = { workspace = true, features = ["std", "js-tracer"] }
-
-# alloy
-alloy-rpc-types-trace.workspace = true
-
 # misc
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+# evm2: every tracer and inspector of the fork's inspector crate, the JavaScript tracer included
+# (`tests/inspectors`), and their output types. They turn `std` on in evm2 and alloy, so CI's run
+# without it leaves them out with `--cfg mega_evm2_no_inspectors` in `RUSTFLAGS`.
+[target.'cfg(not(mega_evm2_no_inspectors))'.dev-dependencies]
+evm2-inspectors = { workspace = true, features = ["std", "js-tracer"] }
+alloy-rpc-types-trace.workspace = true
 
 [features]
 default = ["std", "secp256k1", "blst"]
@@ -48,10 +48,11 @@ std = [
 ]
 # The precompile backends built from C, each on by default. Without one evm2 runs its Rust
 # backend, with the same results (`tests/crypto_backends.rs`), and no C compiler is needed.
-# libsecp256k1: ecrecover, and a keyless deployment's signer.
-secp256k1 = ["dep:secp256k1", "evm2/secp256k1"]
+# libsecp256k1: ecrecover, and a keyless deployment's signer. It needs `std`: evm2 uses the
+# library's global context, which does.
+secp256k1 = ["std", "dep:secp256k1", "evm2/secp256k1"]
 # blst: the BLS12-381 precompiles and KZG point evaluation, for any CPU of the target
-# architecture.
+# architecture. It needs no `std`.
 blst = ["evm2/blst", "evm2/portable"]
 # Everything that exists only for the differential comparison: start-ledger settlements, the
 # precompile pricing report, the `MEGA_EVM2_DISABLE` negative-control switches and the
