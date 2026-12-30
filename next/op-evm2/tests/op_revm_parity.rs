@@ -2,7 +2,8 @@
 //!
 //! Each scenario runs the same transaction from the same pre-state through op-revm (the pinned
 //! Foundry revision) and through `op-evm2`, then compares the outcome class, the receipt gas used,
-//! and the post-state balances and nonces of every account the fee path touches.
+//! and the post-state balances and nonces of every account the fee path touches. They agree but for
+//! the fee vaults of a run with fee charging disabled ([`without_vault_credits`]).
 
 #![allow(missing_docs)]
 
@@ -578,11 +579,26 @@ fn scenarios() -> Vec<Scenario> {
     out
 }
 
+/// The one place `op-evm2` departs from op-revm: with fee charging disabled op-revm charges nobody
+/// and still credits the three fee vaults, which creates ether; `op-evm2` credits nobody. Takes
+/// op-revm's credits, each of which must be there, out of what is expected of `op-evm2`.
+fn without_vault_credits(name: &str, op_revm: &mut Observed) {
+    for vault in [L1_FEE_RECIPIENT, BASE_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT] {
+        let (_, balance, _) =
+            op_revm.accounts.iter_mut().find(|(address, ..)| *address == vault).unwrap();
+        assert!(!balance.is_zero(), "{name}: op-revm credits {vault}");
+        *balance = U256::ZERO;
+    }
+}
+
 #[test]
 fn fee_and_settlement_parity_with_op_revm() {
     let mut failures = Vec::new();
     for scenario in scenarios() {
-        let expected = run_op_revm(&scenario);
+        let mut expected = run_op_revm(&scenario);
+        if !scenario.fee_charge {
+            without_vault_credits(scenario.name, &mut expected);
+        }
         let actual = run_op_evm2(&scenario);
         if expected != actual {
             failures.push(format!(

@@ -73,12 +73,15 @@ impl<T: OpTypes> TxHandlerHooks<T> for OpHandlerHooks {
         caller: Address,
         upfront_fee: U256,
     ) -> HandlerResult<()> {
-        load_l1_block_info(host)?;
+        // Without fee charging nothing is priced from the L1 block info, so it is not read.
+        let fee_charge = host.feature(EvmFeatures::FEE_CHARGE);
+        if fee_charge {
+            load_l1_block_info(host)?;
+        }
         let spec = T::op_spec(host.config_spec_id());
         let enveloped = enveloped_tx(envelope)?;
         let gas_limit = U256::from(envelope.gas_limit());
 
-        let fee_charge = host.feature(EvmFeatures::FEE_CHARGE);
         let additional_cost = if fee_charge {
             T::l1_block_info(host.ext_mut()).tx_cost(enveloped, gas_limit, spec)
         } else {
@@ -123,6 +126,11 @@ impl<T: OpTypes> TxHandlerHooks<T> for OpHandlerHooks {
         let gas_price = gas.gas_price;
         let gas_limit = gas.gas_limit;
         let mut result = finalize_gas(host, gas)?;
+        // Nobody was charged, so nobody is credited and no fee is reported. op-revm credits the
+        // vaults here all the same, which creates ether.
+        if !host.feature(EvmFeatures::FEE_CHARGE) {
+            return Ok(result);
+        }
         let gas_used = result.tx_gas_used();
         let spec = T::op_spec(host.config_spec_id());
         let basefee = host.block().basefee;
@@ -138,18 +146,15 @@ impl<T: OpTypes> TxHandlerHooks<T> for OpHandlerHooks {
         };
         info.clear_tx_l1_cost();
 
-        if host.feature(EvmFeatures::FEE_CHARGE) {
-            let caller_refund = U256::from(gas_limit.saturating_sub(gas_used))
-                .saturating_mul(gas_price)
-                .saturating_add(operator_fee_refund);
-            host.state_mut().account(&caller)?.add_balance(caller_refund);
-            // Every OP spec is post-London, so the base fee is always burned from the tip.
-            let beneficiary = host.block().beneficiary;
-            let reward = U256::from(gas_used).saturating_mul(gas_price.saturating_sub(basefee));
-            host.state_mut().account(&beneficiary)?.add_balance(reward);
-        }
+        let caller_refund = U256::from(gas_limit.saturating_sub(gas_used))
+            .saturating_mul(gas_price)
+            .saturating_add(operator_fee_refund);
+        host.state_mut().account(&caller)?.add_balance(caller_refund);
+        // Every OP spec is post-London, so the base fee is always burned from the tip.
+        let beneficiary = host.block().beneficiary;
+        let reward = U256::from(gas_used).saturating_mul(gas_price.saturating_sub(basefee));
+        host.state_mut().account(&beneficiary)?.add_balance(reward);
 
-        // Like op-revm, the vaults are credited even when fee charging is disabled.
         let base_fee_amount = basefee.saturating_mul(U256::from(gas_used));
         for (recipient, amount) in [
             (L1_FEE_RECIPIENT, l1_cost),

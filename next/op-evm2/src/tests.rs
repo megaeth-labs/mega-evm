@@ -241,9 +241,24 @@ fn fee_charge_disabled_skips_l1_and_operator_fees() {
     assert!(result.status);
     assert_eq!(balance(&mut evm, CALLER), U256::from(30_000 * 3));
     assert_eq!(balance(&mut evm, COINBASE), U256::ZERO);
-    // op-revm's `reward_beneficiary` credits the vaults even without fee charging.
-    assert_eq!(balance(&mut evm, BASE_FEE_RECIPIENT), U256::from(42_000));
-    assert_eq!(balance(&mut evm, OPERATOR_FEE_RECIPIENT), U256::from(21_000 * 200 + 50));
+    // Nobody was charged, so no vault is credited and no fee is reported.
+    for vault in [L1_FEE_RECIPIENT, BASE_FEE_RECIPIENT, OPERATOR_FEE_RECIPIENT] {
+        assert_eq!(balance(&mut evm, vault), U256::ZERO);
+    }
+    assert_eq!((result.ext.l1_fee, result.ext.operator_fee), (U256::ZERO, U256::ZERO));
+}
+
+#[test]
+fn fee_charge_disabled_reads_no_l1_block_info() {
+    let mut evm = evm_with(
+        OpSpecId::JOVIAN,
+        db_with_caller(0),
+        block(1, 2),
+        None,
+        EvmFeatures::FEE_CHARGE | EvmFeatures::BASE_FEE_CHECK,
+    );
+    assert!(transact(&mut evm, &legacy(30_000, 0, TARGET, Some(Bytes::new()))).unwrap().status);
+    assert_eq!(evm.ext_mut().l1_block_info.l2_block, None);
 }
 
 #[test]
