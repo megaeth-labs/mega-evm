@@ -10,9 +10,9 @@
 //! sees travels with an outcome, a receipt or a block.
 
 use crate::{MegaTypes, ledger::Lite};
+use alloc::{sync::Arc, vec::Vec};
 use alloy_primitives::{Address, B256, Bytes, U256, map::HashMap};
 use evm2::{TxResult, registry::HandlerResult};
-use std::{sync::Arc, vec::Vec};
 
 /// The node's oracle service.
 ///
@@ -203,12 +203,18 @@ pub enum OracleCall {
     Hint { from: Address, topic: B256, data: Bytes },
 }
 
+/// The calls a [`RecordingOracle`] keeps behind `&self`: threads can share one with `std` only.
+#[cfg(feature = "std")]
+type Calls = std::sync::Mutex<Vec<OracleCall>>;
+#[cfg(not(feature = "std"))]
+type Calls = core::cell::RefCell<Vec<OracleCall>>;
+
 /// A service that passes every call on to `S` and records it, in order: for tests and tools that
 /// check what the engine asked and handed over.
 #[derive(Debug, Default)]
 pub struct RecordingOracle<S = OracleAnswers> {
     inner: S,
-    calls: std::sync::Mutex<Vec<OracleCall>>,
+    calls: Calls,
 }
 
 impl<S> RecordingOracle<S> {
@@ -222,39 +228,42 @@ impl<S> RecordingOracle<S> {
 
     /// Every call so far, in order.
     pub fn calls(&self) -> Vec<OracleCall> {
-        self.lock().clone()
+        self.with_calls(|calls| calls.clone())
     }
 
     /// The hints so far, in order: `(from, topic, data)`.
     pub fn hints(&self) -> Vec<(Address, B256, Bytes)> {
-        self.lock()
-            .iter()
-            .filter_map(|c| match c {
-                OracleCall::Hint { from, topic, data } => Some((*from, *topic, data.clone())),
-                OracleCall::Answer { .. } => None,
-            })
-            .collect()
+        let hint = |c: &OracleCall| match c {
+            OracleCall::Hint { from, topic, data } => Some((*from, *topic, data.clone())),
+            OracleCall::Answer { .. } => None,
+        };
+        self.with_calls(|calls| calls.iter().filter_map(hint).collect())
     }
 
     /// Forgets the calls so far.
     pub fn clear(&self) {
-        self.lock().clear();
+        self.with_calls(Vec::clear);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OracleCall>> {
-        self.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn with_calls<R>(&self, f: impl FnOnce(&mut Vec<OracleCall>) -> R) -> R {
+        #[cfg(feature = "std")]
+        let mut calls = self.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(not(feature = "std"))]
+        let mut calls = self.calls.borrow_mut();
+        f(&mut calls)
     }
 }
 
 impl<S: OracleService> OracleService for RecordingOracle<S> {
     fn answer(&self, slot: U256) -> Option<U256> {
         let answer = self.inner.answer(slot);
-        self.lock().push(OracleCall::Answer { slot, answer });
+        self.with_calls(|calls| calls.push(OracleCall::Answer { slot, answer }));
         answer
     }
 
     fn hint(&self, from: Address, topic: B256, data: &[u8]) {
-        self.lock().push(OracleCall::Hint { from, topic, data: Bytes::copy_from_slice(data) });
+        let data_copy = Bytes::copy_from_slice(data);
+        self.with_calls(|calls| calls.push(OracleCall::Hint { from, topic, data: data_copy }));
         self.inner.hint(from, topic, data);
     }
 }

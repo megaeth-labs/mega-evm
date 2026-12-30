@@ -33,16 +33,16 @@ use crate::{
     error::BlockError,
     salt::{BucketId, SaltFailure, SaltReadError, SaltSnapshot, SnapshotId},
 };
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    vec::Vec,
+};
 use alloy_primitives::{Address, B256, KECCAK256_EMPTY, U256};
 use evm2::{
     DatabaseError,
     bytecode::Bytecode,
     evm::{AccountInfo, Database, DynDatabase, PendingState},
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-    vec::Vec,
 };
 
 /// One piece of a witness's evidence.

@@ -8,7 +8,7 @@
 //! that some deserializer hands a large number over as (`serde_json`'s
 //! `{"$serde_json::private::Number": "<digits>"}`) is an object like any other.
 
-use std::{string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 
 /// The deepest nesting of arrays and objects the reader follows; deeper text is refused rather
 /// than recursed into. A genesis file nests a handful of levels.

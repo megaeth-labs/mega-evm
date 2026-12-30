@@ -22,9 +22,9 @@
 //!   executed for another one hands over as a [`SaltExport`].
 
 use crate::{MIN_BUCKET_SIZE, error::BlockIdentity};
+use alloc::{collections::BTreeSet, sync::Arc, vec::Vec};
 use alloy_primitives::{B256, map::HashMap};
 use evm2::{AnyError, version::StateGasSite};
-use std::{collections::BTreeSet, sync::Arc, vec::Vec};
 
 /// The number of SALT buckets.
 pub const NUM_BUCKETS: u32 = 1 << 24;

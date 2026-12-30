@@ -30,6 +30,7 @@ alloy-rlp = { version = "0.3", default-features = false }
 alloy-rpc-types-trace = { version = "2.5.0", default-features = false }
 
 # misc
+once_cell = { version = "1.21", default-features = false }
 secp256k1 = { version = "0.33.1", default-features = false }
 thiserror = { version = "2", default-features = false }
 

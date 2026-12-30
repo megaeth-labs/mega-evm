@@ -91,6 +91,11 @@ use crate::{
     salt::{BucketId, ForeignSaltExport, SaltExport, SnapshotId},
     tx::ORACLE,
 };
+use alloc::{
+    boxed::Box,
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 use alloy_consensus::{Transaction, transaction::Recovered};
 use alloy_eips::Typed2718;
 use alloy_primitives::{Address, B256, Bytes, Log, TxKind, U256};
@@ -100,11 +105,6 @@ use evm2::{
 };
 use op_evm2::{
     L1BlockInfo, OpTxEnvelope, constants::L1_BLOCK_CONTRACT, estimate_tx_compressed_size,
-};
-use std::{
-    boxed::Box,
-    collections::{BTreeMap, BTreeSet},
-    vec::Vec,
 };
 
 /// Satin's `ProtocolLimits::for_spec(SATIN)` block budgets: data size, KV updates, state growth.

@@ -2876,6 +2876,7 @@ dependencies = [
  "evm2",
  "evm2-inspectors",
  "evm2-macros",
+ "once_cell",
  "op-evm2",
  "secp256k1 0.33.1",
  "serde_json",

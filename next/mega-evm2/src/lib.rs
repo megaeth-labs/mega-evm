@@ -24,6 +24,9 @@
 //!   `error.rs`.
 
 #![allow(missing_docs)]
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 pub mod block;
 pub mod block_hashes;
@@ -51,6 +54,7 @@ pub mod witness;
 
 pub use crate::{block_hashes::*, ledger::*, salt::*};
 
+use alloc::vec::Vec;
 use alloy_primitives::{Address, Bytes, U256};
 use evm2::{
     Evm, EvmConfig, EvmConfigSelector, EvmFeatures, EvmTypes, EvmTypesHost, ExecutionConfig,
@@ -67,7 +71,10 @@ use evm2::{
     version::{GasId, StateGasSite},
 };
 use evm2_macros::instruction;
+#[cfg(not(feature = "std"))]
+use once_cell::race::OnceBox;
 use op_evm2::{OpSpecId, OpTxEnvelope, OpTxResultExt, OpTypes};
+#[cfg(feature = "std")]
 use std::sync::OnceLock;
 
 /// Negative controls: `MEGA_EVM2_DISABLE=a,b` switches named fixes off (tests only; `compare`
@@ -103,6 +110,18 @@ pub fn debug() -> bool {
 pub fn debug() -> bool {
     false
 }
+
+/// Prints a line of the `MEGA_EVM2_DEBUG` traces, under `if debug()`; nothing without the
+/// `compare` feature, whose build alone is sure to have `std`.
+#[cfg(feature = "compare")]
+macro_rules! debug_line {
+    ($($arg:tt)*) => { std::eprintln!($($arg)*) };
+}
+#[cfg(not(feature = "compare"))]
+macro_rules! debug_line {
+    ($($arg:tt)*) => {{ let _ = format_args!($($arg)*); }};
+}
+pub(crate) use debug_line;
 
 pub trait LiteTypes: EvmTypes + EvmTypesHost<EvmExt = Lite, Tx = OpTxEnvelope> {}
 impl<T: EvmTypes + EvmTypesHost<EvmExt = Lite, Tx = OpTxEnvelope>> LiteTypes for T {}
@@ -421,10 +440,10 @@ pub(crate) fn reservoir_refills(evm: &Evm<'_, MegaTypes>) -> bool {
     evm.feature(EvmFeatures::EIP8037_RESERVOIR_REFILLS)
 }
 
-/// The Satin precompile set: op-evm2's Karst map, KZG repriced to 100,000.
+/// The Satin precompile set: op-evm2's Karst map, KZG repriced to 100,000. Built at its first use
+/// and kept for the process, with and without `std`: every EVM borrows it.
 pub fn precompile_map() -> &'static PrecompileMap<MegaTypes> {
-    static MAP: OnceLock<PrecompileMap<MegaTypes>> = OnceLock::new();
-    MAP.get_or_init(|| {
+    let build = || {
         let base = op_evm2::precompiles::op_precompile_map::<MegaTypes>(OpSpecId::KARST);
         let mut out = PrecompileMap::<MegaTypes>::new();
         for a in base.addresses() {
@@ -452,13 +471,23 @@ pub fn precompile_map() -> &'static PrecompileMap<MegaTypes> {
             out.insert(p);
         }
         out
-    })
+    };
+    #[cfg(feature = "std")]
+    {
+        static MAP: OnceLock<PrecompileMap<MegaTypes>> = OnceLock::new();
+        MAP.get_or_init(build)
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        static MAP: OnceBox<PrecompileMap<MegaTypes>> = OnceBox::new();
+        MAP.get_or_init(|| alloc::boxed::Box::new(build()))
+    }
 }
 
 /// The Satin precompile provider: evm2's `Precompiles` over [`precompile_map`]. The system
 /// contracts are not in it; the `before` message hook answers them.
 pub fn precompiles() -> Precompiles<MegaTypes> {
-    Precompiles::new(std::borrow::Cow::Borrowed(precompile_map()))
+    Precompiles::new(alloc::borrow::Cow::Borrowed(precompile_map()))
 }
 
 /// evm2's ModExp, which the comparison's [`modexp_compare`] runs.

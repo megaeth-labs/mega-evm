@@ -13,6 +13,7 @@
 //! held on the call) and the ABI answer.
 
 use crate::{MegaTypes, detention, ledger::*};
+use alloc::vec::Vec;
 use alloy_consensus::{Signed, TxLegacy, transaction::RlpEcdsaDecodableTx};
 use alloy_primitives::{Address, B256, Bytes, KECCAK256_EMPTY, U256, keccak256};
 use evm2::{
@@ -136,21 +137,40 @@ fn decode_tx(raw: &[u8]) -> core::result::Result<Signed<TxLegacy>, Vec<u8>> {
     Ok(signed)
 }
 
+/// The signer of a keyless deployment's transaction; `None` for a signature no key made.
 pub fn recover(signed: &Signed<TxLegacy>) -> Option<Address> {
-    use secp256k1::{
-        Message as SecpMessage,
-        ecdsa::{RecoverableSignature, RecoveryId},
-    };
     let sig = signed.signature();
     let mut compact = [0u8; 64];
     compact[..32].copy_from_slice(&sig.r().to_be_bytes::<32>());
     compact[32..].copy_from_slice(&sig.s().to_be_bytes::<32>());
-    let id = RecoveryId::try_from(sig.v() as i32).ok()?;
-    let rsig = RecoverableSignature::from_compact(&compact, id).ok()?;
-    let hash = signed.signature_hash();
+    #[cfg(feature = "secp256k1")]
+    let signer = recover_with_libsecp256k1(&compact, sig.v(), signed.signature_hash());
+    #[cfg(not(feature = "secp256k1"))]
+    let signer = recover_with_evm2(&compact, sig.v(), signed.signature_hash());
+    signer
+}
+
+#[cfg(feature = "secp256k1")]
+fn recover_with_libsecp256k1(compact: &[u8; 64], odd_y: bool, hash: B256) -> Option<Address> {
+    use secp256k1::{
+        Message as SecpMessage,
+        ecdsa::{RecoverableSignature, RecoveryId},
+    };
+    let id = RecoveryId::try_from(odd_y as i32).ok()?;
+    let rsig = RecoverableSignature::from_compact(compact, id).ok()?;
     let key = rsig.recover_ecdsa(SecpMessage::from_digest(hash.0)).ok()?;
     let uncompressed = key.serialize_uncompressed();
     Some(Address::from_slice(&keccak256(&uncompressed[1..])[12..]))
+}
+
+/// The recovery of a build without the C library: evm2's own, the one its ecrecover precompile
+/// runs. That is `k256`, or the provider the program installed
+/// (`evm2::precompiles::install_crypto`).
+#[cfg(any(test, not(feature = "secp256k1")))]
+fn recover_with_evm2(compact: &[u8; 64], odd_y: bool, hash: B256) -> Option<Address> {
+    let word =
+        evm2::precompiles::crypto().secp256k1_ecrecover(compact, odd_y as u8, &hash.0).ok()?;
+    Some(Address::from_slice(&word[12..]))
 }
 
 /// alloy's ABI decode of `(bytes, uint256)` (offsets and lengths in bounds, every range end
@@ -517,4 +537,26 @@ pub fn refuses_empty_deposit(
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_primitives::{address, b256};
+
+    /// The path of a build without the C library recovers a known signer, that of the ecrecover
+    /// precompile's usual example, and none from a signature no key made.
+    #[test]
+    fn test_recover_with_evm2() {
+        let hash = b256!("0x18c547e4f7b0f325ad1e56f57e26c745b09a3e503d86e00e5255ff7f715d3d1c");
+        let r = b256!("0x73b1693892219d736caba55bdb67216e485557ea6b6af75f37096c9aa6a5a75f");
+        let s = b256!("0xeeb940b1d03b21e36b0e47e79769f095fe2ab855bd91e3a38756b7d75a9c4549");
+        let mut compact = [0u8; 64];
+        compact[..32].copy_from_slice(r.as_slice());
+        compact[32..].copy_from_slice(s.as_slice());
+        let signer = address!("0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b");
+        assert_eq!(recover_with_evm2(&compact, true, hash), Some(signer));
+        assert_ne!(recover_with_evm2(&compact, false, hash), Some(signer));
+        assert_eq!(recover_with_evm2(&[0; 64], true, hash), None);
+    }
 }

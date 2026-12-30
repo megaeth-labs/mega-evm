@@ -29,9 +29,9 @@ use crate::{
     chain::{Fork, JsonError},
     salt::{BucketId, SaltLookupError, SnapshotId},
 };
+use alloc::{boxed::Box, string::String};
 use alloy_primitives::{Address, B256, U256};
 use evm2::{DatabaseError, interpreter::InstrStop, registry::HandlerError};
-use std::{boxed::Box, string::String};
 
 /// What a failure decides about the block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

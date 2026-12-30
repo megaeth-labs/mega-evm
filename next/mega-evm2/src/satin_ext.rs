@@ -2,6 +2,7 @@
 //! the count of Oracle hints, kept apart from `ledger.rs` so a rewrite of the ledger's internals
 //! merges with one field (`Lite::mechanisms`).
 
+use alloc::vec::Vec;
 use alloy_primitives::{Address, U256};
 
 /// A string error for refusals evm2's `HandlerError` has no variant for (Satin's
@@ -15,7 +16,7 @@ impl core::fmt::Display for Refusal {
     }
 }
 
-impl std::error::Error for Refusal {}
+impl core::error::Error for Refusal {}
 
 pub fn refuse(reason: &'static str) -> evm2::registry::HandlerError {
     evm2::registry::HandlerError::External(evm2::AnyError::new(Refusal(reason)))

@@ -24,6 +24,7 @@
 //! precompile prices, interceptor answers, the Oracle and the access switch are not.
 
 use crate::{MegaTypes, ledger::*};
+use alloc::vec::Vec;
 use alloy_primitives::{Bytes, U256};
 use core::marker::PhantomData;
 use evm2::{
@@ -125,7 +126,7 @@ impl DetentionState {
     /// takes it back out and counts the returned stipend.
     pub fn on_frame_run(&mut self, gas_limit: u64, depth: usize) {
         if crate::debug() {
-            eprintln!(
+            crate::debug_line!(
                 "RUN depth={depth} gas_limit={gas_limit} frames={} suspended={} stipends={} burned={}",
                 self.frames.len(),
                 self.suspended,
@@ -285,7 +286,7 @@ impl<I: Instruction<MegaTypes>, const A: u8, const OP: u8> Instruction<MegaTypes
         if detains(ext) {
             let det = &mut ext.detention;
             if crate::debug() {
-                eprintln!(
+                crate::debug_line!(
                     "READ compute={} suspended={} regular_spent={} stipends={} burned={} limit_before={:?} gas.limit={} rem={} spill={}",
                     det.compute(gas.tracker()),
                     det.suspended,
@@ -475,7 +476,7 @@ pub fn before_commit(
     };
     let left = had.unwrap_or(gas.remaining()).saturating_add(withheld);
     if crate::debug() {
-        eprintln!(
+        crate::debug_line!(
             "BURN depth={} stop={:?} failed={:?} rem={} withheld={} spilled={} limit={} burned_before={}",
             msg.depth,
             stop,

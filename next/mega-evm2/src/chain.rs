@@ -62,9 +62,9 @@ use crate::{
     error::ConfigError,
     ledger::{CPHB, CPSB, EXECUTION_CAP, FRAME_SHARE},
 };
+use alloc::string::ToString;
 use alloy_primitives::Address;
 use json::Json;
-use std::string::ToString;
 
 /// A fork the chain configuration schedules by timestamp: the Ethereum forks Satin runs on, the OP
 /// forks from Regolith on, and the Mega ladder through Satin.

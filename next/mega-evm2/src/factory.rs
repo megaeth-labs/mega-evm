@@ -35,6 +35,7 @@ use crate::{
     salt::{SaltCache, SaltSnapshot},
     system_contracts::RegistryRead,
 };
+use alloc::{boxed::Box, sync::Arc};
 use alloy_primitives::{Address, B256, U256};
 use evm2::{
     Evm, EvmFeatures, ExecutionConfig, Inspector, Version,
@@ -43,7 +44,6 @@ use evm2::{
     evm::{AccountInfo, DbResult, DynDatabase},
     interpreter::Word,
 };
-use std::{boxed::Box, sync::Arc};
 
 /// The header fields of a block the engine reads, from the consumer's authenticated header.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

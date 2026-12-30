@@ -9,20 +9,21 @@ publish = false
 
 [dependencies]
 # megaeth
-op-evm2 = { workspace = true, features = ["std"] }
+op-evm2.workspace = true
 
 # evm2
-evm2 = { workspace = true, features = ["std", "map-foldhash", "secp256k1", "portable", "blst"] }
+evm2 = { workspace = true, features = ["map-foldhash"] }
 evm2-macros.workspace = true
 
 # alloy
-alloy-consensus = { workspace = true, features = ["std"] }
-alloy-eips = { workspace = true, features = ["std"] }
-alloy-primitives = { workspace = true, features = ["std"] }
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
 alloy-rlp.workspace = true
 
 # misc
-secp256k1 = { workspace = true, features = ["std", "recovery"] }
+once_cell = { workspace = true, features = ["alloc"] }
+secp256k1 = { workspace = true, features = ["recovery"], optional = true }
 
 [dev-dependencies]
 # evm2: every tracer and inspector of the fork's inspector crate, the JavaScript tracer included
@@ -36,11 +37,26 @@ alloy-rpc-types-trace.workspace = true
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
 
 [features]
-default = []
+default = ["std", "secp256k1", "blst"]
+std = [
+    "op-evm2/std",
+    "evm2/std",
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-primitives/std",
+    "secp256k1?/std",
+]
+# The precompile backends built from C, each on by default. Without one evm2 runs its Rust
+# backend, with the same results (`tests/crypto_backends.rs`), and no C compiler is needed.
+# libsecp256k1: ecrecover, and a keyless deployment's signer.
+secp256k1 = ["dep:secp256k1", "evm2/secp256k1"]
+# blst: the BLS12-381 precompiles and KZG point evaluation, for any CPU of the target
+# architecture.
+blst = ["evm2/blst", "evm2/portable"]
 # Everything that exists only for the differential comparison: start-ledger settlements, the
 # precompile pricing report, the `MEGA_EVM2_DISABLE` negative-control switches and the
-# `MEGA_EVM2_DEBUG` traces.
-compare = []
+# `MEGA_EVM2_DEBUG` traces. It reads the environment and prints, so it needs `std`.
+compare = ["std"]
 # Satin's test SALT bucket hasher (FNV-1a, `TestExternalEnvs`' `SimpleBucketHasher`) in place of
 # SALT's production one, the default: the differential scenarios name their buckets with it.
 salt-test-hasher = []

@@ -18,10 +18,10 @@
 //!   to the state of the first transaction it commits that read the key, never replacing an entry
 //!   that state holds; a candidate dropped before its commit owns nothing.
 
+use alloc::vec::Vec;
 use alloy_primitives::U256;
 use evm2::evm::{AccountInfo, PendingState};
 use op_evm2::constants::L1_BLOCK_CONTRACT;
-use std::vec::Vec;
 
 /// The L1 block contract's account and slots read outside a journal, each with what the read was
 /// served.

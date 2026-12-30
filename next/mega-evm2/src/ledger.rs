@@ -5,6 +5,7 @@
 //! under Satin's (`SATIN-HIST-012`).
 
 use crate::{MegaTypes, detention::DetentionState};
+use alloc::vec::Vec;
 use alloy_primitives::{Address, B256, U256, keccak256, map::HashMap};
 use core::cmp::min;
 use evm2::{

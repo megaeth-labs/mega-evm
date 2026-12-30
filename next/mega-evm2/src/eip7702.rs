@@ -18,6 +18,7 @@
 //! 9,000 account write are evm2's own EIP-2780 runtime charges (`RuntimeAuthCharges`).
 
 use crate::{MegaTypes, ledger::*, tx::MegaHooks};
+use alloc::vec::Vec;
 use alloy_primitives::{Address, TxKind, U256};
 use evm2::{
     Evm, EvmTypes, TxResult,

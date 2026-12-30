@@ -20,13 +20,13 @@
 //!   as a [`BlockHashExport`].
 
 use crate::{MegaTypes, error::BlockIdentity};
+use alloc::{collections::BTreeMap, vec::Vec};
 use alloy_primitives::{B256, map::HashMap};
 use evm2::{
     constants::BLOCK_HASH_HISTORY,
     interpreter::{Host, Word},
 };
 use evm2_macros::instruction;
-use std::{collections::BTreeMap, vec::Vec};
 
 /// The block hashes the running attempt's `BLOCKHASH` was served, by block number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
