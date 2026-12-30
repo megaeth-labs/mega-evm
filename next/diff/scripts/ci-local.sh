@@ -40,6 +40,16 @@ no_c_backend() {
   fi
 }
 
+# Fails when evm2 or alloy has `std` in the test build that leaves the inspector crate out.
+no_std_in_dependencies() {
+  local tree
+  tree=$(RUSTFLAGS="$no_std_flags" cargo tree --locked -p mega-evm2 --no-default-features --prefix none -f '{p} [{f}]')
+  if grep -E '^(evm2|alloy-primitives|alloy-consensus|once_cell) v.*[[,]std[],]' <<< "$tree"; then
+    echo "ci-local.sh: a dependency has std in the engine's test build without it" >&2
+    return 1
+  fi
+}
+
 run cargo fmt --all --check
 run bash scripts/no-jit-check.sh
 run cargo clippy -p mega-evm2 --all-targets --locked -- -D warnings
@@ -54,6 +64,11 @@ run cargo test --locked -p mega-evm2 --features compare --lib
 # dependencies must not turn a C backend back on, or the run would test the default build again.
 run no_c_backend
 run cargo test --locked -p mega-evm2 --no-default-features
+# The same with no `std` in evm2 and alloy either, as a proof program builds them: without the
+# inspector crate, which turns it on, so only the unit tests and the recorded precompile answers.
+no_std_flags="--cfg mega_evm2_no_inspectors"
+run no_std_in_dependencies
+run env RUSTFLAGS="$no_std_flags" cargo test --locked -p mega-evm2 --no-default-features --lib --test crypto_backends
 run cargo test --locked -p mega-evm2-diff --lib
 run cargo test --locked -p mega-evm2-diff --test known_differences
 run cargo test --locked -p mega-evm2-diff --test give_back

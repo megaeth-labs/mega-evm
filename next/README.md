@@ -53,16 +53,27 @@ Its features:
 | Feature | Default | What it gives |
 | --- | --- | --- |
 | `std` | yes | the standard library, here and in the dependencies |
-| `secp256k1` | yes | libsecp256k1 (C) for ecrecover and a keyless deployment's signer; without it both run on `k256`, through evm2 |
-| `blst` | yes | blst (C and assembly, built for any CPU of the architecture) for the BLS12-381 precompiles and KZG point evaluation; without it they run on arkworks |
+| `secp256k1` | yes | libsecp256k1 (C) for ecrecover and a keyless deployment's signer; without it both run on `k256`, through evm2; turns `std` on, since evm2 uses the library's global context |
+| `blst` | yes | blst (C and assembly, built for any CPU of the architecture) for the BLS12-381 precompiles and KZG point evaluation; without it they run on arkworks; needs no `std` |
 | `compare` | no | the comparison's switches, checks and traces; turns `std` on, since it reads the environment and prints |
 | `salt-test-hasher` | no | the test hasher of SALT buckets |
 
 With `--no-default-features` no C compiler is needed.
-A guest whose toolchain can build a C backend turns it on by name, with or without `std`.
+A guest without `std` whose toolchain can build blst turns `blst` on by name; its ecrecover runs on `k256`, as `secp256k1` needs `std`.
 
 The Rust and the C backends must answer every input alike, or a proof program would refuse a block the nodes accept.
-`mega-evm2/tests/crypto_backends.rs` holds both builds to the same recorded answers (result, output, gas and halt), and CI runs the engine's tests with the default features and with none.
+`mega-evm2/tests/crypto_backends.rs` holds both builds to the same recorded answers (result, output, gas and halt), and CI runs it in three builds:
+
+- all the engine's tests with the default features;
+- all the engine's tests with none, so on the Rust backends, where the inspector crate the tests use still turns `std` on in evm2 and alloy;
+- the unit tests and `crypto_backends` with none and without that crate, so with no `std` in evm2 and alloy either.
+
+These run on the host.
+For `riscv64imac-unknown-none-elf` CI only checks that the engine compiles; it runs nothing there.
+
+64-bit targets are the supported ones.
+On a 32-bit target an instruction operand (a length or an offset) of 2^32 or more may stop the frame with another reason than on a node, such as `InvalidOperandOOG` for `OutOfGas`.
+
 A program that installs its own provider (`evm2::precompiles::install_crypto`) has it used for the keyless signer as well when `secp256k1` is off, and answers for its results itself.
 
 The precompile map is built once in a process and then borrowed by every EVM, without `std` too (an atomic pointer takes the place of `OnceLock`).
