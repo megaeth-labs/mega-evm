@@ -95,7 +95,7 @@ use alloy_consensus::{Transaction, transaction::Recovered};
 use alloy_eips::Typed2718;
 use alloy_primitives::{Address, B256, Bytes, Log, TxKind, U256};
 use evm2::{
-    Evm, TxResult,
+    Evm, EvmFeatures, TxResult,
     evm::{BlockStateAccumulator, PendingState, StateChangeSource, SystemTx, TxResultWithState},
 };
 use op_evm2::{
@@ -123,6 +123,8 @@ pub fn estimated_da_size(encoded: &[u8]) -> u64 {
 /// What the block has used (Satin `BlockLimiter`, with a validator's policy: no builder limit).
 #[derive(Clone, Debug, Default)]
 pub struct BlockLimiter {
+    /// The gas limit the block is held to: its header's, or `u64::MAX` in a simulation that skips
+    /// it.
     pub block_gas_limit: u64,
     pub block_gas_used: u64,
     /// Data size, write records, state growth the committed transactions kept.
@@ -412,7 +414,12 @@ impl<'a> BlockSession<'a> {
         let mut evm = evm;
         // The session hands each execution's Oracle accesses over itself, once it has ended.
         evm.ext_mut().oracle.hand_over_by_session();
-        let block_gas_limit = evm.block().gas_limit.saturating_to();
+        // The session's own checks against the block's gas limit follow the EVM's switch.
+        let block_gas_limit = if evm.feature(EvmFeatures::BLOCK_GAS_LIMIT_CHECK) {
+            evm.block().gas_limit.saturating_to()
+        } else {
+            u64::MAX
+        };
         let mut session = Self {
             evm,
             limiter: BlockLimiter { block_gas_limit, ..Default::default() },

@@ -37,7 +37,7 @@ use crate::{
 };
 use alloy_primitives::{Address, B256, U256};
 use evm2::{
-    Evm, ExecutionConfig, Inspector,
+    Evm, EvmFeatures, ExecutionConfig, Inspector, Version,
     bytecode::Bytecode,
     env::BlockEnv,
     evm::{AccountInfo, DbResult, DynDatabase},
@@ -103,19 +103,79 @@ impl BlockServices<'_> {
 }
 
 /// The explicitly named switches of a simulation: a run that is not the chain's, which a tool or a
-/// test asks for by name.
+/// test asks for by name. Each defaults to off, the consensus rule; they are independent, and any
+/// of them, or none, makes the run a simulation. They hold for a single transaction's EVM and for a
+/// block session alike.
+///
+/// An RPC node's `eth_call` turns on all but [`Self::skip_nonce_check`] (it fills the nonce in),
+/// [`Self::limits`] and, when it has no limit of its own, [`Self::memory_limit`]; its gas estimate
+/// leaves the block gas limit and the execution cap in force, as the estimate is of a transaction
+/// for a block.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Simulation {
     /// Transactions run without their sender's nonce check.
     pub skip_nonce_check: bool,
     /// Transactions run without EIP-3607's refusal of a sender with code.
     pub skip_eip3607: bool,
+    /// Transactions run whatever they offer against the block's base fee. A price below the base
+    /// fee still credits the base fee vault with the whole base fee, as in op-revm: a run that
+    /// must create no ether also sets [`Self::skip_fee_charge`].
+    pub skip_base_fee_check: bool,
+    /// Nobody pays a fee and nobody is credited one: no gas, L1 data or operator fee, no refund,
+    /// no beneficiary reward, no vault credit. The fee computation does not run, so it does
+    /// not read the L1 block contract; a block session still reads its footprint scalar, which
+    /// is no fee. The transaction must still carry its enveloped bytes, which may be empty.
+    pub skip_fee_charge: bool,
+    /// Transactions run without the check that their sender can pay their value and fees. The
+    /// sender is given what it lacks, unless [`Self::skip_balance_top_up`] is set too.
+    pub skip_balance_check: bool,
+    /// A sender the skipped balance check let through keeps its own balance, so a value it cannot
+    /// fund fails when it is transferred. No effect while the balance check is on. With
+    /// fees still charged it pays what it has and every credit is whole.
+    pub skip_balance_top_up: bool,
+    /// Nothing is held to the block's gas limit: a transaction's gas limit, and in a block session
+    /// the gas and the data-availability footprint of the block so far
+    /// ([`BlockLimiter::block_gas_limit`](crate::block::BlockLimiter::block_gas_limit) is then
+    /// `u64::MAX`). The `GASLIMIT` opcode still answers the block's.
+    pub skip_block_gas_limit: bool,
+    /// The whole gas limit is regular gas: the execution cap
+    /// ([`EXECUTION_CAP`](crate::ledger::EXECUTION_CAP)) splits off no reservoir and bounds no
+    /// intrinsic gas. Satin has no other cap on a transaction's gas limit.
+    pub skip_execution_cap: bool,
+    /// The memory a call frame may hold, in bytes, instead of Satin's
+    /// ([`FRAME_MEMORY_LIMIT`](crate::ledger::FRAME_MEMORY_LIMIT)), which only the gas an
+    /// execution cap allows keeps out of reach. A larger one than Satin's is Satin's. It holds
+    /// for a block session's pre-block calls too.
+    pub memory_limit: Option<u64>,
     /// Per-transaction limits and detention caps other than Satin's.
     pub limits: Option<TxLimits>,
     /// Comparison only: the rules of the implementation under review to run under
     /// (`Lite::reference_rules`), the version [`crate::satin_version_under`] builds.
     #[cfg(feature = "compare")]
     pub reference_rules: Vec<crate::ReferenceRule>,
+}
+
+/// Installs the switches of `simulation` that are the EVM version's.
+fn install_switches(simulation: &Simulation, version: &mut Version) {
+    for (skip, check) in [
+        (simulation.skip_nonce_check, EvmFeatures::NONCE_CHECK),
+        (simulation.skip_eip3607, EvmFeatures::EIP3607),
+        (simulation.skip_base_fee_check, EvmFeatures::BASE_FEE_CHECK),
+        (simulation.skip_fee_charge, EvmFeatures::FEE_CHARGE),
+        (simulation.skip_balance_check, EvmFeatures::BALANCE_CHECK),
+        (simulation.skip_balance_top_up, EvmFeatures::BALANCE_TOP_UP),
+        (simulation.skip_block_gas_limit, EvmFeatures::BLOCK_GAS_LIMIT_CHECK),
+    ] {
+        if skip {
+            version.features.remove(check);
+        }
+    }
+    if simulation.skip_execution_cap {
+        version.tx_gas_limit_cap = u64::MAX;
+    }
+    if let Some(limit) = simulation.memory_limit {
+        version.memory_limit = limit;
+    }
 }
 
 /// The engine's factory over one validated chain configuration.
@@ -361,12 +421,7 @@ impl SatinFactory {
         let mut version = crate::satin_version();
         version.chain_id = self.config.chain_id();
         if let Some(s) = simulation {
-            if s.skip_nonce_check {
-                version.features.remove(evm2::EvmFeatures::NONCE_CHECK);
-            }
-            if s.skip_eip3607 {
-                version.features.remove(evm2::EvmFeatures::EIP3607);
-            }
+            install_switches(s, &mut version);
         }
         let config = ExecutionConfig::<MegaTypes>::for_spec_and_version(MegaSpec::Satin, version);
         let mut evm = Evm::<MegaTypes>::new_with_execution_config(

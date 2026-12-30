@@ -55,6 +55,23 @@ A configuration that schedules Satin must schedule the Mega ladder below it in n
 `mega_evm2::factory::SatinFactory` makes every EVM the engine runs, with Satin's version, the configured chain id, the transaction limits, the transaction registry and the precompiles installed.
 `SatinFactory::start_block` checks a block's input against its parent context and the schedule, derives whether the block is block zero, whether Satin activates in it and whether it admits only deposits, runs its pre-block sequence and returns a `BlockSession`; `SatinFactory::evm` makes a single transaction's EVM.
 Simulations use the separately named `start_simulated_block` and `simulated_evm` with the switches of a `Simulation`.
+Each switch is off by default and holds for both entry points:
+
+| Switch | What it turns off |
+| --- | --- |
+| `skip_nonce_check` | the sender's nonce check |
+| `skip_eip3607` | the refusal of a sender with code |
+| `skip_base_fee_check` | the check of the offered price against the base fee |
+| `skip_fee_charge` | every fee and every credit of one: nobody pays and no beneficiary or vault is paid |
+| `skip_balance_check` | the check that the sender can pay its value and fees; it is given what it lacks |
+| `skip_balance_top_up` | that gift: a sender past the skipped check keeps its own balance |
+| `skip_block_gas_limit` | the block's gas limit, for a transaction's gas limit and for a session's gas used and data-availability footprint |
+| `skip_execution_cap` | the 200,000,000 cap on regular gas: the whole gas limit is regular gas |
+| `memory_limit` | replaces the memory a call frame may hold |
+| `limits` | replaces the per-transaction limits and the detention caps |
+
+An `eth_call` sets all but the nonce check and `limits`; a gas estimate also keeps the block's gas limit, the execution cap and the memory limit.
+A session with any `Simulation`, a default one included, reports `is_simulation`, and a consensus session refuses its candidates.
 
 A block's pre-block sequence (`mega-evm2/src/block/pre_block.rs`, `SATIN-PBLK-003`) runs, each step committed to the session before the next:
 
@@ -132,6 +149,7 @@ An absent contract is recorded as absent, with no slot, and neither read looks a
 The cache is the block's as a replay makes it: loaded by the first included transaction the fee computation prices, on the state the transactions before it left, and kept to the block's end.
 Until such a transaction is committed, every commit forgets the cache and its source keys, so a cache a dropped candidate loaded before a deposit that changed the contract prices nothing after that deposit; the first such commit keeps the cache its candidate was priced from, whichever session ran it.
 `Candidate::l1_reads` holds what its attempt read, the cache's source keys included when the cache served it; its commit adds every key no earlier commit reported to its state as a read-only entry, never replacing the transaction's own entry for the account or a slot, so the first included transaction that read a key reports it and a dropped candidate reports nothing.
+A simulation that charges no fee (`Simulation::skip_fee_charge`) prices nothing from the contract, so its fee computation reads none of it: a call does not depend on, or fail for, data it does not use; the footprint read, which is no fee, stays.
 A failed fee read is the transaction's (internal or an invalid block, by the database's fatality); a failed footprint read is the block's own, always internal (`SATIN-VAL-010`).
 
 `BlockSession::bucket_reads` is the union of the valid SALT lookups of every attempt the session made, including candidates that were dropped or aborted after an earlier successful lookup; it is always recorded, and `BlockOutput::bucket_reads` exports it with the snapshot's id.
@@ -324,6 +342,7 @@ A refused earlier transaction leaves nothing.
 The database reads (`reads.accounts`, `storage`, `codes`, `block_hashes`) are recorded for a block's first transaction only, because the engine's state keeps what an earlier transaction loaded; the SALT buckets and the Oracle reads are per transaction on both sides.
 `blk` holds hand-written blocks (`<name>_t1`, `_t2`, …) and fuzz mode 15 draws random ones.
 `Scenario::skip_nonce_check` and `skip_eip3607` switch off the two checks the specification lets a node switch off in a simulation; the limits and the detention caps cannot be switched.
+The engine's other `Simulation` switches, for a node's calls and gas estimates, have no scenario: `mega-evm2/tests/simulation_switches.rs` holds them on both entry points.
 `Scenario::rules` lists the `SATIN-` rule ids a scenario exercises and is ignored by the comparison; `diff/scripts/rule-coverage.sh <rules.md>` reports which rule ids have a scenario.
 A known difference with `field = "record"` pins both whole normalized records, for a case one side executes and the other refuses.
 
@@ -340,6 +359,7 @@ An input that finds a difference belongs in a scenario of the gates once the dif
 Every fix the engine makes on top of stock evm2 sits behind a named switch, `off("<name>")` in `mega-evm2/src`; `MEGA_EVM2_DISABLE=<name>,…` turns it off, with feature `compare` only, and without that feature `off` is a constant `false`.
 A fix no gate case can show (a database that fails a read, the Oracle read in a pre-block system call, a block without a parent beacon block root, the destruction table's rows for a slot whose original value is not zero, a call past the call-stack limit at an interceptor, the per-transaction limits and detention caps the engine fixes, SALT's production bucket mapping, the delegation indicator's state gas rebuilt from the cost per state byte, a value call past the call-stack limit, which makes no record and is charged none, or the contents of returned witness states) has no switch; an engine test in `mega-evm2/tests` or a unit test proves it instead.
 The fixes only a simulation switch reaches (a keyless deployment or a system sender with a validation switch off, a creation of type 0, 1 or 2 from a sender whose nonce cannot be bumped) have no switch either: their `port_*` scenarios, run with `skip_nonce_check` or `skip_eip3607`, differ when the fix is undone, and an engine test proves each as well.
+Neither has the start record of a sender whose balance a simulation tops up, which only an engine test reaches.
 A change the engine made that the reference has not made yet (an accepted class above, or one of the three no case reaches: the live system address's delegation, the state growth budget and a deposit's declared gas) has no switch either: turned off, the engine would match the reference, which no control can catch; the class's pinned `class=` count catches the change being undone, and an engine test proves it.
 The fixes that keep a class's rerun exact — the engine run under the reference's rule must reproduce the reference — can have switches: `blockhash_underflow`, `refuse_at_load` and `refusal_gas` keep the reference's refusal order, which only the rerun of `refusal_costs_nothing` reaches; one turned off, that rerun no longer matches the reference and the class's case differs.
 The harness's fixture choices that make the engine's inputs match the reference's are switches too, `off("<name>")` in `diff`.

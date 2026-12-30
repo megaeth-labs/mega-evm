@@ -366,6 +366,7 @@ fn evm_under(
             oracle_cap: s.limits.oracle_cap.unwrap_or(mega_evm2::TxLimits::SATIN.oracle_cap),
         }),
         reference_rules: rules.to_vec(),
+        ..Default::default()
     };
     let block = BlockEnv::<MegaTypes> {
         number: U256::from(1),

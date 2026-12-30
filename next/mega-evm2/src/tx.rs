@@ -82,17 +82,24 @@ fn start_target(
         TxKind::Call(to) => (to, !value.is_zero() && to != caller),
     };
     // A start revm refuses on its caller's account (a deposit's value the minted balance cannot
-    // fund) records nothing.
+    // fund) records nothing. A simulation that tops the caller up funds any value, after this.
     let balance = host
         .state_mut()
         .account_info_untracked(&caller)
         .ok()
         .flatten()
         .map_or(U256::ZERO, |i| i.balance);
-    if !wants || balance.saturating_add(U256::from(mint)) < value {
+    let funded = tops_up(host) || balance.saturating_add(U256::from(mint)) >= value;
+    if !wants || !funded {
         return None;
     }
     Some(target)
+}
+
+/// Whether validation gives a sender what it lacks for its transaction: a simulation with the
+/// balance check off and the top-up left on.
+fn tops_up(host: &Evm<'_, MegaTypes>) -> bool {
+    !host.feature(EvmFeatures::BALANCE_CHECK) && host.feature(EvmFeatures::BALANCE_TOP_UP)
 }
 
 /// Parks the start charge and records of the transaction's own frame, whose start makes a record
@@ -349,7 +356,12 @@ impl TxHandlerHooks<MegaTypes> for MegaHooks {
         caller: alloy_primitives::Address,
         upfront_fee: U256,
     ) -> HandlerResult<()> {
-        load_l1_block_info(host)?;
+        // A simulation that charges no fee prices nothing from the L1 block info: it is not read,
+        // so neither its cost nor a failure to read it is the call's, and the attempt
+        // reports no L1 block read of a fee computation.
+        if host.feature(EvmFeatures::FEE_CHARGE) {
+            load_l1_block_info(host)?;
+        }
         <OpHandlerHooks as TxHandlerHooks<MegaTypes>>::before_execution(
             host,
             envelope,
@@ -423,7 +435,7 @@ impl TxHandlerHooks<MegaTypes> for MegaHooks {
             // Charged with the body's history as initial state gas: the reservoir paid the body
             // first.
             None => {
-                let reservoir0 = gas.gas_limit.saturating_sub(EXECUTION_CAP);
+                let reservoir0 = gas.gas_limit.saturating_sub(host.version().tx_gas_limit_cap);
                 charge.min(reservoir0.saturating_sub(gas.initial_state_gas.saturating_sub(charge)))
             }
         };
