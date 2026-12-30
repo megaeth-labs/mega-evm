@@ -220,7 +220,7 @@ impl OpTypes for MegaTypes {
 }
 
 #[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MegaSpec {
     Satin,
 }
