@@ -3,6 +3,10 @@
 //! `fixtures/crypto_backends.txt` with the same result, output, gas and halt. A proof program on
 //! the Rust backends that answered another one would reject a block the nodes accept.
 //!
+//! BLAKE2F has no C backend, but evm2 runs it on AVX2 where the CPU has it and evm2 is built with
+//! `std`, and on portable code otherwise. The fixture's answers for it come from an independent
+//! implementation of EIP-152.
+//!
 //! One build has one backend for each function, so the fixture is what ties the two together: CI
 //! runs this test with the default features and with none. A line is a case: the function
 //! (`keyless` for the signer of a keyless deployment's transaction, else the precompile's address
@@ -78,5 +82,5 @@ fn test_backends_answer_the_recorded_cases() {
     }
     assert!(differ.is_empty(), "{} cases differ:\n{}", differ.len(), differ.join("\n"));
     let functions: Vec<&str> = cases.keys().copied().collect();
-    assert_eq!(functions, ["01", "0a", "0b", "0c", "0d", "0e", "0f", "10", "11", "keyless"]);
+    assert_eq!(functions, ["01", "09", "0a", "0b", "0c", "0d", "0e", "0f", "10", "11", "keyless"]);
 }
