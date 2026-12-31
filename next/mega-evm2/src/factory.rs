@@ -264,7 +264,7 @@ impl SatinFactory {
         let bootstrap =
             self.config.registry_bootstrap().ok_or(BlockError::input(InputError::NotSatin {
                 timestamp: h.timestamp,
-                satin_time: None,
+                warren_time: None,
             }))?;
         BlockSession::start(
             evm,
@@ -344,7 +344,7 @@ impl SatinFactory {
         if self.config.engine_at(timestamp) != Engine::Satin {
             return Err(BlockError::input(InputError::NotSatin {
                 timestamp,
-                satin_time: self.config.satin_time(),
+                warren_time: self.config.warren_time(),
             }));
         }
         if let Some(fork) = Fork::UNSUPPORTED_UNDER_SATIN

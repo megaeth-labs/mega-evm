@@ -1050,7 +1050,7 @@ fn lifecycle_block_zero_makes_no_eip_call_and_installs_every_contract() {
     assert_eq!(block.system_address(), Some(MEGA_SYSTEM_ADDRESS));
 }
 
-/// Satin active from genesis at a genesis timestamp after `satinTime`: no block is the one in
+/// Satin active from genesis at a genesis timestamp after `warrenTime`: no block is the one in
 /// which Satin activates, so the first block after genesis checks no factory and admits every
 /// transaction; it installs every system contract the genesis state lacks.
 #[test]

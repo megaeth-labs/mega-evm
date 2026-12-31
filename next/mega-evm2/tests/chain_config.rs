@@ -1,4 +1,4 @@
-//! The chain configuration: the raw JSON reading of `satinTime` and the other keys
+//! The chain configuration: the raw JSON reading of `warrenTime` and the other keys
 //! (`SATIN-ACT-002`), the base forks (`SATIN-ACT-003`), the Mega ladder (`SATIN-ACT-011`), the
 //! registry's bootstrap values (`SATIN-REG-009`), genesis-active Satin (`SATIN-ACT-012`), the
 //! activation facts a block's place in the schedule decides (`SATIN-ACT-001`, `SATIN-ACT-010`,
@@ -89,13 +89,13 @@ fn chain_config_reads_every_key_of_a_genesis_config() {
     let config = Members::satin(100, 200)
         .with("miniRexTime", "10")
         .with("rex6Time", "150")
-        .push("optimism", r#"{"eip1559Elasticity": 6, "satinNested": true}"#)
+        .push("optimism", r#"{"eip1559Elasticity": 6, "satinNested": true, "warrenNested": true}"#)
         .push("homesteadBlock", "0")
         .push("terminalTotalDifficulty", "0")
         .read()
         .expect("a valid configuration");
     assert_eq!(config.chain_id(), 4326);
-    assert_eq!(config.satin_time(), Some(200));
+    assert_eq!(config.warren_time(), Some(200));
     assert_eq!(config.schedule().get(Fork::MiniRex), Some(10));
     assert_eq!(config.schedule().get(Fork::Rex6), Some(150));
     assert_eq!(config.schedule().get(Fork::Karst), Some(100));
@@ -108,11 +108,11 @@ fn chain_config_reads_every_key_of_a_genesis_config() {
 }
 
 #[test]
-fn chain_config_without_satin_time_leaves_satin_unscheduled() {
+fn chain_config_without_warren_time_leaves_satin_unscheduled() {
     // Without Satin, nothing of its rules applies: no ladder, base fork or bootstrap value.
     let config = ChainConfig::from_config_json(r#"{"chainId": 6343, "rexTime": 5}"#, 0)
         .expect("a configuration without Satin");
-    assert_eq!(config.satin_time(), None);
+    assert_eq!(config.warren_time(), None);
     assert_eq!(config.registry_bootstrap(), None);
     for t in [0, 1, u64::MAX] {
         assert_eq!(config.engine_at(t), Engine::Legacy);
@@ -121,18 +121,18 @@ fn chain_config_without_satin_time_leaves_satin_unscheduled() {
 }
 
 #[test]
-fn chain_config_satin_time_takes_every_integer_up_to_the_largest_timestamp() {
+fn chain_config_warren_time_takes_every_integer_up_to_the_largest_timestamp() {
     for satin in ["0", "1", "18446744073709551615"] {
-        let config = Members::satin(0, 0).with("satinTime", satin).read().expect(satin);
-        assert_eq!(config.satin_time(), Some(satin.parse().unwrap()));
+        let config = Members::satin(0, 0).with("warrenTime", satin).read().expect(satin);
+        assert_eq!(config.warren_time(), Some(satin.parse().unwrap()));
     }
-    let config = Members::satin(0, 0).with("satinTime", "18446744073709551615").read().unwrap();
+    let config = Members::satin(0, 0).with("warrenTime", "18446744073709551615").read().unwrap();
     assert_eq!(config.engine_at(u64::MAX - 1), Engine::Legacy);
     assert_eq!(config.engine_at(u64::MAX), Engine::Satin);
 }
 
 #[test]
-fn chain_config_satin_time_refuses_every_other_value() {
+fn chain_config_warren_time_refuses_every_other_value() {
     for (value, found) in [
         ("null", "null"),
         ("-1", "a number that is not such an integer"),
@@ -150,11 +150,11 @@ fn chain_config_satin_time_refuses_every_other_value() {
         // A deserializer's arbitrary-precision form is an object like any other.
         (r#"{"$serde_json::private::Number": "100"}"#, "an object"),
     ] {
-        let error = Members::satin(0, 0).with("satinTime", value).read().unwrap_err();
+        let error = Members::satin(0, 0).with("warrenTime", value).read().unwrap_err();
         assert_eq!(
             error,
             ConfigError::InvalidValue {
-                key: "satinTime",
+                key: "warrenTime",
                 expected: "an integer from 0 to 2^64 - 1",
                 found,
             },
@@ -163,9 +163,41 @@ fn chain_config_satin_time_refuses_every_other_value() {
     }
 }
 
+/// `key` is refused by name, both beside `warrenTime` and in its place.
+fn assert_reserved(key: &str) {
+    let expected = ConfigError::ReservedKey { key: key.to_string() };
+    let with = Members::satin(0, 0).push(key, "1").read().unwrap_err();
+    assert_eq!(with, expected, "{key}");
+    let without = Members::satin(0, 0).without("warrenTime").push(key, "1").read();
+    assert_eq!(without.unwrap_err(), expected, "{key} without warrenTime");
+}
+
 #[test]
-fn chain_config_refuses_other_satin_keys_in_any_case() {
+fn chain_config_refuses_other_warren_keys_in_any_case() {
     for key in [
+        "WarrenTime",
+        "warrentime",
+        "WARRENTIME",
+        "wArReNtImE",
+        "warren",
+        "Warren",
+        "WARREN",
+        "warrenTime ",
+        "warrenTimestamp",
+        "warreNTime_x",
+        "warren_time",
+        "warrenInitialSequencer",
+        "warrenTxDataLimit",
+    ] {
+        assert_reserved(key);
+    }
+}
+
+#[test]
+fn chain_config_refuses_every_satin_key_in_any_case() {
+    for key in [
+        // Ignored, it would leave Satin unscheduled.
+        "satinTime",
         "SatinTime",
         "satintime",
         "SATINTIME",
@@ -174,6 +206,7 @@ fn chain_config_refuses_other_satin_keys_in_any_case() {
         "Satin",
         "satinTime ",
         "satinTimestamp",
+        "satiNTime_x",
         "satinInitialSequencer",
         "satinInitialSystemAddress",
         "satinInitialAdmin",
@@ -181,32 +214,34 @@ fn chain_config_refuses_other_satin_keys_in_any_case() {
         "satinInitialFromBlock",
         "satinTxDataLimit",
     ] {
-        let expected = ConfigError::UnknownSatinKey { key: key.to_string() };
-        // With `satinTime` present too, and without it.
-        let with = Members::satin(0, 0).push(key, "1").read().unwrap_err();
-        assert_eq!(with, expected, "{key}");
-        let without = Members::satin(0, 0).without("satinTime").push(key, "1").read();
-        assert_eq!(without.unwrap_err(), expected, "{key} without satinTime");
+        assert_reserved(key);
     }
-    // Keys that do not start with `satin` are another component's.
-    for key in ["xsatinTime", "sati", "_satinTime", "satiNTime_x"] {
-        let read = Members::satin(0, 0).push(key, "1").read();
-        if key.to_ascii_lowercase().starts_with("satin") {
-            assert!(read.is_err(), "{key}");
-        } else {
-            assert!(read.is_ok(), "{key}: {read:?}");
-        }
+    // The error names the key and the one that schedules Satin.
+    assert_eq!(
+        ConfigError::ReservedKey { key: "satinTime".into() }.to_string(),
+        "chain configuration key `satinTime` starts with `warren` or `satin` and is not `warrenTime`"
+    );
+}
+
+#[test]
+fn chain_config_ignores_keys_without_a_reserved_prefix() {
+    for key in ["xwarrenTime", "warre", "_warrenTime", "xsatin", "sati", "_satin"] {
+        let config = Members::satin(0, 5).push(key, "1").read().expect(key);
+        assert_eq!(config.warren_time(), Some(5), "{key}");
+        // Nor does the key schedule Satin.
+        let config = Members::satin(0, 5).without("warrenTime").push(key, "1").read().expect(key);
+        assert_eq!(config.warren_time(), None, "{key} without warrenTime");
     }
 }
 
 #[test]
 fn chain_config_reads_a_repeated_key_as_its_last_copy() {
     // The last copy is read, then validated: an earlier invalid copy does not count...
-    let config = Members::satin(0, 0).with("satinTime", "\"x\"").push("satinTime", "5").read();
-    assert_eq!(config.unwrap().satin_time(), Some(5));
+    let config = Members::satin(0, 0).with("warrenTime", "\"x\"").push("warrenTime", "5").read();
+    assert_eq!(config.unwrap().warren_time(), Some(5));
     // ...and a later invalid copy refuses the configuration.
-    let error = Members::satin(0, 0).push("satinTime", "null").read().unwrap_err();
-    assert!(matches!(error, ConfigError::InvalidValue { key: "satinTime", .. }), "{error:?}");
+    let error = Members::satin(0, 0).push("warrenTime", "null").read().unwrap_err();
+    assert!(matches!(error, ConfigError::InvalidValue { key: "warrenTime", .. }), "{error:?}");
     // Every key alike: a fork's, a bootstrap value's, the chain id's.
     let config = Members::satin(0, 9)
         .push("rex6Time", "7")
@@ -224,16 +259,19 @@ fn chain_config_reads_a_repeated_key_as_its_last_copy() {
 
 #[test]
 fn chain_config_reads_an_escaped_key_as_the_key_it_spells() {
-    // `a` is `a`: the key is `satinTime`.
-    let json =
-        Members::satin(0, 0).without("satinTime").json().replacen('{', r#"{"satinTime": 7, "#, 1);
-    assert_eq!(ChainConfig::from_config_json(&json, 0).unwrap().satin_time(), Some(7));
-    // `S` is `S`: the key is `SatinTime`, refused.
-    let json = Members::satin(0, 0).json().replacen('{', r#"{"SatinTime": 7, "#, 1);
-    assert_eq!(
-        ChainConfig::from_config_json(&json, 0).unwrap_err(),
-        ConfigError::UnknownSatinKey { key: "SatinTime".into() }
-    );
+    let first = |members: Members, member: &str| {
+        ChainConfig::from_config_json(&members.json().replacen('{', &format!("{{{member}, "), 1), 0)
+    };
+    // `\u0061` is `a`: the key is `warrenTime`.
+    let config = first(Members::satin(0, 0).without("warrenTime"), r#""w\u0061rrenTime": 7"#);
+    assert_eq!(config.unwrap().warren_time(), Some(7));
+    // `\u0057` is `W` and `\u0073` is `s`: the keys are `WarrenTime` and `satinTime`, refused.
+    for (member, key) in
+        [(r#""\u0057arrenTime": 7"#, "WarrenTime"), (r#""\u0073atinTime": 7"#, "satinTime")]
+    {
+        let error = first(Members::satin(0, 0), member).unwrap_err();
+        assert_eq!(error, ConfigError::ReservedKey { key: key.into() });
+    }
 }
 
 #[test]
@@ -241,7 +279,7 @@ fn chain_config_reads_timestamps_without_floating_point_loss() {
     // 2^53 + 1 is the first integer a 64-bit float cannot hold; 2^64 - 2 rounds to 2^64.
     for t in [9_007_199_254_740_993u64, 18_446_744_073_709_551_614] {
         let config = Members::satin(t, t).read().unwrap();
-        assert_eq!(config.satin_time(), Some(t));
+        assert_eq!(config.warren_time(), Some(t));
         assert_eq!(config.schedule().get(Fork::Shanghai), Some(t));
         assert_eq!(config.engine_at(t - 1), Engine::Legacy);
         assert_eq!(config.engine_at(t), Engine::Satin);
@@ -342,21 +380,21 @@ fn chain_config_allows_equal_timestamps_and_omitted_alias_rungs() {
 }
 
 #[test]
-fn chain_config_requires_every_base_fork_active_at_satin_time() {
+fn chain_config_requires_every_base_fork_active_at_warren_time() {
     for fork in Fork::SATIN_BASE {
         let missing = Members::satin(0, 100).without(fork.key()).read().unwrap_err();
         assert_eq!(
             missing,
-            ConfigError::BaseForkInactive { fork, time: None, satin_time: 100 },
+            ConfigError::BaseForkInactive { fork, time: None, warren_time: 100 },
             "{fork}"
         );
         let later = Members::satin(0, 100).with(fork.key(), "101").read().unwrap_err();
         assert_eq!(
             later,
-            ConfigError::BaseForkInactive { fork, time: Some(101), satin_time: 100 },
+            ConfigError::BaseForkInactive { fork, time: Some(101), warren_time: 100 },
             "{fork}"
         );
-        // Active at satinTime, whether before it or with it: no base fork has to activate at
+        // Active at warrenTime, whether before it or with it: no base fork has to activate at
         // Satin.
         assert!(Members::satin(0, 100).with(fork.key(), "100").read().is_ok(), "{fork}");
         assert!(Members::satin(0, 100).with(fork.key(), "3").read().is_ok(), "{fork}");
@@ -380,7 +418,7 @@ fn chain_config_requires_nonzero_bootstrap_values() {
         let zero = Members::satin(0, 0).with(key, &zero).read().unwrap_err();
         assert_eq!(zero, ConfigError::ZeroBootstrap { key }, "{key} zero");
         // Without Satin the registry's bootstrap values are not Satin's to require.
-        let unscheduled = Members::satin(0, 0).without("satinTime").without(key).read();
+        let unscheduled = Members::satin(0, 0).without("warrenTime").without(key).read();
         assert!(unscheduled.is_ok(), "{key}: {unscheduled:?}");
     }
 }
@@ -414,7 +452,7 @@ fn chain_config_reads_a_null_fork_time_as_unscheduled() {
     let error = Members::satin(0, 0).with("osakaTime", "null").read().unwrap_err();
     assert_eq!(
         error,
-        ConfigError::BaseForkInactive { fork: Fork::Osaka, time: None, satin_time: 0 }
+        ConfigError::BaseForkInactive { fork: Fork::Osaka, time: None, warren_time: 0 }
     );
 }
 
@@ -427,7 +465,7 @@ fn chain_config_in_memory_constructor_validates_as_the_json_reader_does() {
     let base = input(ForkSchedule::satin_from(5).with(Fork::Jovian, Some(6)));
     assert_eq!(
         ChainConfig::new(base),
-        Err(ConfigError::BaseForkInactive { fork: Fork::Jovian, time: Some(6), satin_time: 5 })
+        Err(ConfigError::BaseForkInactive { fork: Fork::Jovian, time: Some(6), warren_time: 5 })
     );
     let mut zero = input(ForkSchedule::satin_from(5));
     zero.bootstrap.initial_admin = Some(Address::ZERO);
@@ -475,7 +513,7 @@ fn chain_config_activation_follows_the_parent_timestamp_across_gaps() {
         // A gap between the parent and the block: still the activation block.
         (250, 40, true),
         (100, 0, true),
-        // The parent already at or after satinTime: not.
+        // The parent already at or after warrenTime: not.
         (100, 100, false),
         (101, 100, false),
         (500, 120, false),
@@ -485,7 +523,7 @@ fn chain_config_activation_follows_the_parent_timestamp_across_gaps() {
         assert_eq!(a.satin_activates(), activates, "{timestamp} on {parent}");
         assert_eq!(a.deposits_only(), activates, "{timestamp} on {parent}");
     }
-    // Before satinTime the legacy engine runs, and Satin activates in no such block.
+    // Before warrenTime the legacy engine runs, and Satin activates in no such block.
     let before = config.activation(99, Some(98));
     assert_eq!(before.engine(), Engine::Legacy);
     assert!(!before.satin_activates());
@@ -506,7 +544,7 @@ fn chain_config_op_fork_activation_admits_deposits_only() {
     assert!(!a.satin_activates() && a.deposits_only());
     assert!(!config.activation(201, Some(200)).deposits_only());
     // An OP fork before Jovian activating admits every transaction (Holocene at a Satin block is
-    // impossible: it is a base fork, active by satinTime); a fork not scheduled never activates.
+    // impossible: it is a base fork, active by warrenTime); a fork not scheduled never activates.
     let config = Members::satin(0, 0).read().unwrap();
     assert!(!config.activation(1, Some(0)).deposits_only());
     let s = config.schedule();
@@ -524,7 +562,7 @@ fn chain_config_reads_the_genesis_file() {
         );
         let read = ChainConfig::from_genesis_json(&genesis).expect(timestamp);
         assert_eq!(read.genesis_timestamp(), expected, "{timestamp}");
-        assert_eq!(read.satin_time(), Some(0x60));
+        assert_eq!(read.warren_time(), Some(0x60));
     }
     assert!(
         ChainConfig::from_genesis_json(&format!(r#"{{"timestamp": "0x64", "config": {config}}}"#))

@@ -15,7 +15,7 @@
 //! | Key | Value | Meaning |
 //! | --- | --- | --- |
 //! | `chainId` | integer | the chain id; required |
-//! | `satinTime` | integer | Satin's activation timestamp; absent: unscheduled |
+//! | `warrenTime` | integer | Satin's activation timestamp; absent: unscheduled |
 //! | `shanghaiTime`, `cancunTime`, `pragueTime`, `osakaTime` | integer or null | Ethereum forks |
 //! | `regolithTime` … `karstTime`, `lagoonTime` | integer or null | OP forks |
 //! | `miniRexTime`, `miniRex1Time`, `miniRex2Time`, `rexTime`, `rex1Time` … `rex6Time` | integer or null | the Mega ladder |
@@ -25,11 +25,12 @@
 //! An *integer* is a JSON number written as digits alone, at most `2^64 − 1`, read exactly from
 //! the text (no floating-point step). The rules:
 //!
-//! - `satinTime`, when present, must be an integer: null, a negative, fractional, exponent or
+//! - `warrenTime`, when present, must be an integer: null, a negative, fractional, exponent or
 //!   overflowing number, a boolean, a string, an array or an object is refused (`SATIN-ACT-002`).
-//! - A key starting with `satin`, in any ASCII letter case, that is not exactly `satinTime` is
-//!   refused, whether or not `satinTime` is also present: a misspelling or a key of an earlier
-//!   draft cannot load as if it were valid (`SATIN-ACT-002`).
+//! - A key starting with `warren` or `satin`, in any ASCII letter case, that is not exactly
+//!   `warrenTime` is refused, whether or not `warrenTime` is also present: a misspelling, or a key
+//!   named for the EVM spec such as `satinTime`, cannot load and leave Satin unscheduled
+//!   (`SATIN-ACT-002`).
 //! - A key given twice is read as its last copy, then validated (`SATIN-ACT-002`).
 //! - Every other fork key and the bootstrap keys read null as absent, as the node's own genesis
 //!   reader does; any other value of the wrong type is refused.
@@ -45,7 +46,7 @@
 //!   ladder, the alias specs MiniRex1 and MiniRex2 included where scheduled, does not decrease
 //!   (`SATIN-ACT-011`); equal timestamps are allowed;
 //! - every base fork Satin runs on — Shanghai, Cancun, Prague and Osaka, and Regolith, Canyon,
-//!   Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian and Karst — is active at `satinTime`
+//!   Ecotone, Fjord, Granite, Holocene, Isthmus, Jovian and Karst — is active at `warrenTime`
 //!   (`SATIN-ACT-003`); none has to activate exactly at Satin;
 //! - the registry's bootstrap values are present and non-zero (`SATIN-REG-009`).
 //!
@@ -128,7 +129,7 @@ impl Fork {
         Self::Satin,
     ];
 
-    /// The base forks that must be active at `satinTime` (`SATIN-ACT-003`).
+    /// The base forks that must be active at `warrenTime` (`SATIN-ACT-003`).
     pub const SATIN_BASE: [Self; 13] = [
         Self::Shanghai,
         Self::Cancun,
@@ -195,7 +196,7 @@ impl Fork {
             Self::Rex4 => "rex4Time",
             Self::Rex5 => "rex5Time",
             Self::Rex6 => "rex6Time",
-            Self::Satin => SATIN_TIME_KEY,
+            Self::Satin => WARREN_TIME_KEY,
         }
     }
 
@@ -216,7 +217,7 @@ impl core::fmt::Display for Fork {
 }
 
 /// The key that schedules Satin (`SATIN-ACT-002`).
-pub const SATIN_TIME_KEY: &str = "satinTime";
+pub const WARREN_TIME_KEY: &str = "warrenTime";
 /// The chain id's key.
 pub const CHAIN_ID_KEY: &str = "chainId";
 /// The registry bootstrap keys the Rex era introduced (`SATIN-REG-009`).
@@ -367,9 +368,9 @@ impl ChainConfig {
     /// Validates `input` as the readers of the genesis file do.
     pub fn new(input: ChainConfigInput) -> Result<Self, ConfigError> {
         let ChainConfigInput { chain_id, genesis_timestamp, schedule, bootstrap } = input;
-        if let Some(satin) = schedule.get(Fork::Satin) {
+        if let Some(warren_time) = schedule.get(Fork::Satin) {
             validate_ladder(&schedule)?;
-            validate_base_forks(&schedule, satin)?;
+            validate_base_forks(&schedule, warren_time)?;
             validate_bootstrap(&bootstrap)?;
         }
         Ok(Self { chain_id, genesis_timestamp, schedule, bootstrap })
@@ -417,14 +418,12 @@ impl ChainConfig {
     fn from_config(config: &Json<'_>, genesis_timestamp: u64) -> Result<Self, ConfigError> {
         let members =
             config.members().ok_or(ConfigError::NotAnObject { what: "the config object" })?;
-        // `SATIN-ACT-002`: a `satin` key that is not exactly `satinTime`, whatever its case, is
-        // refused, whether or not `satinTime` is present too.
-        if let Some((key, _)) = members.iter().find(|(key, _)| {
-            key != SATIN_TIME_KEY &&
-                key.len() >= 5 &&
-                key.as_bytes()[..5].eq_ignore_ascii_case(b"satin")
-        }) {
-            return Err(ConfigError::UnknownSatinKey { key: key.to_string() });
+        // `SATIN-ACT-002`: a `warren` or `satin` key that is not exactly `warrenTime`, whatever its
+        // case, is refused, whether or not `warrenTime` is present too.
+        if let Some((key, _)) =
+            members.iter().find(|(key, _)| key != WARREN_TIME_KEY && has_reserved_prefix(key))
+        {
+            return Err(ConfigError::ReservedKey { key: key.to_string() });
         }
         let chain_id = match config.get(CHAIN_ID_KEY) {
             None => return Err(ConfigError::MissingKey { key: CHAIN_ID_KEY }),
@@ -435,7 +434,7 @@ impl ChainConfig {
             let key = fork.key();
             let time = match config.get(key) {
                 None => None,
-                // Only `satinTime` takes no null (`SATIN-ACT-002`).
+                // Only `warrenTime` takes no null (`SATIN-ACT-002`).
                 Some(Json::Null) if fork != Fork::Satin => None,
                 Some(value) => Some(value.as_u64().ok_or_else(|| integer_expected(key, value))?),
             };
@@ -485,8 +484,8 @@ impl ChainConfig {
         &self.schedule
     }
 
-    /// `satinTime`, `None` when Satin is not scheduled.
-    pub const fn satin_time(&self) -> Option<u64> {
+    /// `warrenTime`, `None` when Satin is not scheduled.
+    pub const fn warren_time(&self) -> Option<u64> {
         self.schedule.get(Fork::Satin)
     }
 
@@ -495,15 +494,15 @@ impl ChainConfig {
         self.schedule.is_active(fork, timestamp)
     }
 
-    /// Whether Satin is active from genesis: `satinTime` at or before the genesis timestamp
+    /// Whether Satin is active from genesis: `warrenTime` at or before the genesis timestamp
     /// (`SATIN-ACT-012`). Such a chain has no block in which Satin activates.
     pub fn satin_from_genesis_block(&self) -> bool {
-        self.satin_time().is_some_and(|time| time <= self.genesis_timestamp)
+        self.warren_time().is_some_and(|time| time <= self.genesis_timestamp)
     }
 
     /// The registry's bootstrap values, present when the configuration schedules Satin.
     pub fn registry_bootstrap(&self) -> Option<RegistryBootstrap> {
-        self.satin_time()?;
+        self.warren_time()?;
         let b = self.bootstrap;
         Some(RegistryBootstrap {
             initial_sequencer: b.initial_sequencer?,
@@ -539,6 +538,15 @@ impl ChainConfig {
     }
 }
 
+/// Whether `key` starts with `warren` or `satin`, in any ASCII letter case (`SATIN-ACT-002`).
+fn has_reserved_prefix(key: &str) -> bool {
+    ["warren", "satin"].iter().any(|prefix| {
+        key.as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
+}
+
 /// The configuration's validation of the Mega ladder (`SATIN-ACT-011`).
 fn validate_ladder(schedule: &ForkSchedule) -> Result<(), ConfigError> {
     let mut below: Option<(Fork, u64)> = None;
@@ -564,14 +572,14 @@ fn validate_ladder(schedule: &ForkSchedule) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// The base forks active at `satinTime` (`SATIN-ACT-003`).
-fn validate_base_forks(schedule: &ForkSchedule, satin: u64) -> Result<(), ConfigError> {
+/// The base forks active at `warrenTime` (`SATIN-ACT-003`).
+fn validate_base_forks(schedule: &ForkSchedule, warren_time: u64) -> Result<(), ConfigError> {
     for fork in Fork::SATIN_BASE {
-        if !schedule.is_active(fork, satin) {
+        if !schedule.is_active(fork, warren_time) {
             return Err(ConfigError::BaseForkInactive {
                 fork,
                 time: schedule.get(fork),
-                satin_time: satin,
+                warren_time,
             });
         }
     }

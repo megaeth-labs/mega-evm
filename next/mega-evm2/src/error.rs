@@ -116,17 +116,17 @@ pub enum ConfigError {
     NotAnObject { what: &'static str },
     /// A required key is absent.
     MissingKey { key: &'static str },
-    /// A key starting with `satin`, in any ASCII case, that is not exactly `satinTime`
-    /// (`SATIN-ACT-002`).
-    UnknownSatinKey { key: String },
+    /// A key starting with `warren` or `satin`, in any ASCII case, that is not exactly
+    /// `warrenTime` (`SATIN-ACT-002`).
+    ReservedKey { key: String },
     /// A key's value is not of the kind the key takes.
     InvalidValue { key: &'static str, expected: &'static str, found: &'static str },
     /// A Mega spec below Satin on the ladder is not scheduled (`SATIN-ACT-011`).
     LadderGap { fork: Fork },
     /// A Mega spec is scheduled after the spec above it on the ladder (`SATIN-ACT-011`).
     LadderInverted { fork: Fork, time: u64, above: Fork, above_time: u64 },
-    /// A base fork is not active at `satinTime` (`SATIN-ACT-003`).
-    BaseForkInactive { fork: Fork, time: Option<u64>, satin_time: u64 },
+    /// A base fork is not active at `warrenTime` (`SATIN-ACT-003`).
+    BaseForkInactive { fork: Fork, time: Option<u64>, warren_time: u64 },
     /// A registry bootstrap value is absent (`SATIN-REG-009`).
     MissingBootstrap { key: &'static str },
     /// A registry bootstrap value is zero (`SATIN-REG-009`).
@@ -139,9 +139,11 @@ impl core::fmt::Display for ConfigError {
             Self::Json(e) => write!(f, "chain configuration is not JSON: {e}"),
             Self::NotAnObject { what } => write!(f, "{what} is not a JSON object"),
             Self::MissingKey { key } => write!(f, "chain configuration lacks `{key}`"),
-            Self::UnknownSatinKey { key } => {
-                write!(f, "chain configuration key `{key}` is not `satinTime`")
-            }
+            Self::ReservedKey { key } => write!(
+                f,
+                "chain configuration key `{key}` starts with `warren` or `satin` \
+                 and is not `warrenTime`"
+            ),
             Self::InvalidValue { key, expected, found } => {
                 write!(f, "`{key}` must be {expected}, found {found}")
             }
@@ -152,11 +154,14 @@ impl core::fmt::Display for ConfigError {
                 f,
                 "{fork} at {time} is scheduled after {above} at {above_time}, the spec above it"
             ),
-            Self::BaseForkInactive { fork, time, satin_time } => match time {
+            Self::BaseForkInactive { fork, time, warren_time } => match time {
                 Some(time) => {
-                    write!(f, "base fork {fork} at {time} is not active at satinTime {satin_time}")
+                    write!(
+                        f,
+                        "base fork {fork} at {time} is not active at warrenTime {warren_time}"
+                    )
                 }
-                None => write!(f, "base fork {fork} is not scheduled, Satin is at {satin_time}"),
+                None => write!(f, "base fork {fork} is not scheduled, Satin is at {warren_time}"),
             },
             Self::MissingBootstrap { key } => {
                 write!(f, "Satin is scheduled but the bootstrap value `{key}` is absent")
@@ -177,7 +182,7 @@ pub enum InputError {
     /// The block's timestamp does not fit 64 bits.
     TimestampTooLarge,
     /// The block's timestamp is not a Satin timestamp: the legacy engine executes it.
-    NotSatin { timestamp: u64, satin_time: Option<u64> },
+    NotSatin { timestamp: u64, warren_time: Option<u64> },
     /// A scheduled fork the engine has no rules for is active at the block.
     UnsupportedFork { fork: Fork, timestamp: u64 },
     /// The header has excess blob gas, which an OP chain's header never has.
@@ -200,8 +205,8 @@ impl core::fmt::Display for InputError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::TimestampTooLarge => f.write_str("block timestamp does not fit 64 bits"),
-            Self::NotSatin { timestamp, satin_time } => match satin_time {
-                Some(s) => write!(f, "block at {timestamp} is before satinTime {s}"),
+            Self::NotSatin { timestamp, warren_time } => match warren_time {
+                Some(s) => write!(f, "block at {timestamp} is before warrenTime {s}"),
                 None => write!(f, "block at {timestamp}: Satin is not scheduled"),
             },
             Self::UnsupportedFork { fork, timestamp } => {

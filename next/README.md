@@ -83,8 +83,8 @@ Without `std`, `RecordingOracle` cannot be shared between threads.
 
 `mega_evm2::chain::ChainConfig` is the validated chain configuration every consumer builds the engine from: the chain id, the fork schedule, the genesis timestamp and the `SequencerRegistry`'s bootstrap values.
 `ChainConfig::from_genesis_json` and `from_config_json` read the genesis file's text; `ChainConfig::new` validates an in-memory configuration the same way.
-`satinTime` is read exactly from the JSON text (no floating-point step); a key starting with `satin` in any ASCII case that is not `satinTime` is refused; a repeated key is read as its last copy.
-A configuration that schedules Satin must schedule the Mega ladder below it in non-decreasing order, have every base fork active at `satinTime` and carry non-zero `rex5InitialSequencer`, `rex5InitialAdmin` and `rex6MinRotationDelay`.
+`warrenTime` is read exactly from the JSON text (no floating-point step); a key starting with `warren` or `satin` in any ASCII case that is not `warrenTime` is refused; a repeated key is read as its last copy.
+A configuration that schedules Satin must schedule the Mega ladder below it in non-decreasing order, have every base fork active at `warrenTime` and carry non-zero `rex5InitialSequencer`, `rex5InitialAdmin` and `rex6MinRotationDelay`.
 `ChainConfig::protocol` exports the protocol values every Satin block executes on, for readers that need them before execution.
 
 `mega_evm2::factory::SatinFactory` makes every EVM the engine runs, with Satin's version, the configured chain id, the transaction limits, the transaction registry and the precompiles installed.

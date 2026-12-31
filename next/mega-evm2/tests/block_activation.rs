@@ -1,7 +1,7 @@
 //! What a block session takes from the chain configuration and the block's context: the block in
 //! which Satin activates admits only deposits (`SATIN-ACT-004`, `SATIN-ACT-010`, `SATIN-BASE-006`),
 //! block zero makes no EIP-2935 or EIP-4788 call and has a zero parent beacon block root
-//! (`SATIN-ACT-012`, `SATIN-PBLK-003`), a block before `satinTime` is the legacy engine's
+//! (`SATIN-ACT-012`, `SATIN-PBLK-003`), a block before `warrenTime` is the legacy engine's
 //! (`SATIN-ACT-001`), a block whose input contradicts its context or the configuration is not
 //! executed, a fork the engine has no rules for fails explicitly, and every EVM runs on the
 //! configuration's chain id. None of these is an input a caller can omit or set.
@@ -230,22 +230,22 @@ fn chain_config_block_zero_skips_the_eip_calls() {
 fn chain_config_refuses_a_block_the_legacy_engine_executes() {
     let factory = factory(1, 0, 100, &[]);
     let error = input_error(start(&factory, &child(5, 99, 98), db()));
-    assert_eq!(error, InputError::NotSatin { timestamp: 99, satin_time: Some(100) });
+    assert_eq!(error, InputError::NotSatin { timestamp: 99, warren_time: Some(100) });
     let env =
         BlockEnv::<MegaTypes> { timestamp: U256::from(99), ..BlockEnv::<MegaTypes>::default() };
     let error = factory
         .evm(env, Db::new(db()), salt(), Default::default())
         .map(drop)
-        .expect_err("no Satin EVM before satinTime");
+        .expect_err("no Satin EVM before warrenTime");
     assert_eq!(
         error.kind(),
-        &BlockErrorKind::Input(InputError::NotSatin { timestamp: 99, satin_time: Some(100) })
+        &BlockErrorKind::Input(InputError::NotSatin { timestamp: 99, warren_time: Some(100) })
     );
     let unscheduled = SatinFactory::new(
         ChainConfig::from_config_json(r#"{"chainId": 1}"#, 0).expect("a chain without Satin"),
     );
     let error = input_error(start(&unscheduled, &child(5, 99, 98), db()));
-    assert_eq!(error, InputError::NotSatin { timestamp: 99, satin_time: None });
+    assert_eq!(error, InputError::NotSatin { timestamp: 99, warren_time: None });
 }
 
 #[test]
