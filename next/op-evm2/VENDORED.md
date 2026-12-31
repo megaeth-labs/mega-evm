@@ -25,7 +25,8 @@ Each line is one change against the base commit.
 7. Credit nobody when fee charging is disabled (`EvmFeatures::FEE_CHARGE` off): no fee vault credit, no reported L1 or operator fee, and no read of the L1 block contract.
    Upstream follows op-revm, which charges nobody and still credits the three vaults, so a simulation creates ether; the parity test takes those credits out of op-revm's result and compares everything else — not proposed upstream.
 8. Implement evm2's `TransactionEnvMut` for `OpTxEnvelope`, which changes the gas limit or the access list and keeps the enveloped bytes — not proposed upstream.
-9. Packaging only: `Cargo.toml` uses the `next/` workspace dependencies (evm2 is the thin fork, not upstream's git pin), and carries upstream's workspace lints as package lints.
+9. Let the type family hand the L1 data fee a size estimate it already has (`OpTypes::known_tx_compressed_size`, `None` by default), so a block executor that estimates a transaction's compressed size does not compress the same bytes twice; the fee is unchanged — not proposed upstream.
+10. Packaging only: `Cargo.toml` uses the `next/` workspace dependencies (evm2 is the thin fork, not upstream's git pin), and carries upstream's workspace lints as package lints.
 
 ## Re-syncing
 

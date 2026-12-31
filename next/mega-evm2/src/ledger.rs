@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use alloy_primitives::{Address, B256, U256, keccak256, map::HashMap};
 use core::cmp::min;
 use evm2::{
-    Evm,
+    Evm, EvmTypes,
     interpreter::{Gas, InstrStop, InterpreterState, Result},
     version::GasId,
 };
@@ -182,6 +182,10 @@ pub struct Lite {
     /// Whether the running attempt was priced from [`Self::l1`]: its fee computation ran.
     /// Cleared when the next attempt begins.
     pub l1_priced: bool,
+    /// The compressed size estimate (scaled by 1e6) of the running transaction's enveloped bytes,
+    /// when the block session computed it from the same bytes: `None` but during such a run
+    /// ([`Self::with_known_compressed_size`]).
+    known_compressed_size: Option<u64>,
     pub sender: Address,
     /// Whether the transaction pays history gas: every transaction, deposits and system-originated
     /// ones included, but a system call (`SATIN-HIST-016`).
@@ -422,6 +426,24 @@ impl Lite {
         self.block_hashes.begin_attempt();
         self.l1_reads.clear();
         self.l1_priced = false;
+    }
+
+    /// Runs one transaction, `run`, on `evm`, its fee computation given `size`, the compressed size
+    /// estimate of its enveloped bytes (scaled by 1e6), if known. The estimate ends with the run,
+    /// whatever its outcome.
+    pub(crate) fn with_known_compressed_size<'a, T: EvmTypes<EvmExt = Self>, R>(
+        evm: &mut Evm<'a, T>,
+        size: Option<u64>,
+        run: impl FnOnce(&mut Evm<'a, T>) -> R,
+    ) -> R {
+        evm.ext_mut().known_compressed_size = size;
+        let result = run(evm);
+        evm.ext_mut().known_compressed_size = None;
+        result
+    }
+
+    pub(crate) fn known_compressed_size(&self) -> Option<u64> {
+        self.known_compressed_size
     }
 
     /// Forgets the L1 info cache and its sources: the next fee computation loads it again, from

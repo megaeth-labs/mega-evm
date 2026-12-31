@@ -83,7 +83,11 @@ impl<T: OpTypes> TxHandlerHooks<T> for OpHandlerHooks {
         let gas_limit = U256::from(envelope.gas_limit());
 
         let additional_cost = if fee_charge {
-            T::l1_block_info(host.ext_mut()).tx_cost(enveloped, gas_limit, spec)
+            let known_size = T::known_tx_compressed_size(host.ext());
+            let info = T::l1_block_info(host.ext_mut());
+            // Caches the L1 cost, which `tx_cost` and the settlement then use.
+            info.calculate_tx_l1_cost_sized(enveloped, spec, known_size);
+            info.tx_cost(enveloped, gas_limit, spec)
         } else {
             U256::ZERO
         };

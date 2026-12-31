@@ -27,6 +27,9 @@
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 extern crate alloc;
+// The integration tests' harness, which names this crate, is a module of the unit tests too.
+#[cfg(test)]
+extern crate self as mega_evm2;
 
 pub mod block;
 pub mod block_hashes;
@@ -235,6 +238,9 @@ impl OpTypes for MegaTypes {
     }
     fn l1_block_info(ext: &mut Lite) -> &mut op_evm2::L1BlockInfo {
         &mut ext.l1
+    }
+    fn known_tx_compressed_size(ext: &Lite) -> Option<u64> {
+        ext.known_compressed_size()
     }
 }
 

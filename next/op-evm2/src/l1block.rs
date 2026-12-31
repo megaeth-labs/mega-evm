@@ -295,6 +295,17 @@ impl L1BlockInfo {
     /// Calculates the L1 data fee of a transaction, caching the result in
     /// [`Self::tx_l1_cost`].
     pub fn calculate_tx_l1_cost(&mut self, input: &[u8], spec_id: OpSpecId) -> U256 {
+        self.calculate_tx_l1_cost_sized(input, spec_id, None)
+    }
+
+    /// [`Self::calculate_tx_l1_cost`], with `input`'s [`estimate_tx_compressed_size`] when it is
+    /// already known. Without it the input is compressed only if the fee needs its size.
+    pub(crate) fn calculate_tx_l1_cost_sized(
+        &mut self,
+        input: &[u8],
+        spec_id: OpSpecId,
+        known_size: Option<u64>,
+    ) -> U256 {
         if let Some(tx_l1_cost) = self.tx_l1_cost {
             return tx_l1_cost;
         }
@@ -303,7 +314,7 @@ impl L1BlockInfo {
             return U256::ZERO;
         }
         let tx_l1_cost = if spec_id.is_enabled_in(OpSpecId::FJORD) {
-            self.calculate_tx_l1_cost_fjord(input)
+            self.calculate_tx_l1_cost_fjord(input, known_size)
         } else if spec_id.is_enabled_in(OpSpecId::ECOTONE) {
             self.calculate_tx_l1_cost_ecotone(input, spec_id)
         } else {
@@ -339,12 +350,13 @@ impl L1BlockInfo {
 
     /// Fjord L1 cost function:
     /// `estimatedSize*(baseFeeScalar*l1BaseFee*16 + blobFeeScalar*l1BlobBaseFee)/1e12`.
-    fn calculate_tx_l1_cost_fjord(&self, input: &[u8]) -> U256 {
+    fn calculate_tx_l1_cost_fjord(&self, input: &[u8], known_size: Option<u64>) -> U256 {
         let l1_fee_scaled = self.calculate_l1_fee_scaled_ecotone();
         if l1_fee_scaled.is_zero() {
             return U256::ZERO;
         }
-        let estimated_size = U256::from(estimate_tx_compressed_size(input));
+        let estimated_size =
+            U256::from(known_size.unwrap_or_else(|| estimate_tx_compressed_size(input)));
         estimated_size.saturating_mul(l1_fee_scaled).wrapping_div(U256::from(1_000_000_000_000u64))
     }
 
@@ -491,7 +503,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(info.data_gas(&FJORD_MAINNET_TX, OpSpecId::FJORD), U256::from(4471));
-        assert_eq!(info.calculate_tx_l1_cost_fjord(&FJORD_MAINNET_TX), U256::from(0x5bf1ab43du64));
+        assert_eq!(
+            info.calculate_tx_l1_cost_fjord(&FJORD_MAINNET_TX, None),
+            U256::from(0x5bf1ab43du64)
+        );
+    }
+
+    #[test]
+    fn l1_cost_fjord_uses_a_known_size() {
+        let mut info = L1BlockInfo {
+            l1_base_fee: U256::from(1_000),
+            l1_base_fee_scalar: U256::from(1_000),
+            ..Default::default()
+        };
+        let mut cost = |input: &[u8], known| {
+            info.clear_tx_l1_cost();
+            info.calculate_tx_l1_cost_sized(input, OpSpecId::FJORD, known)
+        };
+        let size = estimate_tx_compressed_size(&FJORD_SAMPLE_TX);
+        assert_eq!(cost(&FJORD_SAMPLE_TX, Some(size)), cost(&FJORD_SAMPLE_TX, None));
+        // The size given is the one priced, and only for a transaction that pays an L1 fee.
+        assert_eq!(cost(&FJORD_SAMPLE_TX, Some(1_000_000_000)), U256::from(16_000));
+        assert_eq!(cost(&[], Some(size)), U256::ZERO);
+        assert_eq!(cost(&hex!("7EFACADE"), Some(size)), U256::ZERO);
     }
 
     #[test]

@@ -22,6 +22,15 @@ pub trait OpTypes: EvmTypes<Tx = OpTxEnvelope, TxResultExt = OpTxResultExt> {
 
     /// Returns the cached L1 block info stored in the EVM extension.
     fn l1_block_info(ext: &mut Self::EvmExt) -> &mut L1BlockInfo;
+
+    /// Returns [`estimate_tx_compressed_size`](crate::estimate_tx_compressed_size) of the running
+    /// transaction's enveloped bytes, if the chain has already computed it from the same bytes.
+    ///
+    /// The L1 data fee is priced from it instead of compressing the bytes again. `None`, the
+    /// default, makes the fee compute it when it needs it.
+    fn known_tx_compressed_size(_ext: &Self::EvmExt) -> Option<u64> {
+        None
+    }
 }
 
 impl OpTypes for OpEvmTypes {

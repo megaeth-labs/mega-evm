@@ -78,9 +78,11 @@
 //! block) is kept, and the session refuses every later candidate and cannot finish.
 
 mod pre_block;
+#[cfg(test)]
+mod size_estimate_tests;
 
 use crate::{
-    MegaTypes, TxLimits,
+    Lite, MegaTypes, TxLimits,
     block_hashes::{BlockHashExport, BlockHashMergeRefusal, RefusedBlockHashExport},
     chain::{Activation, RegistryBootstrap},
     error::{
@@ -103,9 +105,11 @@ use evm2::{
     Evm, EvmFeatures, TxResult,
     evm::{BlockStateAccumulator, PendingState, StateChangeSource, SystemTx, TxResultWithState},
 };
-use op_evm2::{
-    L1BlockInfo, OpTxEnvelope, constants::L1_BLOCK_CONTRACT, estimate_tx_compressed_size,
-};
+#[cfg(not(test))]
+use op_evm2::estimate_tx_compressed_size;
+use op_evm2::{L1BlockInfo, OpTxEnvelope, constants::L1_BLOCK_CONTRACT};
+#[cfg(test)]
+use size_estimate_tests::estimate_tx_compressed_size;
 
 /// Satin's `ProtocolLimits::for_spec(SATIN)` block budgets: data size, KV updates, state growth.
 pub const BLOCK_BUDGETS: [u64; 3] = [13_107_200, 500_000, 1_000];
@@ -749,7 +753,8 @@ impl<'a> BlockSession<'a> {
         // Satin's limits (a simulation's when the session is one), whatever ran before.
         self.evm.ext_mut().limits = self.limits;
         let tx_size = encoded.len() as u64;
-        let da_size = estimated_da_size(encoded);
+        let compressed_size = estimate_tx_compressed_size(encoded);
+        let da_size = compressed_size / COMPRESSED_SIZE_SCALE;
         let gas_limit = env.gas_limit();
         let is_system_transaction = !is_deposit && self.is_system_transaction(tx);
         self.limiter.pre_execution_check(
@@ -775,7 +780,12 @@ impl<'a> BlockSession<'a> {
                 BlockError::read(Phase::Bookkeeping, e, context)
             })?
             .unwrap_or_default();
-        let executed = self.evm.transact(tx).map(|executed| executed.detach());
+        // The fee is priced from the envelope's bytes: it takes the estimate only of equal ones.
+        let same_bytes = env.enveloped_tx().is_some_and(|enveloped| enveloped[..] == *encoded);
+        let known_size = same_bytes.then_some(compressed_size);
+        let executed = Lite::with_known_compressed_size(&mut self.evm, known_size, |evm| {
+            evm.transact(tx).map(|executed| executed.detach())
+        });
         // The attempt's valid lookups join the block's union whatever became of it: kept when a
         // later lookup failed, and when the candidate is dropped (`SATIN-WIT-013`). Committing an
         // outcome executed elsewhere adds no lookup here.
