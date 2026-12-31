@@ -1,0 +1,29 @@
+# Mutation-testing suppressions for the engine crates of `next/`.
+#
+# A suppressed mutant survives the gates but is not a missing scenario: it is an equivalent
+# mutant (no input can observe it) or dead code. Adding an entry is a reviewed decision.
+# Format and matching rules are those of the root crate's mutants/suppressions.toml,
+# read by scripts/mutation_gate.py:
+#   kind = "function"  a regex over the mutant name, handed to cargo-mutants as --exclude-re
+#   kind = "line"      the exact mutant text of a survivor or a timeout, as in missed.txt
+# Every entry carries category ("equivalent" or "dead"), justification and reviewer.
+#
+
+[[suppress]]
+kind = "function"
+category = "equivalent"
+file = "mega-evm2/src/satin_ext.rs"
+pattern = "satin_ext\\.rs:[0-9]+:53: replace \\|\\| with && in hold_caller"
+why = "hold_caller returns early when no hint bytes were counted; without a hint no dimension can be over its limit as a caller resumes, because every mutation site stops at its crossing, so running the check anyway finds nothing."
+justification = "Equivalent: the early return on hint_bytes == 0 is an optimization. A system-originated transaction, the one case that can be over a limit without a hint, returns on the first operand, which a separate mutant of the same line (caught by port_hold_caller_system_exempt) pins."
+reviewer = "pending"
+
+[[suppress]]
+kind = "function"
+category = "equivalent"
+file = "mega-evm2/src/satin_ext.rs"
+pattern = "satin_ext\\.rs:[0-9]+:35: replace \\+ with - in hold_caller"
+why = "The transaction's state growth enters the total of the state-growth dimension only; that dimension is never over its limit as a caller resumes, since each rise of it is checked against the same total when it is made, so the sign of the term cannot change the decision."
+justification = "Equivalent: only a hint's data-size bytes stay counted when the frame that sent them fails; the growth dimension cannot be over its limit at the resume. The term's other use (added to the other dimensions by a wrong index) is pinned by port_hold_caller_at_limit."
+reviewer = "pending"
+

@@ -28,8 +28,8 @@ Subcommands:
         disagree on the mutant set: status mismatch. Only complete passes.
 
   report      --results <mutants.out dir> [--suppressions <toml>]
-              [--status <file>] [--scope diff|full]
-              [--title <name>] [--informational]
+              [--status <file>] [--scope diff|full|<label>]
+              [--title <name>] [--informational] [--require-complete]
               [--comment <path>] [--summary <path>]
         Read the run outcomes, apply line-scoped suppressions (each anchored to
         one mutant's file:line:col and text), compute the
@@ -50,6 +50,22 @@ Subcommands:
         of PASS/FAIL, the note on an incomplete run does not say it fails, and
         the exit code is 0. Results that cannot be read and suppressions that
         cannot be applied still exit 2.
+
+        Without --status, the results directory may carry the run's own
+        status. A run of next/scripts/mutants.sh writes status.json into it:
+        its status against the inventory of mutants it set out to test
+        (complete, partial, not-started or baseline-failed), with the
+        inventory's size and the number of mutants that have an outcome. The
+        report says how many have none, and --require-complete exits 2 unless
+        the status is complete; it also exits 2 when the results directory is
+        absent, since such a run writes one even when nothing was selected.
+        Without status.json, mutants.json lists the mutants the run set out to
+        test, and those without an outcome are reported the same way. This
+        mutants.json fallback runs only when neither --status nor
+        --informational is given: an informational report judges completeness
+        only from a status.
+        Any other --scope than `diff` or `full` labels the score
+        (`<label> mutation score`) and is otherwise worded as `diff`.
 
 The PR gate runs diff-scoped (cargo mutants --in-diff), so every mutant it sees
 lives on a line the PR changed; an unsuppressed survivor there is a test gap the
@@ -179,6 +195,28 @@ def read_status(path: Path) -> dict[str, str] | None:
         if line.startswith("MUTANTS-STATUS "):
             return dict(f.split("=", 1) for f in line.split()[1:] if "=" in f)
     return None
+
+
+def read_status_json(results: Path) -> dict | None:
+    """The run's status.json (next/scripts/mutants.sh), or None."""
+    path = results / "status.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return {"status": "unreadable"}
+    return data if isinstance(data, dict) else {"status": "unreadable"}
+
+
+def not_reached(results: Path, tested: list[str]) -> list[str]:
+    """Mutants of the run's plan (mutants.json) that have no outcome."""
+    plan = results / "mutants.json"
+    if not plan.is_file():
+        return []
+    done = set(tested)
+    return [m["name"] for m in json.loads(plan.read_text() or "[]")
+            if isinstance(m, dict) and m.get("name") and m["name"] not in done]
 
 
 # Why a shard (or a single run) did not test all of its mutants, by status.
@@ -349,6 +387,8 @@ def verdict(args: argparse.Namespace, survivors: int = 0, timeouts: int = 0,
 def cmd_report(args: argparse.Namespace) -> int:
     results = Path(args.results)
     full = args.scope == "full"
+    # Any other scope than `diff` or `full` only labels the score.
+    labelled = args.scope not in ("diff", "full")
     name = args.title or ("Mutation testing (full run)" if full else "Mutation testing")
     title = f"## 🧬 {name}"
     # An informational run reports what it found and never fails; a gate fails.
@@ -377,12 +417,24 @@ def cmd_report(args: argparse.Namespace) -> int:
         if note:
             emit(f"{title} — {verdict(args, incomplete=True)}\n\n{note}\n", args)
             return fail_code
+        if args.require_complete:
+            print(
+                f"ERROR: no results at {results}. A complete run writes them, also when it "
+                f"selected nothing — refusing to report a complete gate.",
+                file=sys.stderr,
+            )
+            return 2
         report = f"{title}\n\nNo results at "
         report += f"`{results}` — nothing was mutated (e.g. no mutatable changes).\n"
         emit(report, args)
         return 0
+    # Without --status, the run's own status.json (next/scripts/mutants.sh) says whether it
+    # tested every mutant of its inventory. A run that stopped before cargo-mutants wrote its
+    # lists, or selected nothing, has only its status: the lists are empty and the status
+    # says why.
+    run_status = None if args.status else read_status_json(results)
     for required in ("caught.txt", "missed.txt"):
-        if not (results / required).exists():
+        if run_status is None and not (results / required).exists():
             print(
                 f"ERROR: {results / required} is missing although {results} exists. "
                 f"The mutation run aborted or changed its output format — refusing to "
@@ -398,6 +450,21 @@ def cmd_report(args: argparse.Namespace) -> int:
     if note and not (missed or caught or unviable or timeout):
         emit(f"{title} — {verdict(args, incomplete=True)}\n\n{note}\n", args)
         return fail_code
+    # Completeness from the results directory, when --status did not give it: status.json,
+    # else the plan in mutants.json (not for an informational report). With --status, the
+    # note above decides.
+    state, unreached, complete = "", 0, True
+    if run_status is not None:
+        state = str(run_status.get("status"))
+        complete = state == "complete"
+        expected = run_status.get("expected")
+        outcomes = len(set(caught + missed + unviable + timeout))
+        unreached = expected - outcomes if isinstance(expected, int) else 0
+    elif not (args.status or args.informational):
+        # An informational report judges completeness only from a status.
+        unreached = len(not_reached(results, caught + missed + unviable + timeout))
+        complete = not unreached
+    incomplete = args.require_complete and not complete
 
     _, line_supp = load_suppressions(Path(args.suppressions)) if args.suppressions else ([], [])
     # A line suppression matches one mutant: the same file, line, column and text.
@@ -424,12 +491,13 @@ def cmd_report(args: argparse.Namespace) -> int:
     gate_pass = not real_survivors and not real_timeouts and note is None
 
     # ---- Markdown report (PR comment + step summary) ----
-    status = verdict(args, len(real_survivors), len(real_timeouts), note is not None)
+    status = ("❌ INCOMPLETE" if incomplete
+              else verdict(args, len(real_survivors), len(real_timeouts), note is not None))
 
     # No viable mutants and nothing inconclusive (typical diff run whose changed
     # lines contain nothing mutatable). Reporting "100% (0/0)" reads like a real
     # result and confuses readers — say plainly that nothing was tested.
-    if viable == 0 and not real_timeouts and note is None:
+    if viable == 0 and not real_timeouts and note is None and complete:
         nothing = "**Nothing to test** — no mutants were generated"
         if unviable or timeout:
             nothing += f" ({len(unviable)} unviable, {len(timeout)} timed out)"
@@ -439,7 +507,8 @@ def cmd_report(args: argparse.Namespace) -> int:
         return 0
 
     # `Full-run` names the cargo-mutants full run, the untitled full-scope report.
-    label = ("Diff mutation score" if not full
+    label = (f"{args.scope} mutation score" if labelled
+             else "Diff mutation score" if not full
              else "Mutation score" if args.title else "Full-run mutation score")
     md = [
         f"{title} — {status}",
@@ -447,13 +516,26 @@ def cmd_report(args: argparse.Namespace) -> int:
         *([note, ""] if note else []),
         f"**{label}: {score:.1f}%** ({killed}/{scored} viable mutants killed)",
         "",
+    ]
+    if run_status is not None:
+        expected = run_status.get("expected")
+        md.append(
+            f"- run status: **{state}** ({len(set(caught + missed + unviable + timeout))} of "
+            f"{expected if isinstance(expected, int) else 'an unknown number of'} mutants have an outcome)"
+        )
+    md += [
         f"- caught: {len(caught)}",
         f"- survived (real gaps): **{len(real_survivors)}**",
         f"- timed out (inconclusive): **{len(real_timeouts)}**",
         f"- suppressed (equivalent/dead-code): {len(suppressed) + len(supp_timeouts)}",
         f"- unviable: {len(unviable)} · timeout total: {len(timeout)}",
-        "",
     ]
+    if unreached:
+        md.append(
+            f"- without an outcome: **{unreached}** (the run stopped before testing them, or "
+            f"their shard's results are missing)"
+        )
+    md.append("")
 
     def section(title: str, blurb: str, items: list[str], artifact: str) -> list[str]:
         out = [f"### {title}", "", blurb, ""]
@@ -484,11 +566,20 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
     if real_survivors or real_timeouts:
         md += ["", "_Tip: run `/improve-mutation-score` to triage and fix these._"]
+    elif not complete:
+        md.append("No survivor among the mutants tested, but not every mutant was tested.")
     elif note is None:
         md.append("Every viable mutant was caught or suppressed. 🎉" if full
                   else "No new test gaps introduced by this change. 🎉")
     emit("\n".join(md) + "\n", args)
 
+    if incomplete:
+        print(
+            f"ERROR: the run is {state or 'incomplete'}: {unreached or 'an unknown number of'} "
+            f"mutants were never tested — refusing to report a complete gate.",
+            file=sys.stderr,
+        )
+        return 2
     return 0 if gate_pass else fail_code
 
 
@@ -578,14 +669,17 @@ def main() -> int:
     pr.add_argument("--suppressions", default=None)
     pr.add_argument("--status", default=None,
                     help="the driver's status file; fail unless it says complete")
-    pr.add_argument("--scope", choices=("diff", "full"), default="diff",
-                    help="what the run covered: a PR's changed lines, or every mutant")
+    pr.add_argument("--scope", default="diff",
+                    help="what the run covered: `diff` (a PR's changed lines), `full` (every "
+                         "mutant), or another label for the score")
     pr.add_argument("--title", default=None, type=report_title,
                     help="the report's name in its heading, not empty (default: `Mutation "
                          "testing`, with `(full run)` for --scope full)")
     pr.add_argument("--informational", action="store_true",
                     help="say what the run found instead of PASS/FAIL, and exit 0 "
                          "(2 still means the results could not be read)")
+    pr.add_argument("--require-complete", action="store_true",
+                    help="exit 2 unless the run is complete (status.json, else mutants.json)")
     pr.add_argument("--comment", default=None, help="write Markdown report here")
     pr.add_argument("--summary", default=None, help="append report here (GITHUB_STEP_SUMMARY)")
     pr.set_defaults(func=cmd_report)
